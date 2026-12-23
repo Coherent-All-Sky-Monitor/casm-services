@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A `from_weights` fill copies the file's int8 weights into every slot without a
+  user beam. Before, `casm-track` rebuilt them from the stored pointings and could
+  round a value 1 LSB differently, so the exit restore did not match the deployed
+  survey file and the weights watcher could not identify it.
+
 ### Added
 
 - Support per-polarization calibration for tracking, stationary and fill beams.

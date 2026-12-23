@@ -25,7 +25,7 @@ Note on the two "scales":
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -71,6 +71,8 @@ class SnapshotContext:
     # fill beams (always top-level cal and antenna set): n_fill, mode, path,
     # calibration, inactive_antennas, n_active
     fill_setup: dict = field(default_factory=dict)
+    # from_weights fill: int8 values of the fill file's first n_beams beams
+    fill_int8: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -182,6 +184,31 @@ def _beam_setup(spec: TrackingSpec, array_config, array_overrides) -> List[dict]
     return out
 
 
+def _load_fill_int8(path: str, n_beams: int, freq_config: FrequencyConfig) -> np.ndarray:
+    """int8 values of the first ``n_beams`` beams of a from_weights fill file.
+
+    The file must use this run's channels and int8 scale, because its values are
+    copied into the snapshot unchanged.
+    """
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        values = f["weights_int8"][:, :, :, :n_beams, :]
+        freqs = f["frequencies_hz"][:]
+        scale = float(f.attrs["scale_factor"])
+    if values.shape[3] < n_beams:
+        raise SpecError(f"fill.path '{path}' has only {values.shape[3]} beams but the spec "
+                        f"needs {n_beams}")
+    expected = freq_config.get_frequencies_hz()
+    if freqs.shape != expected.shape or not np.allclose(freqs, expected, rtol=0, atol=1.0):
+        raise SpecError(f"fill.path '{path}' has {len(freqs)} channels that differ from "
+                        f"freq_config ({len(expected)} channels); its weights cannot be copied")
+    if scale != QUANT_SCALE_FACTOR:
+        raise SpecError(f"fill.path '{path}' has int8 scale_factor {scale}, "
+                        f"expected {QUANT_SCALE_FACTOR}")
+    return values
+
+
 def build_context(spec: TrackingSpec) -> SnapshotContext:
     """Do the one-time expensive setup for a run.
 
@@ -212,6 +239,9 @@ def build_context(spec: TrackingSpec) -> SnapshotContext:
         "inactive_antennas": [int(a) for a in sorted(set(spec.inactive_antennas))],
         "n_active": int(len(array_config.active_indices)),
     }
+    fill_int8 = None
+    if fill.mode == "from_weights":
+        fill_int8 = _load_fill_int8(fill.path, spec.n_beams, freq_config)
     return SnapshotContext(
         spec=spec,
         array_config=array_config,
@@ -222,6 +252,7 @@ def build_context(spec: TrackingSpec) -> SnapshotContext:
         array_overrides=array_overrides,
         beam_setup=_beam_setup(spec, array_config, array_overrides),
         fill_setup=fill_setup,
+        fill_int8=fill_int8,
     )
 
 
@@ -284,6 +315,14 @@ def assemble_snapshot(ctx_or_spec, unix_time: float) -> SnapshotResult:
     # Zero out null-fill beams. weights_int8 shape: (2, n_chan, 2, n_beams, n_slots).
     if zero_mask.any():
         weights.weights_int8[:, :, :, zero_mask, :] = 0
+
+    # from_weights fill: copy the fill file's int8 values into every slot without a
+    # user beam. Rebuilding them from the stored pointings can round a value 1 LSB
+    # differently, and then a restore no longer matches the deployed survey file.
+    if ctx.fill_int8 is not None:
+        fill_slots = np.ones(spec.n_beams, dtype=bool)
+        fill_slots[[b.index for b in spec.beams]] = False
+        weights.weights_int8[:, :, :, fill_slots, :] = ctx.fill_int8[:, :, :, fill_slots, :]
 
     return SnapshotResult(
         weights=weights,
