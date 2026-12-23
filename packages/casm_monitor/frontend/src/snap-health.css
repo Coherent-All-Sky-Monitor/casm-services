@@ -1,0 +1,30 @@
+.snap-health-section{margin:20px 0}.snap-health-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.snap-health-heading h3{margin:0;font-size:19px;color:#f0f4ff}.snap-health-heading>span{font-size:12px;color:#aab8ce}.snap-health-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.snap-health-board{min-width:0;border:1px solid #35445e;border-radius:9px;background:#101a2a;padding:12px}.snap-health-board h4{margin:0 0 12px;font-size:16px;color:#f0f4ff}.snap-health-board h4 span{font-size:11px;color:#aab8ce;margin-left:7px}.snap-health-box{--health:#52637b;margin-bottom:10px;border:1px solid #cbd3df;border-top:4px solid var(--health);border-radius:6px;padding:10px;background:#f7f8fb;color:#263349}.snap-health-box.ok{--health:#17824e}.snap-health-box.attention{--health:#a96608}.snap-health-box>span{display:block;font-size:13px;font-weight:650}.snap-health-box>strong{display:block;padding:9px;margin:8px 0;background:var(--health);color:#fff;font-size:17px;text-align:center;border-radius:4px}.snap-health-box>p{font-size:12px;line-height:1.5;min-height:36px;margin:8px 0;color:#43516a}.snap-health-box>small{font-size:10px;color:#586579}.snap-control-note,.snap-health-caption{font-size:11px;color:#aab8ce;line-height:1.6}.snap-control-note{margin:0;overflow-wrap:anywhere}.snap-health-caption{margin:10px 0 0}@media(max-width:1000px){.snap-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:550px){.snap-health-grid{grid-template-columns:1fr}.snap-health-heading{align-items:start;flex-direction:column;gap:5px}}
+.snap-health-board .snap-board-ip{margin:-5px 0 12px;color:#c4d3eb;font:12px ui-monospace,monospace}
+.snap-health-section {margin:10px 0;}
+.snap-health-strip {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+.snap-health-chip {padding:9px 12px;border:1px solid #cbd3df;border-radius:7px;background:#fff;min-width:0;color:#263349;}
+.snap-health-chip>div:first-child {display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:7px;}
+.snap-health-chip strong {font-size:16px;color:#263349;}
+.snap-health-chip span {font-size:13px;}
+.snap-health-chip>div>span:not(.snap-health-badge) {color:#43516a;font-variant-numeric:tabular-nums;}
+.snap-health-badges {display:flex;flex-wrap:wrap;gap:5px;}
+.snap-health-badge {display:inline-block;border-radius:4px;padding:5px 7px;background:#52637b;color:white;}
+.snap-health-badge.ok {background:#176a40;}
+.snap-health-badge.attention {background:#b42e38;}
+.snap-health-box.attention {--health:#b42e38;}
+.snap-health-badge.warning {background:#e7c44a;color:#352a0b;}
+.snap-health-box.warning {--health:#e7c44a;}
+.snap-health-box.warning>strong {color:#352a0b;}
+.snap-health-badge small {font-size:12px;}
+.snap-health-badge b {font-size:14px;}
+.snap-health-time {display:block;margin-top:7px;font-size:12px;color:#43516a;line-height:1.5;font-variant-numeric:tabular-nums;}
+.snap-health-box>span {font-size:16px;}
+.snap-health-box>strong {font-size:20px;}
+.snap-health-box>p {font-size:14px;}
+.snap-health-box>small,.snap-control-note {font-size:13px;color:#42516b;}
+.snap-control-note {color:#c4d3eb;}
+.snap-health-details {font-size:12px;color:#adbbd0;margin-top:7px;}
+.snap-health-details summary {cursor:pointer;}
+.snap-health-details .snap-health-grid {margin-top:10px;}
+@media(max-width:1100px){.snap-health-strip{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:480px){.snap-health-strip{grid-template-columns:1fr;}}

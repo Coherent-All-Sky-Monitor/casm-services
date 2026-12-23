@@ -1,0 +1,27 @@
+{
+  "_comment": "Compare five beams on B0329 with different calibrations and antenna exclusions. Beam E inherits the top-level settings. Replace example paths and antenna IDs. Keep from_weights and use the deployed weights to preserve the other beams.",
+  "layout_csv": "/path/to/layout.csv",
+  "freq_config": "layout_64ant",
+  "calibration": "/path/to/calibration_1.h5",
+  "inactive_antennas": [2, 3, 4],
+  "scale": 8064,
+  "cadence_sec": 300,
+  "start_utc": "now",
+  "duration_sec": 36000,
+  "lookahead_sec": 180,
+  "n_beams": 512,
+  "beams": [
+    {"track": {"source": "b0329+54"}, "name": "B0329_A_alternate", "index": 472,
+     "calibration": "/path/to/calibration_2.h5"},
+    {"track": {"source": "b0329+54"}, "name": "B0329_E_live", "index": 259},
+    {"track": {"source": "b0329+54"}, "name": "B0329_B_alternate_static", "index": 256,
+     "calibration": "/path/to/calibration_3.h5"},
+    {"track": {"source": "b0329+54"}, "name": "B0329_C_static", "index": 257,
+     "calibration": "/path/to/calibration_4.h5"},
+    {"track": {"source": "b0329+54"}, "name": "B0329_D_subset", "index": 258,
+     "calibration": "/path/to/calibration_4.h5",
+     "inactive_antennas": [6, 7, 8, 9, 10]}
+  ],
+  "fill": {"mode": "from_weights", "path": "/path/to/weights.h5"},
+  "output": {"upload": false, "streams": [0, 1, 2, 3, 4, 5], "save_dir": null}
+}

@@ -1,0 +1,19 @@
+[Unit]
+Description=CASM monitor collectors (writes the history store)
+After=network-online.target
+# Restart backoff: five restarts inside ten minutes and systemd gives up,
+# rather than hammering LMC, Redis, Kafka and ssh in a crash loop.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Environment=CASM_MONITOR_CONFIG=<config_dir>/monitor.yaml
+ExecStart=<venv>/bin/python -m casm_monitor.collectors.runner
+Restart=on-failure
+RestartSec=15
+MemoryMax=8G
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

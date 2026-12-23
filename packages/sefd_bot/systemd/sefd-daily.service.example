@@ -1,0 +1,9 @@
+[Unit]
+Description=CASM daily SEFD from the Cas A and Cyg A transits, posted to Slack
+
+[Service]
+Type=oneshot
+WorkingDirectory=/tmp
+ExecStart=<venv>/bin/python -m sefd_daily
+Nice=10
+StandardOutput=journal

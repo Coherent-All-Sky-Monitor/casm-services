@@ -1,0 +1,242 @@
+# Commissioning and source history workspace
+
+These routes belong to the isolated observation preview. They do not use the
+production calibration queue. Set `CASM_MONITOR_OBSERVATION_ROOT` to a directory
+outside the production monitor store. Mount `web.commissioning.build_router(settings)`
+and `web.source_history.build_router()` in the application.
+
+## Reviewed Sun build
+
+`GET /api/commissioning?date=YYYY-MM-DD` returns the existing Sun recipe defaults,
+the wiring list, local build records and authority limits. Dates are UTC.
+The existing defaults carry ledger-derived calibration/product information;
+they are a starting point for review, not a new verification of live payloads.
+The proposed static window must be checked for sky and hardware changes.
+`recorded_diagnostics` links existing reports, notebooks and figures adjacent
+to the ledger products, through `/api/commissioning-recorded/artifacts/{id}`.
+These are historical evidence, not freshly rendered diagnostics. A factorial
+weights file can use several calibrations; its ledger calibration is one
+reference, not proof that every beam uses that calibration.
+
+`POST /api/commissioning/stage` takes `source`, `tag`, `source_window`,
+`static_window`, `antennas`, `ref_ant` and `reviewed: true`. Windows use the existing
+calibration API's UTC syntax. Each source/static window is limited to one hour.
+The existing calibration admission validator checks Sun-only operation, time
+bounds, reference antenna, recipe invariants and approved IB-generator identity.
+This last check is inherited admission policy; this endpoint does not run that
+generator.
+
+Staging writes a UUID-scoped private layout snapshot, recipe JSON and state JSON.
+Only functional antennas can be selected. The snapshot's inclusion flags match
+the reviewed selection, avoiding the driver's silent intersection with old
+inclusion flags. It never edits `antenna_layouts/current` or CASMAN. The response
+contains `id`, `state: staged`, `recipe`, `command`, hashes, resource `budget`,
+warnings and an initially empty `artifacts` list. A staged request is not a build.
+
+`POST /api/commissioning/{id}/start`, body `{"confirm_id":"<id>"}`, is the explicit
+human build action. It rechecks recipe/layout hashes, current wiring and free
+space, acquires a process lease, then starts only:
+
+```text
+python -m bf_weights_generator.make_cal_and_weights --config /path/to/recipe.json
+```
+
+The existing canonical driver supplies all calibration, exact-grid, validation,
+plot and notebook implementation. No new solver, reader or calibration plotting
+algorithm is added. The web wrapper enforces a 30-minute wall/CPU budget,
+24 GiB per-process address-space limit and 2 GiB per-file limit, and requires 10 GiB free
+before launch. CPU and address-space limits apply to individual processes, not
+an aggregate cgroup; the wall deadline covers the process group. These are
+limits, not runtime/memory predictions. One process
+lease prevents concurrent builds across web processes. Logs, caches and products
+stay in the isolated build directory. No expensive build was run to test this API.
+
+The canonical driver generates a new exact 512-beam grid. This does not preserve
+custom B0329 factorial cells from the recorded deployed product. It writes CB
+weights and diagnostics; the required paired IB generation/inspection remains a
+separate step. Deployment and restart-default replacement are disabled, with no
+deploy-script or registry invocation. A successful process enters `review_required`,
+not `approved` or `deployed`. Review notebook `SKIPPED` sections explicitly.
+
+`GET /api/commissioning/{id}` returns state and allowlisted PNG/report/notebook
+artifacts; `GET /api/commissioning/{id}/log` returns at most the final 128 kB.
+`GET /api/commissioning/{id}/artifacts/{artifact_id}` serves only discovered files
+inside that build. If the web process exits during a build, a running record may
+remain unresolved: inspect its log and process state before taking any action.
+The API labels a record whose web supervisor no longer exists `interrupted`,
+with completion unknown; a surviving builder still holds its exclusion lease.
+There is no automatic retry, restart or deployment.
+
+The canonical source-tracking beam diagnostic is not the separately requested
+stationary Cyg A transit experiment. Rank-1 and phase drift alone do not establish
+beam sensitivity or authorize deployment. The historical stationary experiment
+and its exact-response comparison remain separate scientific workflows.
+
+## B0329 history
+
+The page opens with detection dates and one large saved fold per date, newest
+first. One caption identifies PDMP folds from dumped filterbanks; long outcome,
+configuration and directory text is inside **Notes & saved plots**. Click a
+plot to enlarge and zoom it. **All observations** includes non-detections,
+disputed attempts and withdrawals. Grouping combines same-calendar-date rows
+without dropping their notes. A date with no accessible image stays visible.
+
+`GET /api/sources?q=B0329` returns `sources[0].attempts` with every B0329 row from
+the canonical `casm-wiki/detections.md` ledger, newest first. Rows preserve date,
+configuration and complete outcome text, including non-detections, nulls and
+retractions. Multiple qualified S/N/width measurements in one row are retained
+as prose; `snr` and `width_ms` are null rather than guessed from the first number.
+
+Each row's `status` is one of `non_detection`, `contested`, `detection` or
+`recorded_attempt`. `detection` is set only when the outcome prose (outside any
+backticked filename) contains the word DETECTION and does not contain
+NON-DETECTION, and the row is not `contested`; a plot merely named
+`..._detection.png` does not set it. Status is never inferred from `snr` or any
+number in the text. Eight older ledger rows describing successful folds without
+that literal word have reviewed detection overrides, keyed by their exact
+SHA-256-derived row IDs in `LEGACY_DETECTIONS`. Any change to one of those rows
+invalidates its override; neither its date nor a high S/N alone carries it forward.
+
+Saved PNGs are discovered only under explicit ledger directories and that date's
+wiki evidence folder: at most two nested levels, 3000 directory entries and
+80 images per attempt. Raw/filterbank/dump subtrees are excluded. Each artifact
+has an opaque identifier and URL; symlinks and out-of-root paths are refused.
+This is archive discovery, not new folding or scientific reclassification.
+
+`artifacts[0]` is the headline plot: every backticked `.png` basename named in
+the row's outcome, then its directory text (brace patterns like `name.{png,log}`
+expanded, full paths matched by basename), is promoted to the front of
+`artifacts` in that order. A name not found among the row's own scanned
+artifacts is borrowed from another row sharing the same `YYYY-MM-DD` date
+prefix (same URL, not a copy). `headline_from_ledger` is true when
+`artifacts[0]` was named this way, false when it is merely the first PNG the
+scan happened to find. `HEADLINE_PDMP` adds reviewed per-row PDMP preferences,
+including the June 3 SVD fold instead of its null StEFCal control and the
+August 24 high-altitude fold instead of its extended low-altitude trial.
+Those preferences only reorder discovered files, never create artifact paths.
+`headline_selection: reviewed_pdmp` records that selection; `headline_from_ledger`
+still states whether its basename was explicitly named in the row. Filenames
+and all associated plots remain in the expandable notes; associated controls
+and unsuccessful folds are not relabelled as detections.
+The preferred path suffix also disambiguates identical filenames in different
+fold directories. `headline_artifact` is null when the reviewed detection plot
+is unavailable, even if other associated files exist. In particular, the May 25
+date remains visible but its free-DM artifact-fit PNGs stay in Notes rather than
+representing the recorded at-par result. August 4/5 select checked DM-locked
+folds, not the old broad-artifact/uncorrected-period variants. Discovery also
+admits the exact preferred PNG basename when it lacks `pdmp` or `fold`.
+
+`artifact_scan_partial` reports a discovery cap. Missing files do not remove the
+attempt. A directory-associated plot is not automatically a valid detection;
+read the corresponding ledger qualifications. Unknown source queries return
+`state: no_match`; a missing ledger is `unavailable`.
+
+## Sun, Cyg A, Cas A and Tau A visibility history
+
+The selector shows **B0329** (default), **Sun**, **Cyg A**, **Cas A**, **Tau A**.
+Free-text aliases include `cyg-a`, `Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a`,
+`Taurus A` and `Crab`. B0329 remains the saved PDMP/filterbank gallery.
+Each visibility date shows a fixed-beam dynamic spectrum and its band-averaged
+power-versus-time curve, with white axes, a transit marker and click-to-zoom.
+Dates and times on the page use OVRO local time. Both plots hold the beam at
+the source's transit altitude/azimuth so the source crosses it. This is no
+longer a source-tracking view.
+
+`GET /api/sources?q=sun` (or another selector name) returns `kind: visibility_beam`, the current
+ledger calibration identity, native-cache coverage and available `transits`.
+Catalog dates are UTC, newest first, with the latest three completed windows
+selected from at most seven searched dates. They require at least
+three cached native integrations within ±2 hours of the source's meridian
+transit. Normally only three days survive native-cache retention. The catalog
+does not list a window until its end is behind native-cache coverage, or treat
+a date as a detection. Each row has a `cache_key` tied to source, date, figure
+version, deployed calibration and dated layout identity. Browser Cache Storage
+retains at most three figure responses per source, with a memory fallback when
+browser storage is unavailable. Switching sources preserves loaded views and
+in-flight requests. Only a new completed date needs a new read; successful
+replacement evicts the oldest saved browser figure. A changed deployed cal or
+layout invalidates reuse. Clearing browser storage requires rebuilding figures
+from the available native cache; this is not a permanent server-side archive.
+The small catalogue refreshes every five minutes while selected. No figure
+polling, continuous native read or SNAP acquisition is introduced.
+
+`GET /api/sources/transits/{source}/{day}?calibration_id=<id>` accepts canonical
+`source` values `sun`, `cyg_a`, `cas_a` and `tau_a`, a `YYYY-MM-DD` UTC date and the catalog's
+32-hex calibration ID. A changed/unavailable calibration returns 409: refresh
+history rather than silently using a different solution. No arbitrary product
+paths, old averaged-cache fallback or raw archive scan are accepted.
+
+The default is the latest deployment-ledger calibration, never the newest trial
+build on disk. Creating unuploaded calibration/weights files does not change
+the default or invalidate browser figures. That deployed calibration is applied to **every**
+displayed date, not a claim that it was deployed on that historical date or
+that every beam in a mixed-calibration weights product uses it. The page names
+the file; Plot details records the policy, dated layout, antenna IDs, shard IDs
+and read budget. All 2-32 distinct calibration antennas must be wired in that
+dated layout, without a silent subset or substitution. The current calibration
+can therefore use a different antenna set from a manually selected Visibilities view.
+
+The `transit_center` helper selects one altitude maximum per UTC date.
+The date-keyed catalogue can omit a crossing when two transits fall on the
+same UTC date. The gallery reports calibrated cross-power in weighted
+correlator counts.
+
+The maintained `casm_vis_analysis.sources.source_altaz` resolves the transit
+pointing. `casm_vis_analysis.beam_power.beam_power_vs_time` holds that altitude
+and azimuth fixed, with geometric sign −1 and applies `c_i conj(c_j)` once, at the
+3072 native frequency channels. Calibration flags and nonfinite weights mask
+channels. Stored-pair orientation and compact selected-triangle mapping retain
+physical antenna identity. Output is signed cross-only power,
+`2 Re(sum_{i<j} w_i conj(w_j) V_ij)`, **not** total tied-array power or `|V|`.
+Autos are excluded; no static/off-source subtraction or flux calibration is
+performed. Negative values remain valid and the units are calibration-weighted
+correlator counts, not Jy. A crossing tests calibration and geometric phasing
+in the cached visibilities, not the quantized weights uploaded to hardware.
+RFI, other sources, calibration errors and partial coverage can obscure or
+shift a peak. A peak alone is not a calibration pass/fail or source detection.
+
+The four-hour window admits at most 110 integrations. Balanced groups of at
+most 26 integrations are read and beamformed sequentially, retaining only
+power spectra between groups. Each native read retains the existing 500 MiB
+limit; calibration metadata is limited to 32 MiB. Calibration and beamforming
+precede frequency-only averaging to 128 display bins. Missing cross baselines
+propagate to missing beam samples; flagged/missing channels remain in place
+until display averaging, which averages available values within each bin.
+First-of-file position never excludes a sample. Actual time gaps stay blank.
+Each plot uses its own labelled symmetric linear colour limits; no channel
+normalization is applied. Edge-truncated windows are labelled partial.
+
+The 1D curve is the equal-weight arithmetic mean over the fixed set of good
+native channels, before display averaging. It matches the canonical API's
+`power`, not an unweighted mean of the 128 display bins. No time smoothing,
+absolute value, peak fitting or baseline subtraction is used. A missing good
+channel makes that integration's curve value null; missing samples and time
+gaps are not joined. The four-hour span provides shoulders around the broader
+Cas A crossing in the current geometry; it does not guarantee complete
+off-source coverage for every future array/calibration or retained date.
+
+The response includes `tile` (PNG and colour scale), native `freq_mhz`, actual
+`t0`/`t1`, `integration_s`, `samples`, `antenna_ids`, calibration and `details`.
+`preview` contains `time_unix` (T), averaged `freq_mhz` (F≤128) and signed
+`cross_power` (T×F), with nonfinite values represented by null. The
+response also contains `beam_mode: stationary_transit`, fixed `pointing`
+(altitude/azimuth in degrees and transit Unix time), `window_hours: 4`, and
+`light_curve`: `time_unix` (T), `cross_power` (T, nullable), `channels` and
+`freq_range_mhz` (minimum/maximum good-channel centers, not a contiguous-band claim).
+The in-memory
+LRU holds at most 12 results, keyed by source/date, calibration, layout and
+shard identities; large reads share the array-overview lock. GET requests do
+not write visibility, calibration or plot files, or start acquisition.
+
+`tests/test_source_transits.py` covers aliases, dates, channel order, calibration
+amplitude/phase, reversed packet pairs, signed values, excluded autos, missing
+samples, native-only chunked reads, fixed pointing, band means, cache invalidation and JSON output. Browser checks
+are in `scripts/check_source_transits_browser.py`; the bounded live independent
+Hermitian-matrix check is `scripts/check_source_transits_science.py`.
+
+Preview dependency: the local `casm_vis_analysis` working tree already supplies
+`beam_power_vs_time(return_spectrum=True)` and
+`calibration_checks.transit_center`. Those existing calibration-workspace
+additions are not committed by this monitor change. Preserve and review them
+together before deploying from clean checkouts; the historical central API
+snapshot does not describe these additions.

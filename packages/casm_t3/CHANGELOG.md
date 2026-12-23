@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to `casm_t3` are recorded here, newest first. The
+format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `t3-web --host` and `--port` choose the listening address (default 127.0.0.1) and port
+  (default 8050).
+- `t3-web --allowed-host NAME` serves a host name besides loopback; repeat it for more names.
+
+### Changed
+
+- Docs and comments name the live search config by file name only.
+- Require Python 3.11 or newer, as `casm_io` does.
+- Declare the GPL-3.0 license in the package metadata.
+- Remove em dashes from comments, docstrings and messages. Slack cards separate
+  the candidate link from its S/N with a colon.
+- Document each app, replay, and the beam-ellipse records kept by `t3-weights-watch` (`docs/weights-watch.md`).
+- Document the plotter, event collection, replay, and janitor commands.
+- Replay tests compare every sample with `casm_t2.frb_noise_fil` without requiring site data.
+- Declare `fastapi`, `jinja2`, `python-multipart` and `uvicorn` for `t3-web`.
+- The `t3-weights-watch` documentation identifies `casm-deploy-weights` as the writer that records live uploads.
+- T3 reads archive, cleanup, weights and posting settings from the site configuration.
+- `pyproject.toml` declares `bf_weights_generator`, which `t3-weights-watch`
+  imports.
+
+### Fixed
+
+- Raise the image-panel mask key by 1 pt so it clears the two-line title of the gulp row below it.
+- `t3-solar-janitor start` passes the caller's site file and `CASM_*` overrides to the
+  units it starts. Tests skip when `casm_io` is not installed.
+- `t3-web` refuses a label (403) unless the request is addressed to a loopback name and any
+  `Origin` header is the viewer's own address. A page on another site can no longer write
+  labels through an SSH forward.
+- `t3-web` no longer counts the host name `testserver` as loopback.
+
+### Breaking changes
+
+- `t3-web` listens on 127.0.0.1 (was every interface). Pass `--host` to listen elsewhere;
+  label buttons still work only through a loopback address.
+- `t3-web` writes labels and the FRB catalog only when started with `--allow-label-writes`.
+  Without it the label buttons answer 403 and the T2 database is unchanged.
+- `t3-web` answers 403 to any request addressed to a host name other than loopback or an
+  `--allowed-host` name.
+
+## [0.1.0] - 2026-12-22
+
+### Changed
+
+- Moved into the casm-services repository as `packages/casm_t3`. The code is the
+  same as in the standalone repository.

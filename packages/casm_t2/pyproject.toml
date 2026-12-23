@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "casm-t2"
+version = "0.1.0"
+description = "CASM T2: real-time candidate ingest, filtering and dump triggering"
+license = {text = "GPL-3.0"}
+requires-python = ">=3.11"
+dependencies = [
+    "bf-weights-generator",
+    "h5py",
+    "numpy",
+    "pyyaml",
+    "scikit-learn",
+    "casm_io",
+    "casm-offline-frb-injector",
+    "casm-t3",
+]
+
+[project.scripts]
+casm-deploy-weights = "casm_t2.weights_deploy:main"
+t2d = "casm_t2.apps.t2d:main"
+t2-frb-noise-fil = "casm_t2.frb_noise_fil:main"
+t2-convert-fil-to-dada = "casm_t2.convert_fil_to_dada:main"
+t2-inject = "casm_t2.apps.inject_daemon:main"
+t2-inject-report = "casm_t2.apps.inject_report:main"
+t2-inject-slack-preview = "casm_t2.apps.inject_slack_preview:main"
+t2-replay = "casm_t2.apps.replay:main"
+t2-dump = "casm_t2.dump_client:main"
+casm-voltage-dump = "casm_t2.dump_client:voltage_main"
+
+[tool.setuptools.packages.find]
+include = ["casm_t2*"]
+
+[tool.pytest.ini_options]
+# reference/dsa110-T2 ships its own tests for a package we do not install.
+testpaths = ["tests"]

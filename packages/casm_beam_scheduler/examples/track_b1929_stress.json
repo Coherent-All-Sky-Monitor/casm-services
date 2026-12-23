@@ -1,0 +1,21 @@
+{
+  "_comment": "Track B1929 and three nearby declinations every minute. Allow about 80 GB for snapshots. Replace example paths and antenna IDs. Keep from_weights and use the deployed weights to preserve the other beams.",
+  "layout_csv": "/path/to/layout.csv",
+  "freq_config": "layout_64ant",
+  "calibration": "/path/to/calibration_1.h5",
+  "inactive_antennas": [2, 3],
+  "scale": 8064,
+  "cadence_sec": 60,
+  "start_utc": "now",
+  "duration_sec": 38000,
+  "lookahead_sec": 120,
+  "n_beams": 512,
+  "beams": [
+    {"track": {"ra_deg": 293.0579, "dec_deg": 10.9925}, "name": "B1929+10",        "index": 0},
+    {"track": {"ra_deg": 293.0579, "dec_deg": 12.9925}, "name": "B1929_dec+2",      "index": 1},
+    {"track": {"ra_deg": 293.0579, "dec_deg":  8.9925}, "name": "B1929_dec-2",      "index": 2},
+    {"track": {"ra_deg": 293.0579, "dec_deg": 14.9925}, "name": "B1929_dec+4_grat", "index": 3}
+  ],
+  "fill": {"mode": "from_weights", "path": "/path/to/weights.h5"},
+  "output": {"upload": false, "streams": [0, 1, 2, 3, 4, 5], "save_dir": "/path/to/tracking_weights"}
+}

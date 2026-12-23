@@ -1,0 +1,212 @@
+# t2d config. Edit, then `systemctl --user restart t2d`.
+
+# The site config sets the address hella sends to.
+listen_host: 127.0.0.1
+# One TCP port per hella job, in job order. Use the ports hella publishes to.
+ports: [40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008]
+# Bytes one connection may send (16 MiB); a larger batch is logged and dropped.
+max_batch_bytes: 16777216
+
+# Gulp coalescing: flush when all coalesce_jobs jobs have reported and
+# coalesce_s of quiet has passed, or at coalesce_max_s.
+coalesce_s: 0.25        # s of quiet after the last batch
+coalesce_jobs: 8        # jobs expected per gulp; defaults to len(ports)
+coalesce_max_s: 8.0     # s, one gulp; short gulps are dropped whole (skipped=1)
+db: /path/to/t2.sqlite
+
+# The site config turns dumps on for live running (shadow false, dumps_enabled true).
+shadow: true            # dry run: cluster and record, no dumps, no cards
+dumps_enabled: false    # false: decide and record as suppressed_commissioning,
+                        # send no dump command, write no card
+
+veto_widths: [6]        # boxcar width indices dropped at parse time; [] disables
+max_cands_per_gulp: 20000   # bound on what reaches DBSCAN; 0 disables
+storm_skip_gulp: true   # true: drop a gulp over the cap whole, do not shed
+
+cluster:
+  eps: 1.0
+  min_samples: 5
+  samp_scale: 64.0      # samples (~67 ms)
+  dm_idx_scale: 32.0    # DM trials (~12 pc/cc)
+  width_scale: 2.0      # log2(width) steps
+  # Sky link scales, degrees. Fallback only: t2d prefers the beam ellipse
+  # stored on the live weights product.
+  beam_fwhm_x_deg: 18.1   # E-W
+  beam_fwhm_y_deg: 3.9    # N-S
+  beam_scale: 4.0       # fallback beam-index axis, used with no pointing table
+
+tiers:                  # peak-SNR thresholds
+  A: 30.0
+  B: 14.0               # lowest tier that triggers
+  C: 12.0               # stored, never triggers; also the DB storage floor
+
+filters:
+  beam_veto: []         # peak beams that never trigger (beam 2 removed 2026-09-22)
+  max_nbeam: 32         # more distinct beams: rfi_wide, never triggers
+  max_sky_extent_deg: 36.0  # deg of member-beam span: rfi_wide; 0 disables
+  dm_floor: 20.0        # pc/cc, blind triggers require peak DM >= this
+  # Clusters at hella's first DM trial with a wide boxcar are zero-DM
+  # impulses: tagged dm_floor, stored, never trigger. max_dm_lo 0 disables.
+  dm_floor_veto:
+    max_dm_lo: 20.6     # pc/cc
+    min_width: 4        # boxcar width index
+
+# Multi-beam coincidence on raw candidates: tag occupancy:<n>, never trigger.
+occupancy:
+  min_beams: 56         # distinct beams; 0 disables
+  window_samp: 256      # +-0.27 s at 1.048576 ms
+
+trigger:
+  fast_path: false      # false: strict cluster-first, dump only after DBSCAN
+  pre_s: 2.0
+  post_s: 2.0
+  storm_lockout_s: 300  # s after the last lockout-clock restart in which a
+                        # blind trigger is refused; 0 disables
+  storm_lockout_reset: triggered  # triggered: only a dump that went out (a
+                        # Slack post) restarts the clock, at most one blind
+                        # dump per 300 s. eligible: every eligible event does,
+                        # one dump per storm (the rule before 2026-09-22).
+  disk_floor_gb: 200    # refuse any dump if the target fs has less free
+  intensity:
+    min_spacing_s: 60   # prevents overlapping dump writes
+    daily_max: 300      # runaway-storm backstop
+  voltage:
+    enabled: false      # tier A only
+    tier: A
+    min_spacing_s: 600
+    daily_max: 2
+    # Known-source DM windows: a voltage dump for any cluster whose peak DM,
+    # S/N and peak-beam pointing match, at any tier and independent of
+    # `enabled`. Requested before the intensity dump. A dump is about 12.4 GB/s
+    # over the six streams (4.5 s: ~56 GB, half on each node).
+    archive_root: /path/to/EVENTS   # window dumps move to <root>/<event>/voltages/stream_N
+                                         # on the node that wrote them; '' leaves them in place
+    dm_windows:
+      - name: crab
+        enabled: true
+        dm_lo: 55.5         # Crab DM 56.7 +- hella trial spacing and fit scatter
+        dm_hi: 58.0
+        min_snr: 10.0       # hella floor; below tier C the match is still stored
+        width_caps:         # [S/N at or above, max peak boxcar index]; 2**idx samples
+          - [12.0, 5]       # index 6 is already gone (veto_widths)
+          - [10.0, 3]       # 8.4 ms: wider boxcars at S/N 10-12 were RFI
+        ra_deg: 83.633      # J2000
+        dec_deg: 22.014
+        radius_deg: 20.0    # peak beam pointing within this of the Crab
+        min_alt_deg: 15.0   # Crab altitude
+        allow_tags: [occupancy, dm_floor]   # dm_floor only when inherited, see policy.py
+        pre_s: 1.0          # window: event - pre_s .. event + sweep + width + post_s
+        post_s: 3.0         # 4.5 s at the Crab DM, the intensity dump's length; the
+                            # start is kept late because the ring reach (~60 s) binds there
+        timeout_s: 30.0
+        min_spacing_s: 60
+        daily_max: 10
+        intensity: true     # also the intensity dump + card (T3 figure, #candidates post)
+
+context:                # T1 neighbourhood embedded in trigger cards
+  window_s: 4.0
+  delay_s: 8.0
+  max_members: 3000
+
+# t2-inject: scheduled live injections. Ledger rows are written before the FIFO
+# write; t2d tags matching clusters 'injection' and never dumps them.
+injection:
+  enabled: false            # t2-inject refuses to start unless true; the site config turns it on
+  cadence_min: 60
+  streams: [0, 1, 2, 3]
+  # One entry per drawn quantity: {dist: uniform|loguniform|choice|fixed|powerlaw, ...},
+  # lo/hi for ranges (+ alpha for powerlaw: N(>x) ~ x^-alpha, 1.5 = Euclidean),
+  # values (+ weights) for choice, value for fixed. CLI flags
+  # override. dm: pc/cc, clamped to [0, 1000]. fwhm_ms: ms, log-uniform, keep
+  # <= 30 so hella reports ibox <= 5 (ibox 6 is vetoed); < 2.469 clamps up.
+  # inject_snr: true analytic S/N, not what hella reports.
+  sample:
+    dm:         {dist: uniform,    lo: 100.0, hi: 900.0}
+    fwhm_ms:    {dist: loguniform, lo: 2.5,   hi: 30.0}
+    # lo 12 since 2026-10-21 (was 8): raise the injected-S/N draw floor.
+    # Reported S/N still depends on width/noise; this is not a detection guarantee.
+    inject_snr: {dist: powerlaw,   lo: 12.0,  hi: 100.0, alpha: 1.5}   # Euclidean, 2026-10-12
+  summary_dm_bins: [100.0, 300.0, 500.0, 700.0, 900.0]   # daily summary tally
+  # Cap on the predicted hella-reported S/N; above it the injected S/N is
+  # scaled down. Flat to mid_max_ms, then wide_base*sqrt(wide_ref_ms/FWHM).
+  reported_snr_cap:
+    narrow: 50.0            # FWHM below narrow_max_ms
+    narrow_max_ms: 6.0
+    mid: 40.0               # FWHM narrow_max_ms to mid_max_ms
+    mid_max_ms: 15.0
+    wide_base: 40.0
+    wide_ref_ms: 12.0
+  # hella-reported S/N over the analytic matched-filter S/N, [fwhm_ms, ratio],
+  # for IB subtraction on.
+  rec_per_true_table:
+    - [4.7, 1.40]             # scaled from the sub-OFF sweep, not measured
+    - [11.8, 1.30]            # measured, 4 shots
+    - [23.5, 0.77]            # scaled from the sub-OFF sweep, not measured
+  rec_per_true: 1.30          # fallback when rec_per_true_table is absent
+  # Live-std guard after a beamformer restart: Redis keeps the last published
+  # value, so wait for it to change or skip the shot as fire_failed.
+  max_std_age_s: 30.0         # s since restart below which the guard applies
+  std_wait_s: 120.0           # s to wait for a new value before giving up
+  std_poll_s: 5.0             # s between reads
+  nchan_usable: 2600          # 3072 minus the 472-channel 470-484 MHz mask
+  # counts. u8 truncation costs >20% of the S/N below 4 and the rendered
+  # profile keeps only ~half its fluence at 2, but at 4 the faintest pulse
+  # the solver can render is S/N 10-35 depending on width and beam noise, so
+  # S/N 8 shots need 2-3. The logged inject_snr is the post-truncation value.
+  amp_floor: 2                # 2 since 2026-10-19 (was 4)
+  std_bandpass_factor: 1.4    # Redis std over per-channel std in band (1.33-1.47 measured)
+  amp_range: [25.0, 45.0]     # stream counts
+  reconcile_wait_s: 180       # maximum wait from submission; positive matches end early
+  reconcile_poll_s: 5         # read new output only, while dump/plot work runs
+  reconcile_health_s: 45      # larger output gaps make a negative result unconfirmed
+  match:
+    dm_fraction: 0.02         # peak DM tolerance = max(fraction * injected DM, floor)
+    dm_floor: 5.0             # pc cm^-3
+    width_below_factor: 8.0   # kernel FWHM >= injected FWHM / 8, or one sample
+    width_above_factor: 4.0   # kernel FWHM <= max(4 * injected FWHM, 16 ms)
+    width_upper_floor_ms: 16.0
+  # Replay: recorded background with the synthetic pulse re-added, posted to
+  # the injection channel. The window is anchored on the median lead (recovered
+  # stamp minus inject_utc) of recent recovered shots, because the lead moves
+  # with the core SNAP epoch, its drift and host clock fixes (docs/operations.md).
+  # The end also includes the DM sweep and margin.
+  replay:
+    post: never               # always | daily | on_miss | never
+    dump_anchor: recent_lead  # recent_lead | inject_utc (fixed pre/post only)
+    dump_lead_n: 5            # recovered shots in the median lead
+    dump_before_lead_s: 11    # s before the median lead, window start
+    dump_after_lead_s: 8      # s after the median lead, window end before the sweep
+    dump_pre_s: 3             # fallback, no recovered shot: s before inject_utc, start
+    dump_post_s: -15          # fallback: s before inject_utc (negative: after), end before the sweep
+    dump_sweep_margin_s: 2    # s added after the DM sweep, for the pulse width
+    dump_max_ahead_s: 40      # s past the request the end may reach (host clock)
+    dump_timeout_s: 90        # s floor; the reply waits ~28 s read delay past the end
+    keep_dump: false          # keep the .dada after plotting
+    on_miss: none             # none: render nothing | expected: pulse where due
+    keep_dump_on_miss: true
+    events_root: /path/to/EVENTS
+    command: t3-replay-injection
+    clean: hella              # none: as recorded | hella: offline replica of the live flagging chain
+    sumthreshold: default     # with clean hella: add the SumThreshold stage (live since 2026-10-12)
+    mask_records: /path/to/hella_masks   # hella flag-record dir, passed as --mask-records; '' = replay unmasked
+  scratch_dir: /path/to/injections
+  # t2d writes the gulp block of every gulp with an injection cluster here,
+  # <utc_start>_g<gulp>_c<cluster_id>.json, for t3-replay-injection's v3
+  # bottom row (must be readable where replay.command runs: the primary correlator). Files
+  # older than gulp_keep_days are pruned on each write. Unset disables.
+  gulp_dir: /path/to/injection_gulps
+  gulp_keep_days: 14
+  # Slack uses the token and channel files configured in site.toml.
+  # Preview offline with t2-inject-slack-preview.
+  slack:
+    enabled: false            # the site config turns it on for live posting
+    mode: sent_then_update    # sent_then_update | single | sent_then_edit
+    summary_figures: false    # build the injected-vs-recovered S/N figure
+    dry_run_dir: null         # path: write .txt per message, open no socket
+    channel: null             # overrides the dotfiles
+    streak_every: 5           # attention message per N consecutive misses
+    web_base: https://example.org   # t3 web app, for the recovered link
+
+# Beam pointings for cluster rows and trigger cards, maintained by
+# deploy_bf_weights and t3-weights-watch.
+weights_registry: /path/to/registry

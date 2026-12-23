@@ -1,0 +1,4 @@
+.power-scale-control{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.power-scale-control button[aria-pressed=true]{background:#dceaff;color:#183459;border-color:#acc8eb}
+.figure-modal .power-scale-control{margin-bottom:8px}
+.figure-modal .power-scale-control button[aria-pressed=true]{background:#264c79;color:white;border-color:#264c79}

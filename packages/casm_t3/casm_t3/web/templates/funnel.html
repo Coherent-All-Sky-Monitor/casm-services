@@ -1,0 +1,56 @@
+{% extends "base.html" %}{% block head %}<meta http-equiv="refresh" content="60">{% endblock %}
+{% block content %}
+<h2>T1 to T2 pipeline stats</h2>
+<form method="get" style="margin:0.5em 0">
+  <label>time range:
+  <select name="hours" onchange="this.form.submit()">
+    {% for h, lbl in presets %}<option value="{{ h }}"{% if h == hours %} selected{% endif %}>last {{ lbl }}</option>{% endfor %}
+  </select></label>
+</form>
+{% if now %}
+<table style="margin-top:0.4em">
+<tr><th>OVRO local</th><th>UTC</th><th>LST/RA on the meridian</th></tr>
+<tr><td id="clk-local"></td><td id="clk-utc"></td><td id="clk-lst"></td></tr>
+</table>
+<table>
+<tr><th class="l">source</th><th>alt °</th><th>az °</th><th>dec °</th><th>transit</th></tr>
+{% for s in now['sources'] %}<tr>
+ <td class="l">{{ s['name'] }} {% if s['alt'] > 0 %}<span class="tag lbl-frb">up</span>{% endif %}</td>
+ <td>{{ '%.1f' % s['alt'] }}</td><td>{{ '%.1f' % s['az'] }}</td>
+ <td>{{ '%.1f' % s['dec'] }}</td><td>{{ s['transit'] }}</td>
+</tr>{% endfor %}</table>
+<script>
+// Clocks tick client-side between page refreshes; LST advances at the
+// sidereal rate from the server-computed anchor.
+const anchorMs = {{ now['epoch_ms'] }}, lst0 = {{ now['lst_h'] }};
+const pad = n => String(n).padStart(2, "0");
+function hms(h) {
+  h = ((h % 24) + 24) % 24;
+  const H = Math.floor(h), M = Math.floor((h - H) * 60),
+        S = Math.floor(((h - H) * 60 - M) * 60);
+  return pad(H) + ":" + pad(M) + ":" + pad(S);
+}
+function tick() {
+  const d = new Date();
+  document.getElementById("clk-utc").textContent =
+    d.toISOString().slice(0, 19).replace("T", " ");
+  document.getElementById("clk-local").textContent = d.toLocaleString("en-CA",
+    {timeZone: "America/Los_Angeles", hour12: false}).replace(",", "");
+  document.getElementById("clk-lst").textContent =
+    hms(lst0 + (d.getTime() - anchorMs) / 1000 * 1.00273790935 / 3600);
+}
+tick(); setInterval(tick, 1000);
+</script>
+{% endif %}
+<p class="muted">last 1 h: {{ hour['cands_s'] }} T1 cands/s · {{ hour['stored'] or 0 }} stored ·
+{{ hour['would'] or 0 }} trigger-worthy.<br>
+Last {{ win_label }}: {{ win['cands'] or 0 }} T1 cands ({{ win['cands_s'] }}/s) ·
+{{ win['clusters'] or 0 }} clusters · {{ win['stored'] or 0 }} stored ·
+{{ win['would'] or 0 }} trigger-worthy · auto-refreshes every 60 s</p>
+<img src="/stats/plot.png?hours={{ hours }}&ts={{ ts }}" style="max-width:1050px">
+<h3>recent gulps</h3>
+<table><tr><th>gulp_utc</th><th>jobs</th><th>cands</th><th>clusters</th><th>stored</th><th>trig</th><th>ms</th></tr>
+{% for r in rows %}<tr><td>{{ r['gulp_utc'][:19] }}</td><td>{{ r['n_jobs'] }}</td>
+<td>{{ r['n_cands'] }}</td><td>{{ r['n_clusters'] }}</td><td>{{ r['n_stored'] }}</td>
+<td>{{ r['n_would'] }}</td><td>{{ r['clustering_ms'] }}</td></tr>{% endfor %}</table>
+{% endblock %}

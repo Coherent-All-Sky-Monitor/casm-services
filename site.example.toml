@@ -1,0 +1,173 @@
+# Copy the entries you need to ~/.config/casm/site.toml.
+# Explicit arguments take precedence over CASM_<KEY> and the file.
+
+# Primary correlator (beam streams 0-2)
+primary_host = "primary.example.org"
+# Secondary correlator (beam streams 3-5)
+secondary_host = "secondary.example.org"
+# Solar archive server
+archive_host = "archive.example.org"
+# Solar bot HTTP and HTTPS proxy
+http_proxy = "http://proxy.example.org:8080"
+# T2 daemon YAML
+t2_config = "~/.config/casm/t2d.yaml"
+# GCN listener YAML
+alerts_config = "~/.config/casm/alerts.yaml"
+# Shared bot token file, mode 600
+slack_token_file = "/path/to/slack_token_file"
+# Shared candidate channel ID file
+slack_channel_file = "/path/to/slack_channel_file"
+# Optional injection channel ID file
+injection_channel_file = "/path/to/injection_channel_file"
+# Solar bot token file, mode 600
+solar_token_file = "/path/to/solar_token_file"
+# Solar bot Slack channel ID, used by solar-bot --post
+solar_post_channel = "C0123456789"
+# Primary SEFD channel name
+sefd_channel = "example-channel"
+# SEFD channel ID cache
+sefd_channel_file = "/path/to/sefd_channel_file"
+# Injection web links
+injection_web_base = "https://injections.example.org"
+# Candidate web links
+candidate_web_base = "https://candidates.example.org"
+# Candidate database
+t2_db = "/path/to/t2.sqlite"
+# Weights registry
+weights_registry = "/path/to/weights_registry"
+# Per-stream defaults file
+weights_file_pattern = "/path/to/direct.dada.{stream}"
+# Merged weights log
+weights_log = "/path/to/weights_log"
+# Weights deploy: restart weights directory on both correlators
+default_weights_dir = "/path/to/default_weights_dir"
+# Beamformer log
+bfcorr_log = "/path/to/bfcorr_log"
+# Search log
+hella_log = "/path/to/hella_log"
+# Daemon log
+t2d_log = "/path/to/t2d_log"
+# Injector log
+inject_log = "/path/to/inject_log"
+# Redis password for live injection statistics on primary_host (mode 600)
+redis_password_file = "/path/to/redis_password"
+# Injection scratch directory
+injection_dir = "/path/to/injection_dir"
+# Gulp blocks for replay
+injection_gulps = "/path/to/injection_gulps"
+# Summary figures
+injection_summaries = "/path/to/injection_summaries"
+# Injection reports
+reports_dir = "/path/to/reports_dir"
+# Search candidates
+hella_cands_dir = "/path/to/hella_cands_dir"
+# Search mask records
+hella_masks = "/path/to/hella_masks"
+# Trigger cards
+t2_spool = "/path/to/t2_spool"
+# Candidate intensity dumps
+cand_beam_dump_dir = "/path/to/cand_beam_dump_dir"
+# Control port of intensity dump stream 0; stream N listens on this plus N
+intensity_control_base_port = 42000
+# Control port of voltage dump stream 0; stream N listens on this plus N
+voltage_control_base_port = 41000
+# Voltage dumps
+voltage_dump_dir = "/path/to/voltage_dump_dir"
+# Live storage mount
+voltage_mount = "/path/to/voltage_mount"
+# Candidate archive and injection plots
+candidates_dir = "/path/to/candidates_dir"
+# Local plots
+plots_dir = "/path/to/plots_dir"
+# Event archive
+events_root = "/path/to/events_root"
+# Artifacts rsync source, include trailing slash
+artifacts_remote = "secondary.example.org:/path/to/artifacts/"
+# Events rsync source, include trailing slash
+events_remote = "secondary.example.org:/path/to/events/"
+# Opt-in recorded mask fixtures
+t3_test_data = "/path/to/t3_test_data"
+# Beam dump to SIGPROC script
+beam_converter = "/path/to/converter.py"
+# Coherent beam dumps
+beam_dir = "/path/to/beam_dir"
+# Incoherent beam dumps
+incoh_beam_dir = "/path/to/incoh_beam_dir"
+# Local solar filterbanks
+solar_filterbanks = "/path/to/solar_filterbanks"
+# Remote solar archive
+solar_archive_dir = "/path/to/solar_archive_dir"
+# Bot output
+solar_bot_dir = "/path/to/solar_bot_dir"
+# Validation workspace
+solar_validation_dir = "/path/to/solar_validation_dir"
+# Visibilities
+vis_dir = "/path/to/vis_dir"
+# Antenna layout
+layout_csv = "/path/to/layout.csv"
+# SEFD products and history
+sefd_dir = "/path/to/sefd_dir"
+# Comma-separated pol1 packet indices
+sefd_inputs = "0,1,2,3"
+
+# casm_monitor
+# Local search node tag in existing records
+primary_label = "local"
+# Remote search node tag in existing records
+secondary_label = "remote"
+# SNAP SSH gateway
+snap_gateway = "gateway.example"
+# Bandpass bootstrap server
+kafka_broker = "broker.example:9092"
+# LMC monitor port when medusa.cfg does not set LMC_PORT
+lmc_port = 40300
+# Monitor database and shards
+monitor_store_root = "/path/to/monitor"
+# Status mounts, colon separated
+monitor_disks = "/path/to/data:/path/to/archive"
+# Expected search binary
+hella_executable = "/path/to/casm_hella_refactored"
+# Directory of the search configs, hella_<job>.cfg
+hella_config_dir = "/path/to/hella_configs"
+# Deployment ledger
+deployed_weights_csv = "/path/to/deployed_weights.csv"
+# Medusa settings
+medusa_cfg = "/path/to/medusa.cfg"
+# Shared board inventory
+snap_map_csv = "/path/to/boards.csv"
+# Dated layouts
+layout_dir = "/path/to/layouts"
+# Named input CSV for layout generator, slot,adc,row,col,pol
+snap_named_inputs = "/path/to/named_inputs.csv"
+# IB generator
+ib_generator_script = "/path/to/gen_ib_from_cb.py"
+# Export allowlist, colon separated
+cal_export_roots = "/path/to/exports:/path/to/other/exports"
+# Beam cache
+beams_root = "/path/to/monitor/beams"
+# Campaign plans
+campaign_root = "/path/to/campaign"
+# Pulsar ledger
+wiki_dir = "/path/to/wiki"
+# Allowed ledger roots, colon separated
+evidence_roots = "/path/to/evidence:/path/to/archive"
+# Checks and screenshots
+preview_dir = "/path/to/preview"
+# Beams checks
+beams_preview = "/path/to/checks/beams"
+# Restart checks
+beams_restart_dir = "/path/to/checks/restart"
+# Search checks
+search_check_dir = "/path/to/checks/search"
+# Playback checks
+playback_config = "/path/to/playback.yaml"
+# Reference solve
+cal_reference_dir = "/path/to/reference"
+# Reference layout
+cal_reference_layout = "/path/to/reference.csv"
+# Paper figure source
+paper_pdf = "/path/to/paper.pdf"
+# Solar figure source
+solar_figure = "/path/to/solar.png"
+# Optional IB regression products
+ib_test_dir = "/path/to/tests/ib"

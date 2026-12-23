@@ -1,0 +1,23 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+
+  - repo: https://github.com/kynan/nbstripout
+    rev: 0.9.2
+    hooks:
+      - id: nbstripout
+
+  - repo: local
+    hooks:
+      - id: site-guard
+        name: site guard
+        entry: python3 tools/site_guard.py
+        language: system
+        types: [text]
+      - id: agent-files
+        name: agent files stay untracked
+        entry: agent instruction files stay local; remove them from the commit
+        language: fail
+        files: (^|/)(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.claude/|\.codex/|\.cursor/|\.aider)

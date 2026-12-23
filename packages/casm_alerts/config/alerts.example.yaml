@@ -1,0 +1,40 @@
+# casm_alerts: the one user config. Restart casm-alerts.service after a change.
+
+slack:
+  enabled: false            # false: decide and store everything, post nothing
+  # Channel IDs (C...), one per file. The bot token is read from slack_token_file.
+  channel_file: /path/to/slack_channel_alerts
+  candidates_file: /path/to/slack_channel      # magnetar alerts are copied here
+  max_age_h: 12             # a first post is not made for a notice GCN issued longer ago than this
+                            # (history read after a long outage is stored, not posted)
+
+rules:
+  min_alt_deg: 20.0         # source altitude at OVRO at the event time; the beam grid starts here
+  frb:
+    min_snr: 30.0           # CHIME/FRB and DSA-110
+    min_snr_repeater: 15.0  # when the notice names a known source
+  magnetar:
+    max_sep_deg: 0.2        # match radius is max(this, 2 x position error)
+    max_err_deg: 1.5        # positions worse than this are never matched
+    frb_max_dm_ratio: 1.5   # an FRB counts as a magnetar only if DM <= ratio x NE2001 maximum
+  gw:
+    max_far_per_yr: 1.0
+    min_p_ns: 0.5           # P(BNS) + P(NSBH), or
+    min_sky_fraction: 0.5   # sky-map probability above min_alt_deg
+
+gcn:
+  credentials: /path/to/gcn_client             # client_id=..., client_secret=...
+  proxy: http://proxy.example.org:8080
+  silent_s: 300             # no heartbeat for this long: log it and reconnect
+  topics:
+    - gcn.notices.chime.frb
+    - gcn.notices.dsa110.frb
+    - gcn.notices.einstein_probe.wxt.alert
+    - gcn.notices.svom.voevent.eclairs
+    - gcn.notices.svom.voevent.mxt
+    - gcn.notices.svom.voevent.grm
+    - gcn.notices.maxi.gsc.unknown
+    - gcn.notices.maxi.gsc.known
+    - igwn.gwalert
+
+db: /path/to/alerts.sqlite

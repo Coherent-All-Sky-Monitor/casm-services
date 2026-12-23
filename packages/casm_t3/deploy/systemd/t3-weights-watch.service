@@ -1,0 +1,14 @@
+[Unit]
+Description=CASM T3 weights watch: records bfcorr weights reloads in the weights registry (primary watches both nodes)
+After=network-online.target
+
+[Service]
+EnvironmentFile=-%h/.config/environment.d/proxy.conf
+ExecStart=/path/to/bin/t3-weights-watch --log-file /path/to/logs/t3_weights_watch.log
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

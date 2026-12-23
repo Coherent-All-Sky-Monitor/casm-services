@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # The workspace takes the casm-software packages from ../casm-software, so
+    # both repositories are checked out side by side and every step runs here.
+    defaults:
+      run:
+        working-directory: casm-services
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: casm-services
+          fetch-depth: 0
+          persist-credentials: false
+      # Its default branch, until casm-services pins casm-software releases.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Coherent-All-Sky-Monitor/casm-software
+          path: casm-software
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - run: uv sync --frozen --all-packages
+      # Each check runs even when an earlier one failed.
+      - name: site guard
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python tools/site_guard.py
+      - name: changelog check
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: make changelog-check BASE="origin/$BASE_REF"
+      - name: ruff and tests
+        if: ${{ !cancelled() }}
+        run: make check
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/casm_monitor/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24  # an LTS release; the frontend names no Node version
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

@@ -1,0 +1,99 @@
+# Changelog
+
+All notable changes to `casm_monitor` are recorded here, newest first. The
+format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `npm test` runs the frontend tests in `frontend/tests/`.
+
+### Changed
+
+- The Commissioning page links the calibration walkthrough in the casm-software repository.
+- Docstrings and API notes no longer cite private notes or dated reviews.
+- The hella collectors read the search configs from the `hella_config_dir` site value
+  (or `CASM_HELLA_CONFIG_DIR`); an unset value is reported as `hella_cfg_unavailable`.
+  Add `hella_config_dir` to site.toml before upgrading.
+- The playback guide states the `--compare-off` check instead of one run's reply counts.
+- Calibration docs drop notes about the retired API snapshot.
+- Screenshots no longer show the telescope photo or a service port, and examples use neutral paths and names.
+- The Readiness page and status sentences find disk rows by their `_pct_used` key, so any configured mount name shows.
+- `web.allowed_hosts` (or `CASM_MONITOR_WEB_ALLOWED_HOSTS`, comma separated) lists the host
+  names the web app answers besides `localhost`, `127.0.0.1` and `::1`.
+- The web app listens on 127.0.0.1:8061 by default; port 8060 is retired.
+- Declare the GPL-3.0 license in the package metadata.
+- The Overview telescope photo is a site file: the monitor serves
+  `<store_root>/site_assets/telescope.jpg` and `telescope-440.jpg` at
+  `/api/site/telescope-photo`, and hides the photo box when they are absent.
+- Config keys, collectors and stored metric names use role names: `hosts.secondary_ssh`,
+  `hosts.snap_gateway_ssh`, `hosts.check_secondary`, `snap_gateway_min_interval_s`, the
+  `hella_secondary` cadence, `services.snap_gateway_*`, `services.secondary_ok`,
+  `search.secondary_*` and `CASM_MONITOR_SEARCH_SECONDARY_SSH`. Rename them in an existing
+  config and store before upgrading. The t2d check reads its port from the t2d YAML, and
+  the LMC port falls back to the site value `lmc_port`.
+- Remove em dashes from comments, docstrings and messages. Missing values in the
+  pages show `N/A`, or `?` in wiring and baseline labels, in place of a dash.
+- Fold the former central monitoring guide into the current workspace, visibility, SNAP and calibration documentation.
+- Document the visibility workflows, stored Imaging access and SNAP checks with examples.
+- Document the current workspace, service layout, and API, and archive the historical plan and rollout notes.
+- Beams and commissioning default to `sys.executable`. The Beams `python` setting still overrides it.
+- Declare `jinja2`, `nbformat` and `python-multipart`. The units in `deploy/systemd/` ship as examples.
+- Staging and upload jobs run `casm_t2.weights_deploy` with the monitor interpreter. Re-stage older builds before upload.
+- Monitor paths and hosts come from service configuration and casm_io.site.
+- SNAP views use the configured board inventory. Tests generate synthetic layouts.
+- `pyproject.toml` declares the six sibling packages it imports:
+  `bf_weights_generator`, `casm_imaging`, `casm_io`, `casm-t2`, `casm-t3` and
+  `casm_vis_analysis`.
+
+### Fixed
+
+- The HELLA runtime collector reports an unset `hella_config_dir` as an error payload.
+- HELLA error payloads and events name an unset site value without the path of the site file.
+- Two different mount paths no longer share a stored disk metric or a status row. Metric
+  names percent-escape `%` and `_` (as `%25` and `%5F`) before `/` becomes `_`.
+- Disk rows stay distinct when two mounts share a basename: those rows are keyed by the whole mount path.
+- The web app no longer counts the host name `testserver` as loopback. Tests add it with a
+  fixture.
+- WebSockets from another origin are refused, so a page on another site cannot read the status stream. The vite dev proxy sends the monitor's own origin.
+- The vite dev proxy gives only its own pages the monitor's origin. Another site's `Origin`
+  passes through unchanged, so the monitor refuses its writes and WebSockets.
+- Lock the build dependencies semver 6.3.2 and source-map-js 1.3.0, which fix two published advisories.
+- A site value missing for one service check (redis, kafka, t2d or the secondary node) skips
+  only that check: `services.<check>_unavailable` names the key, a `service_unavailable`
+  event marks the change, and the other checks still run.
+- The web app answers 403 to any request addressed to a host name it does not serve, and to
+  any write whose `Origin` is not the address the request was sent to. A page on another
+  site can no longer read or write through the SSH forward.
+- Keep cached and uncompressed HTTP replies valid with the current Starlette gzip middleware.
+- Keep strip table IDs stable when the default window is omitted.
+- Support provisional visibility maps with unknown polarizations.
+- Use stable test dates, route checks, and ephemeris comparisons across supported dependencies.
+- Use local ephemerides and simulate the process list in calibration API tests.
+- Remove the camera and GPS metadata from the telescope photo. The pixels are unchanged.
+
+### Removed
+
+- Remove `frontend/check-time.cjs`, which no longer ran; `tests/time-zones.test.mjs` covers the same cases.
+- `docs/reviews/`: internal review reports of the development milestones. They stay
+  in the site records, outside the package.
+- Git ignores the built frontend in `casm_monitor/web/static/`. Build it before packaging.
+- `docs/screenshots/2026-09-24/measurements.json`, a host resource report. Capture
+  reports stay outside the repository.
+
+### Breaking changes
+
+- A browser that reaches the web app by a host name other than `localhost`, `127.0.0.1` or
+  `::1` gets 403 until that name is listed under `web.allowed_hosts`.
+- Disk metrics of a mount whose path contains `_` or `%` are stored under a new name, so
+  their history starts again after the upgrade. Mounts without these characters keep their
+  names.
+
+## [0.1.0] - 2026-12-22
+
+### Changed
+
+- Moved into the casm-services repository as `packages/casm_monitor`. The code is the
+  same as in the standalone repository.

@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to `casm_t2` are recorded here, newest first. The
+format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `t2-frb-noise-fil` and `t2-convert-fil-to-dada` render injections and convert filterbanks.
+- `casm-deploy-weights` stages CB and IB files, writes live weights, saves restart defaults and records CB uploads in `weights_registry`.
+- t2d's `max_batch_bytes` (default 16 MiB) caps what one hella connection may send. A larger
+  batch is logged and dropped, and t2d keeps running.
+- `injection.enabled` in `t2d.yaml` switches `t2-inject` on. The example YAML ships `false`.
+
+### Changed
+
+- The README states which run mode stops which injection output.
+- Docs describe behaviour without citing old source revisions.
+- Require Python 3.11 or newer, as `casm_io` does.
+- The example `t2d.yaml` listens on 127.0.0.1 in shadow mode with `dumps_enabled: false`.
+  The deployed YAML sets `listen_host`, `shadow` and `dumps_enabled` for live running.
+- The example `t2d.yaml` ships `injection.enabled: false`, `injection.replay.post: never` and
+  `injection.slack.enabled: false`.
+- Declare the GPL-3.0 license in the package metadata.
+- Dump-daemon control ports come from the site values `intensity_control_base_port` and
+  `voltage_control_base_port`, and t2d needs `ports` in its YAML. Neither has a built-in
+  default. `beams.voltage_host` finds a stream's node without a port. `docs/deploy-weights.md`
+  covers verifying a deployment and rolling it back.
+- Remove em dashes from comments, docstrings and messages.
+- The example `t2d.yaml` sets `occupancy.min_beams 56` and `filters.max_sky_extent_deg 36` (were 8 and 25). A bright point source lights up to 54 beams of the 36-antenna grid, so the old values vetoed real bursts.
+- `casm-deploy-weights` defaults to `--scale 8064` and `--ib-scale 32`, the live pairing for beamformer scale factor 8 (was 32 and 32). The help gives the rule for other factors.
+- Add `docs/deploy-weights.md`, the full `casm-deploy-weights` reference, and document the trigger workflow.
+- Document shadow mode, injection and dump commands, and T2 configuration.
+- `t2-inject` runs both modules with `sys.executable`. Calibration uses the same generator.
+- Live statistics use `primary_host` and `redis_password_file`. The units in `deploy/systemd/` ship as examples.
+- T2 reads correlator hosts, storage, logs and Slack file paths from site settings. The daemon YAML ships as an example.
+- `pyproject.toml` declares `casm_io` and `casm-t3`, which the dump client
+  and the injection plots import.
+
+### Breaking changes
+
+- `casm-deploy-weights` reads the correlator for streams 0-2 from `primary_host` and for streams 3-5
+  from `secondary_host`, the names the rest of casm_t2 uses. Rename `corr_host_1` and
+  `corr_host_2` in site.toml before upgrading.
+- t2d listens on 127.0.0.1 when its YAML has no `listen_host` (was every interface). Set
+  `listen_host` to the address hella sends to.
+- t2d runs in shadow mode with dumps off when its YAML omits `shadow` or `dumps_enabled`
+  (was: dumps on), and logs the assumption at start. A value other than `true` or `false`,
+  such as the string `"false"`, stops t2d with a configuration error.
+- `t2-inject`, `--once` included, refuses to start unless `t2d.yaml` sets
+  `injection.enabled: true`. It now follows the top-level `shadow` (no Slack posts, no dump
+  requests) and `dumps_enabled` (no replay dump requests), with the same safe values and
+  configuration errors as t2d.
+
+## [0.1.0] - 2026-12-22
+
+### Changed
+
+- Moved into the casm-services repository as `packages/casm_t2`. The code is the
+  same as in the standalone repository.

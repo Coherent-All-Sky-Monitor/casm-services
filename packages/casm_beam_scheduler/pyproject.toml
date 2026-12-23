@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "casm_beam_scheduler"
+version = "0.1.0"
+description = "JSON-driven tracking-beam weight scheduler for the CASM real-time beamformer."
+license = {text = "GPL-3.0"}
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "CASM Team" }]
+dependencies = [
+    "casm-t2",
+    "numpy",
+    "h5py",
+    "astropy",
+    "bf_weights_generator",
+    "casm_io",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+casm-track = "casm_beam_scheduler.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

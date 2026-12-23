@@ -1,0 +1,19 @@
+{
+  "_comment": "Track B1133 and B0329 every five minutes. Upload is enabled in this spec and requires --live. Replace example paths and antenna IDs. Keep from_weights and use the deployed weights to preserve the other beams.",
+  "layout_csv": "/path/to/layout.csv",
+  "freq_config": "layout_64ant",
+  "calibration": "/path/to/calibration_1.h5",
+  "inactive_antennas": [2, 3],
+  "scale": 8064,
+  "cadence_sec": 300,
+  "start_utc": "now",
+  "duration_sec": 35100,
+  "lookahead_sec": 120,
+  "n_beams": 512,
+  "beams": [
+    {"track": {"ra_deg": 174.0134, "dec_deg": 15.8511}, "name": "B1133+16", "index": 0},
+    {"track": {"ra_deg": 53.2475, "dec_deg": 54.5787}, "name": "B0329+54", "index": 1}
+  ],
+  "fill": {"mode": "from_weights", "path": "/path/to/weights.h5"},
+  "output": {"upload": true, "streams": [0, 1, 2, 3, 4, 5], "save_dir": null}
+}

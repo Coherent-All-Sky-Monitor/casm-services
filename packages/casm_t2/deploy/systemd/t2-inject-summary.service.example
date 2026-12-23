@@ -1,0 +1,9 @@
+[Unit]
+Description=CASM daily injection summary figure to the injection Slack channel
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/environment.d/proxy.conf
+ExecStart=<venv>/bin/python -m casm_t2.apps.inject_summary_plot
+StandardOutput=journal
+StandardError=journal

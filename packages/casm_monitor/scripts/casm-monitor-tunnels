@@ -1,0 +1,255 @@
+#!/bin/sh
+# casm-monitor-tunnels: optional extra SSH tunnels that make the Visibilities
+# waterfalls download faster over a slow link. Run it on the laptop with the
+# browser, after your usual session (`ssh -L 8061:localhost:8061 <primary_host>`)
+# is open: the page works with that alone; this only adds connections.
+#
+#   casm-monitor-tunnels start [ssh-host] [count]   open count tunnels (default CASM_PRIMARY_HOST, 3; at most 4)
+#   casm-monitor-tunnels status                     list the tunnels this script opened
+#   casm-monitor-tunnels stop                       close them
+#
+# Each tunnel is its own ssh process and its own TCP connection: local port
+# 18062, 18063, ... forwards to 127.0.0.1:8061 on the host. `start` first checks
+# that local port 8061 answers as the monitor, and after opening each tunnel
+# that its port reaches the same monitor process (the same /api/instance id);
+# a tunnel that does not, or that took port 8061 itself (a LocalForward 8061 in
+# your ssh config can bind an address family your main session left free), is
+# closed with the reason. Other forwards from your ssh config that cannot bind
+# are skipped without a message. ssh asks for your login once per tunnel if it
+# needs one. The Visibilities page shows "N extra connections" next to Refresh
+# while it uses them. `stop` closes only ssh processes started by this script:
+# those in its list ($STATE_DIR) and any other ssh whose command line is
+# exactly one of its tunnels.
+#
+# Without curl the monitor checks are skipped (said once); the page still uses a
+# port only after it answers with the page's own monitor id. Without lsof and ss
+# the port 8061 check is skipped. macOS ships curl and lsof.
+#
+# Tunnels add bandwidth only when the limit is per TCP connection. With
+# ProxyJump and `ControlMaster auto` for the jump host, every tunnel's jump leg
+# can share one connection to the jump host, and the tunnels then add nothing:
+# the page shows the connections but loads no faster. Set `ControlMaster no`
+# for the jump host in that case.
+#
+# Tested on Linux (OpenSSH 9.6, dash) with key logins; not tested on macOS or
+# with password or passphrase prompts.
+# CASM_MONITOR_PORT overrides the remote port and CASM_MONITOR_LOCAL_PORT the
+# local main port, 8061 both (testing only).
+set -u
+
+FIRST_PORT=18062
+MAX_COUNT=4
+REMOTE_PORT=${CASM_MONITOR_PORT:-8061}
+MAIN_PORT=${CASM_MONITOR_LOCAL_PORT:-8061}
+STATE_DIR=$HOME/.cache/casm-monitor-tunnels
+PID_FILE=$STATE_DIR/pids
+
+usage() {
+  echo "usage: casm-monitor-tunnels start [ssh-host] [count] | status | stop" >&2
+  echo "  start: open count (1-$MAX_COUNT, default 3) tunnels to ssh-host (default CASM_PRIMARY_HOST)" >&2
+  exit 2
+}
+
+# The forward argument this script gives ssh for one local port.
+forward() { echo "$1:127.0.0.1:$REMOTE_PORT"; }
+
+# True when pid $1 is running, its program is ssh and its command line is this
+# script's for port $2 (a shell whose command line quotes it is not ssh).
+ours() {
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  prog=$(ps -p "$1" -o comm= 2>/dev/null) || return 1
+  case ${prog##*/} in ssh) ;; *) return 1 ;; esac
+  cmd=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1
+  case $cmd in
+    *ssh\ *ControlPath=none*"-L $(forward "$2") "*) return 0 ;;
+  esac
+  return 1
+}
+
+# PIDs of every running ssh with this script's command line for port $1.
+matching_pids() {
+  ps -A -ww -o pid= -o command= 2>/dev/null | while read -r pid cmd; do
+    case $cmd in
+      *ssh\ *ControlPath=none*"-L $(forward "$1") "*) ours "$pid" "$1" && echo "$pid" ;;
+    esac
+  done
+}
+
+# The host argument of this script's ssh $1 (its last word).
+host_of() { ps -ww -p "$1" -o command= 2>/dev/null | awk '{ print $NF }'; }
+
+recorded_pid() { [ -f "$PID_FILE" ] && awk -v p="$1" '$1 == p { pid = $2 } END { if (pid != "") print pid }' "$PID_FILE"; }
+
+forget() {
+  [ -f "$PID_FILE" ] || return 0
+  awk -v p="$1" '$1 != p' "$PID_FILE" > "$PID_FILE.new" && mv "$PID_FILE.new" "$PID_FILE"
+}
+
+# Last line of an ssh log that is not about a forward from the ssh config.
+reason() {
+  line=$(tr -d '\r' < "$1" 2>/dev/null | grep -v -e 'Address already in use' -e 'cannot listen to port' \
+              -e 'Could not request local forwarding' -e '^Warning: Permanently added' | tail -n 1)
+  echo "${line:-ssh gave no reason}"
+}
+
+# Monitor process id answering on local port $1, empty when none (needs curl).
+instance() {
+  curl -sf -m 3 "http://127.0.0.1:$1/api/instance" 2>/dev/null | sed -n 's/.*"instance": *"\([0-9a-f]*\)".*/\1/p'
+}
+
+# True when pid $1 listens on local TCP port $2 (lsof, else ss); 2 when neither tool exists.
+listens() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -a -p "$1" -iTCP:"$2" -sTCP:LISTEN >/dev/null 2>&1
+  elif command -v ss >/dev/null 2>&1; then
+    ss -Hltnp "sport = :$2" 2>/dev/null | grep -q "pid=$1,"
+  else
+    return 2
+  fi
+}
+
+# Every tunnel of this script that runs now, one "port pid host" line each:
+# listed ones first, then any other ssh with exactly a tunnel's command line.
+running() {
+  port=$FIRST_PORT
+  while [ "$port" -lt $((FIRST_PORT + MAX_COUNT)) ]; do
+    pid=$(recorded_pid "$port")
+    if [ -n "$pid" ] && ours "$pid" "$port"; then
+      echo "$port $pid $(awk -v p="$port" '$1 == p { h = $3 } END { print h }' "$PID_FILE")"
+    else
+      pid=
+    fi
+    for p in $(matching_pids "$port"); do
+      [ "$p" = "$pid" ] || echo "$port $p $(host_of "$p") unlisted"
+    done
+    port=$((port + 1))
+  done
+}
+
+open_one() {
+  host=$1 port=$2 id=$3
+  pid=$(recorded_pid "$port")
+  if [ -n "$pid" ] && ours "$pid" "$port"; then
+    echo "port $port: already open (pid $pid)"
+    return 0
+  fi
+  forget "$port"
+  log=$STATE_DIR/ssh-$port.log
+  before=$(matching_pids "$port")
+  # ExitOnForwardFailure=no: a config forward that cannot bind must not close this
+  # tunnel; this tunnel's own bind failure is read from the log instead.
+  if ! ssh -f -N -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=no \
+      -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L "$(forward "$port")" "$host" 2>"$log"; then
+    echo "port $port: failed: $(reason "$log")"
+    return 1
+  fi
+  pid=
+  for p in $(matching_pids "$port"); do
+    case " $(echo $before) " in *" $p "*) ;; *) pid=$p ;; esac
+  done
+  if [ -z "$pid" ]; then
+    echo "port $port: failed: ssh stopped after logging in ($(reason "$log"))"
+    return 1
+  fi
+  # ssh may end its log lines with CR LF.
+  if grep -Eq "cannot listen to port: $port([^0-9]|\$)" "$log"; then
+    kill "$pid" 2>/dev/null
+    echo "port $port: failed: local port $port is already in use"
+    return 1
+  fi
+  if listens "$pid" "$MAIN_PORT"; then
+    kill "$pid" 2>/dev/null
+    echo "port $port: closed: this ssh also listened on local port $MAIN_PORT (a LocalForward in your ssh config for $host);"
+    echo "  closing it would have cut your page. Open your main session for both 127.0.0.1 and ::1 (ssh -L $MAIN_PORT:localhost:$REMOTE_PORT), then start again."
+    return 1
+  fi
+  if [ -n "$id" ]; then
+    got= tries=0
+    while [ -z "$got" ] && [ "$tries" -lt 5 ]; do got=$(instance "$port"); tries=$((tries + 1)); [ -n "$got" ] || sleep 1; done
+    if [ "$got" != "$id" ]; then
+      kill "$pid" 2>/dev/null
+      if [ -z "$got" ]; then echo "port $port: closed: no monitor answers through it on $host port $REMOTE_PORT"
+      else echo "port $port: closed: it reaches another monitor process than local port $MAIN_PORT (wrong host?)"; fi
+      return 1
+    fi
+  fi
+  echo "$port $pid $host" >> "$PID_FILE"
+  echo "port $port: opened (pid $pid)"
+}
+
+start() {
+  host=${1:-${CASM_PRIMARY_HOST:-}}
+  if [ -z "$host" ]; then
+    host=$(python3 -c 'from casm_io.site import site_value; print(site_value("primary_host"))') || exit 1
+  fi
+  count=${2:-3}
+  case $host in -*|'') usage ;; esac
+  case $count in ''|*[!0-9]*) usage ;; esac
+  if [ "$count" -lt 1 ] || [ "$count" -gt "$MAX_COUNT" ]; then usage; fi
+  # The PID of each tunnel is found with ps; without these options it could not be stopped later.
+  if ! ps -p $$ -o comm= >/dev/null 2>&1 || ! ps -A -ww -o pid= -o command= >/dev/null 2>&1; then
+    echo "Not started: this system's ps does not support -A, -p, -ww and -o (macOS and Linux ps do)." >&2
+    exit 1
+  fi
+  mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR" || exit 1
+  other=$(running | awk -v h="$host" '$3 != h { print $1 " (" $3 ")" }')
+  if [ -n "$other" ]; then
+    echo "Not started: tunnels to another host are open on port(s) $(echo $other)." >&2
+    echo "Run 'casm-monitor-tunnels stop' first." >&2
+    exit 1
+  fi
+  id=
+  if command -v curl >/dev/null 2>&1; then
+    id=$(instance "$MAIN_PORT")
+    if [ -z "$id" ]; then
+      echo "Not started: nothing answers as the monitor on local port $MAIN_PORT." >&2
+      echo "Open your normal session first (ssh -L $MAIN_PORT:localhost:$REMOTE_PORT $host), check the page loads, then run this again." >&2
+      exit 1
+    fi
+  else
+    echo "curl not found: not checking that local port $MAIN_PORT and each tunnel reach the same monitor (the page checks each tunnel itself)."
+  fi
+  last=$((FIRST_PORT + count - 1))
+  echo "Opening $count tunnel(s) to $host: local ports $FIRST_PORT-$last to 127.0.0.1:$REMOTE_PORT on $host, one ssh connection each."
+  echo "Your main session (local port $MAIN_PORT) stays open and stays required; a tunnel that takes its port is closed."
+  failed=0
+  port=$FIRST_PORT
+  while [ "$port" -le "$last" ]; do
+    open_one "$host" "$port" "$id" || failed=$((failed + 1))
+    port=$((port + 1))
+  done
+  if [ "$failed" -lt "$count" ]; then
+    echo "Open Visibilities, or switch back to its browser window: it shows \"N extra connections\" next to Refresh once it uses them."
+  fi
+  [ "$failed" -eq 0 ]
+}
+
+# ", monitor answers" when the monitor replies through port $1 (needs curl).
+answer() {
+  command -v curl >/dev/null 2>&1 || return 0
+  if [ -n "$(instance "$1")" ]; then echo ", monitor answers"; else echo ", no answer from the monitor"; fi
+}
+
+status() {
+  if ! running | grep -q .; then echo "No tunnels opened by this script."; return 0; fi
+  running | while read -r port pid host extra; do
+    note=; [ -n "$extra" ] && note=", not in this script's list"
+    echo "port $port: open (pid $pid, to $host$note)$(answer "$port")"
+  done
+}
+
+stop() {
+  if ! running | grep -q .; then echo "No tunnels opened by this script."; rm -f "$PID_FILE" "$STATE_DIR"/ssh-*.log; return 0; fi
+  running | while read -r port pid host extra; do
+    if ours "$pid" "$port" && kill "$pid" 2>/dev/null; then echo "port $port: closed (pid $pid)"
+    else echo "port $port: already closed"; fi
+  done
+  rm -f "$PID_FILE" "$STATE_DIR"/ssh-*.log
+}
+
+case ${1:-} in
+  start) shift; [ $# -le 2 ] || usage; start "$@" ;;
+  status) [ $# -eq 1 ] || usage; status ;;
+  stop) [ $# -eq 1 ] || usage; stop ;;
+  *) usage ;;
+esac

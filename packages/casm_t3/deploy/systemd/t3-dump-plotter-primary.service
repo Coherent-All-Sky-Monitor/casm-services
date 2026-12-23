@@ -1,0 +1,13 @@
+[Unit]
+Description=CASM T3 dump plotter (primary)
+After=network-online.target
+
+[Service]
+ExecStart=/path/to/bin/t3-dump-plotter --plots-dir /path/to/plots --log-file /path/to/logs/t3_dump_plotter.log --mask-records /path/to/hella_masks --delete-dumps
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,32 @@
+/* Source elevation strip: grid row 3 of the dynamic spectrum, joined to the
+   raster's bottom border (it fills the 5 px row gap), the time labels below. */
+.dynamic-figure .array-dynamic.elevation-on .dynamic-time { grid-row: 4; }
+.dynamic-figure .array-dynamic.elevation-on .dynamic-x-label { grid-row: 5; }
+.elevation-strip { grid-row: 3; grid-column: 3; margin-top: -5px; position: relative; box-sizing: border-box; min-width: 0;
+  border: 1px solid #555; border-top: 0; background: #fff; overflow: hidden; cursor: crosshair; }
+.elevation-axis { grid-row: 3; grid-column: 2; margin-top: -5px; position: relative; box-sizing: border-box; color: #353b43;
+  font-size: 9px; }
+.elevation-axis > span { position: absolute; right: 0; line-height: 10px; white-space: nowrap; }
+.elevation-axis > span::after { content: ''; position: absolute; right: -5px; top: var(--tick); width: 3px; border-top: 1px solid #555; }
+.elevation-horizon { position: absolute; height: 0; border-top: 1px solid #d3d7dc; pointer-events: none; }
+.elevation-curves { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.elevation-curve { fill: none; stroke-width: 1.5; }
+.elevation-curve.sun { stroke: #c47a00; }
+.elevation-curve.cyg-a { stroke: #0072b2; stroke-dasharray: 7 4; }
+.elevation-curve.cas-a { stroke: #009e73; stroke-dasharray: 1.5 2.5; }
+.elevation-curve.tau-a { stroke: #a44982; stroke-dasharray: 7 3 1.5 3; }
+.elevation-legend { grid-row: 2; grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 2px 6px; font: 11px/16px Arial,sans-serif; color: #353b43; background: #fff; margin: -5px 0 0;
+  padding: 3px 4px; border: 1px solid #555; border-top: 0; border-bottom: 0; min-width: 0; }
+.elevation-legend > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.elevation-swatch { display: inline-block; flex: none; background: #fff; border-radius: 3px; }
+.sky-notice { font-size: 11px; color: var(--muted); margin: 0 0 8px; }
+.array-sky-toggle { display: flex !important; align-items: center; gap: 6px; font-size: 12px; }
+.array-sky-toggle input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: #264c79; }
+.array-sky-toggle small { color: var(--muted); font-size: 11px; }
+
+.processing-display { flex-wrap: wrap; }
+.elevation-source-choices { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.elevation-source-choices label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
+.elevation-source-choices input { width: 14px; height: 14px; min-height: 0; margin: 0; accent-color: #264c79; }
+.elevation-source-choices label:has(input:disabled) { opacity: .55; }

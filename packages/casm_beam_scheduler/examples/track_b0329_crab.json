@@ -1,0 +1,20 @@
+{
+  "_comment": "Track B0329 and Crab with a fixed zenith reference. Replace example paths and antenna IDs. Keep from_weights and use the deployed weights to preserve the other beams.",
+  "layout_csv": "/path/to/layout.csv",
+  "freq_config": "layout_64ant",
+  "calibration": "/path/to/calibration_1.h5",
+  "inactive_antennas": [2, 3],
+  "scale": 8064,
+  "cadence_sec": 60,
+  "start_utc": "now",
+  "duration_sec": 7200,
+  "lookahead_sec": 120,
+  "n_beams": 512,
+  "beams": [
+    {"track": {"ra_deg": 53.247, "dec_deg": 54.579}, "name": "B0329", "index": 0},
+    {"track": {"source": "crab"}, "name": "Crab", "index": 1},
+    {"stationary": {"alt_deg": 90, "az_deg": 0}, "name": "zenith", "index": 2}
+  ],
+  "fill": {"mode": "from_weights", "path": "/path/to/weights.h5"},
+  "output": {"upload": false, "streams": [0, 1, 2, 3, 4, 5], "save_dir": null}
+}

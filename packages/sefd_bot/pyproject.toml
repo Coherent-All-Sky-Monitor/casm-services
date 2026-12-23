@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sefd_bot"
+version = "0.1.0"
+description = "Daily zenith SEFD of the CASM antennas from the Cas A and Cyg A transits"
+license = {text = "GPL-3.0"}
+requires-python = ">=3.11"
+dependencies = ["numpy", "astropy", "matplotlib", "requests", "casm_io"]
+
+[tool.setuptools]
+py-modules = ["sefd_daily"]

@@ -1,0 +1,35 @@
+.beams-controls{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:14px;background:var(--panel,#13202e);border-radius:8px;margin:18px 0}
+.beams-page .beams-controls label{display:flex;align-items:center;gap:6px;font-size:13px}
+.beams-page .beams-controls select{width:auto;max-width:180px;margin:0}
+.beams-page .beams-controls input[type=checkbox]{width:auto;min-height:0;margin:0}
+.beams-page .page-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.beams-controls [role=tab][aria-selected=true]{background:#dbeaf7;color:#173550}
+.beams-timezone{display:flex;gap:4px}
+.beams-timezone [aria-pressed=true]{background:#dbeaf7;color:#173550}
+.beam-light-curves{position:relative}
+.beam-sky-status{display:flex;flex-wrap:wrap;gap:18px 40px;margin:12px 0}
+.beam-sky-status>div{display:flex;flex-direction:column;gap:4px}
+.beam-sky-status span,.beam-sky-status small{font-size:12px;color:#aab9c9}
+.beam-sky-status strong{font-size:18px;font-weight:500}
+.beam-pointing{font-size:13px;font-weight:400;color:#526777}
+.beams-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:18px 0}
+.beam-card{min-width:0;background:#fff;color:#23364b;border:1px solid #ccd5df;border-radius:8px;padding:12px 8px 8px}
+.beam-card header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:0 12px}
+.beam-card h3{font-size:17px;font-weight:500;margin:5px 0 8px}
+.beam-card small{font-size:11px;color:#697c8d}
+.beam-window{font-size:12px;color:#63768a;margin:0 12px 8px;line-height:1.5}
+.beam-fwhm{font-size:12px;color:#526777;margin:0 12px 6px}
+.beam-ib{grid-column:1/-1;max-width:1000px;width:100%;justify-self:center;box-sizing:border-box}
+.beam-plot{position:relative;width:100%;color:#203449;background:#fff}
+.beam-sun-caption{display:flex;flex-direction:column;gap:3px;min-height:46px;padding:4px 12px;font-size:12px;line-height:1.4}
+.beam-sun-caption strong{font-weight:500;color:#8b5c08}
+.beam-sun-caption span{color:#526777}
+.beam-sun-marker svg{display:block}
+.beam-update{position:absolute;top:0;right:18px;font-size:11px;line-height:16px;color:#526777;background:#fff;pointer-events:none}
+.beam-plot svg{width:100%;display:block;touch-action:none;font-family:'DejaVu Sans',Arial,sans-serif}
+.beam-resolution{font-size:11px;color:#63768a;padding:0 12px;margin:0 0 8px}
+.beam-placeholder{min-height:260px;display:grid;place-items:center;color:#63768a}
+.beams-banner{padding:16px;border:1px solid #50667c;border-radius:6px}
+.beams-summary{font-size:13px;line-height:1.65;color:#aab9c9}
+@media(min-width:1900px){.beams-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1000px){.beams-grid{grid-template-columns:1fr}.beam-card header{flex-wrap:wrap}.beams-controls{gap:10px}.beam-ib{max-width:none}}

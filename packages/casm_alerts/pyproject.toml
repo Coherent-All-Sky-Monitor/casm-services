@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "casm-alerts"
+version = "0.1.0"
+description = "Alerts from other observatories (GCN Kafka), filtered for the CASM sky, to Slack"
+license = {text = "GPL-3.0"}
+requires-python = ">=3.11"
+dependencies = ["casm_io", "casm-t2", "kafka-python>=3.0.11", "zstandard", "requests", "pyyaml", "numpy", "astropy", "astropy-healpix"]
+
+[project.scripts]
+casm-alerts = "casm_alerts.apps.listen:main"
+casm-alerts-replay = "casm_alerts.apps.replay:main"
+
+[tool.setuptools.packages.find]
+include = ["casm_alerts*"]
+
+[tool.setuptools.package-data]
+casm_alerts = ["data/*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,14 @@
+# Hot-reloaded by the Beams worker and API. false stops source reads and hides
+# the tab. Existing preview history stays on disk until re-enabled/expired.
+enabled: true
+root: /path/to/monitor/beams
+hosts: [local, remote.example]
+# Optional override for the worker interpreter
+# python: /path/to/venv/bin/python
+campaign_root: /path/to/campaign
+registry_root: /path/to/pipeline/weights/registry
+read_mbps: 200
+retention_days: 30
+max_cache_gb: 150
+backfill_hours: 24
+interval: 30

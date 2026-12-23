@@ -1,0 +1,7 @@
+[Unit]
+Description=CASM daily injection recovery report
+
+[Service]
+Type=oneshot
+ExecStart=<venv>/bin/t2-inject-report
+StandardOutput=journal

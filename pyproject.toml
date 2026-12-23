@@ -1,0 +1,36 @@
+# Workspace root. It is not a package: each package under packages/ keeps its
+# own pyproject.toml, version and changelog.
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv]
+# Lock for the Python versions we support, not for every version a package allows.
+environments = ["python_version >= '3.11'"]
+
+[tool.uv.sources]
+casm-alerts = { workspace = true }
+casm-beam-scheduler = { workspace = true }
+casm-monitor = { workspace = true }
+casm-t2 = { workspace = true }
+casm-t3 = { workspace = true }
+sefd-bot = { workspace = true }
+solar-bot = { workspace = true }
+# casm-software packages come from a casm-software checkout next to this one.
+# After the first casm-software release these become pins to its <pkg>/vX.Y.Z tags.
+bf-weights-generator = { path = "../casm-software/packages/bf_weights_generator", editable = true }
+casm-imaging = { path = "../casm-software/packages/casm_bf_imaging", editable = true }
+casm-io = { path = "../casm-software/packages/casm_io", editable = true }
+casm-offline-frb-injector = { path = "../casm-software/packages/casm_offline_frb_injector", editable = true }
+casm-vis-analysis = { path = "../casm-software/packages/casm_vis_analysis", editable = true }
+
+[dependency-groups]
+# casm_monitor's web tests need its test extra (httpx for the test client).
+dev = ["pytest>=8", "ruff==0.17.8", "casm-monitor[test]"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Errors that are bugs. Widen the set as packages are cleaned up.
+select = ["E9", "F63", "F7", "F82"]

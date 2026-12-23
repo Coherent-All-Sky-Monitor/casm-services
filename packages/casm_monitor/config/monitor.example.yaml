@@ -1,0 +1,202 @@
+# casm_monitor configuration. Path override: env CASM_MONITOR_CONFIG.
+# NOTE: no secrets live here. The redis password and the LMC port are read at
+# runtime from medusa.cfg (Fourier Space's own file, read-only).
+
+store_root: /path/to/monitor
+
+web:
+  host: 127.0.0.1
+  port: 8061
+  # The web app answers only requests addressed to localhost, 127.0.0.1 or ::1
+  # (an SSH forward). List any other host name the browser uses to reach it,
+  # without the port. Env override: CASM_MONITOR_WEB_ALLOWED_HOSTS=a,b
+  allowed_hosts: []
+
+paths:
+  vis_dir: /path/to/data/visibilities_64ant
+  hella_cands_dir: /path/to/data/hella_cands
+  candidates_dir: /path/to/candidates
+  candidate_archive_root: /path/to/events
+  t2_db: /path/to/pipeline/db/t2.sqlite
+  registry_dir: /path/to/pipeline/weights/registry
+  deployed_weights_csv: /path/to/wiki/deployed_weights.csv
+  medusa_cfg: /path/to/medusa.cfg
+
+kafka:
+  bootstrap: local.example:9092
+  topics:
+    - casm_antenna_bp
+    - casm_antenna_ts
+    - casm_antenna_hg
+  # A frame waits this long for all six subband producers before it is emitted
+  # incomplete, counted from its FIRST record. The measured producer skew is
+  # ~68 s (local streams ~28 s behind the frame timestamp, remote ~96 s), so
+  # this must stay well above that.
+  frame_timeout_s: 150
+
+hosts:
+  # The remote node and the SNAP gateway are reached over ssh (BatchMode, key auth).
+  secondary_ssh: remote.example
+  snap_gateway_ssh: gateway.example
+  check_secondary: false
+
+disks:
+  - /path/to/disk3
+  - /path/to/disk4
+  - /path/to/disk5
+
+# Collector cadences in seconds. The SNAP gateway connectivity probe is independent
+# of SNAP diagnostic reads and refuses to probe more often than
+# snap_gateway_min_interval_s, so a service restart loop cannot spam it.
+cadences:
+  obs: 30
+  hella: 60
+  hella_secondary: 600
+  services: 30
+  snap_gateway: 3600
+  disks: 300
+  gpus: 60
+  weights: 120
+  sky: 60
+  # The Kafka bandpass consumer polls once a second inside the runner;
+  # kafka_bp_frame is the 10 s frame cadence the status strip grades against.
+  kafka_bp: 1
+  kafka_bp_frame: 30
+  # cheap tick: one SQLite query; the 15-minute gate is inside the collector
+  snapread: 60
+  # visibilities: polled 30 s against a 137.44 s integration (see vis: below)
+  vis: 30
+  search: 20
+  # Not a collector: the spacing the status strip grades the visibility items
+  # against (3 x 137.438953472 s, i.e. accumulation + guard band + stability poll).
+  vis_integration: 412.32
+  store: 300
+
+snap_gateway_min_interval_s: 7200
+
+# SNAP board reads over the SNAP gateway. Strictly sequential, one ssh session, at most
+# once per 15 minutes from the scheduler (read_interval_s is clamped to >= 900 in
+# code) and otherwise only on an operator click, itself rate-limited to one per
+# manual_min_interval_s. The antenna board list is deliberately NOT duplicated
+# here: it is read from the SNAP map CSV at runtime.
+snap:
+  antenna_boards:
+    from_csv: /path/to/layouts/casm_snap_map.csv
+  # Independent GPS receiver; joins scheduled spectra, not core PPS comparisons.
+  # Remove this block to disable outrigger acquisition/display. It is read
+  # only with poll: true; otherwise it is never contacted and its card and
+  # saved spectra stay on the SNAPs page.
+  outrigger:
+    ip: 192.0.2.100
+    feng_id: 4
+    adc: 7
+    poll: false
+    note: Not polled
+  # Antenna-less relay boards in the PPS chain, shown as PPS-only cards.
+  # An IP the board map lists (in any state) is never read as a relay.
+  # List only boards that answer: each silent one costs a read timeout.
+  relay_boards: []
+  # Layout CSV giving (snap, adc) -> packet_idx / antenna for everything that
+  # is not SNAP-specific (Visibilities, Calibration, Kafka rows, weights): the
+  # ``current`` symlink, so casm-layout apply is picked up everywhere at once.
+  # Without provisional_map the SNAP reader and SNAPs page read it too.
+  layout_csv: /path/to/layouts/current
+  # SNAP reader and SNAPs page only: board inventory and per-input map
+  # replacing antenna_boards/layout_csv for SNAP code. The map's state column
+  # decides reads and grading: up is read, PPS timed, streaming graded and
+  # correlated; tx_off is read and PPS timed (common telescope-time frame,
+  # TX off); spectra_only is read only (outside that frame); standby is listed
+  # and not read; not_up is listed as not up. Relative paths are relative to
+  # this file. Delete the block to return to antenna_boards/layout_csv.
+  # Optional note and plank_order_note keys each add a page line when set.
+  provisional_map:
+    boards_csv: provisional/boards.csv
+    inputs_csv: provisional/inputs.csv
+    # Two packet indices for the overview reference baseline.
+    reference_pair: [0, 1]
+  # Physical rebuild: calibration builds and transit views refuse data from
+  # here on until the calibration readers apply the file-index rule.
+  rewired:
+    utc: "2026-01-01T00:00:00Z"
+  # Origin of all monitor data: SNAP views, Visibilities, Kafka views and
+  # shard identity start here; nothing earlier is shown. Set to the start of
+  # the first observation with the current F-engine ids.
+  reindexed:
+    utc: "2026-01-02T00:00:00Z"
+  read_interval_s: 900
+  manual_min_interval_s: 300
+  per_board_timeout_s: 60
+
+# Visibilities (M2). The cached sub-matrix is every WIRED input of the layout
+# (functional=1, re-read at every integration so the set grows by itself);
+# include_in_beamforming=1 is the default DISPLAY set. Only those two sets exist
+# (operator decision 2026-09-08). The collector reads each COMPLETE integration
+# once, keeps one integration as a guard band behind the growing file's end, and
+# never crosses a file boundary in one read.
+vis:
+  dir: /path/to/data/visibilities_64ant
+  cadence: 30
+  # First start (and any gap) backfills at most this many hours of complete
+  # integrations, oldest first, under the same watermark.
+  backfill_hours: 12
+  # Integrations one pass may read (0.12 s each at 24 inputs / 300 baselines),
+  # so a 12 h backfill spreads over a few passes instead of one long one.
+  max_integrations_per_pass: 64
+
+# Per-stream shard time-to-live in days, used by the retention helper. Every
+# shard stream and its TTL (a stream with no key here is kept forever):
+#   kafka_bp_full   14 d    60 s full-resolution frames (3072 ch)
+#   kafka_bp_sub    90 d    10 s frames reduced to 96 channels
+#   kafka_bp_night  none    the 02:00-05:00 PT nightly median
+#   snap_read       none    board-side reads over the SNAP gateway (never expires)
+#   vis_full         3 d    one shard per integration, 3072 ch, wired inputs
+#   vis_avg8        60 d    eight integrations per shard, 8x chan-averaged
+shard_ttl_days:
+  kafka_bp_full: 14
+  kafka_bp_sub: 90
+  vis_full: 3
+  vis_avg8: 60
+
+# Calibration tab (M3). The solve source is the Sun and only the Sun today
+# (operator 2026-09-08): the other calibrators are listed by
+# /api/cal/defaults as disabled until they are added here, and a build POST
+# naming one is refused with 400. window_half_min is the half-width of the
+# default solve window around the source's altitude maximum; static_default is
+# the off-source window (HH:MM-HH:MM, SAME UTC date, i.e. the local night
+# before) used for the static template, matching the 2026-08-31 and 2026-09-04
+# products. That window is a starting point, not a standing truth: the wiki
+# wants the quiet window re-derived each epoch (weights-verification.md).
+cal:
+  sources_enabled:
+    - sun
+  window_half_min: 30
+  static_default: "03:00-03:30"
+  # IB (incoherent-beam) mask generator: gen_ib_from_cb.py, the only script
+  # allowed to build an IB companion from a CB weights file (casm-wiki
+  # weights-and-deploy.md step 6). cal_build calls its main() directly.
+  ib_generator_script: "/path/to/gen_ib_from_cb.py"
+  # sha256 of the APPROVED contents of that script (measured 2026-09-09). The
+  # script lives in a scratch directory anyone can edit and cal_build execs it
+  # in-process, so a build is refused unless the path is the one above AND the
+  # bytes hash to this. Re-pin deliberately after any reviewed change to the
+  # generator (casm-wiki weights-and-deploy.md step 6).
+  ib_generator_sha256: "<approved_sha256>"
+  # M3 gate: the weights Upload button refuses unless this is true AND
+  # CASM_MONITOR_ALLOW_UPLOAD=1 is set in the unit environment. Decision
+  # record: casm-wiki decisions/2026-09-09-monitor-upload-button.md.
+  allow_upload: false
+  # Independent opt-in for the 8061 Calibration workspace. Leave both gates off
+  # until the exported CB/IB pair has been vetted and deployment is approved.
+  workspace_allow_upload: false
+  export_roots:
+    - "/path/to/exports"
+    - "/path/to/other/exports"
+  # true only once casm_vis_analysis read_selected and bf_weights_generator
+  # run_recipe read packet_idx 64 and above at its correlator file index
+  # (packet_idx - 2). While false, calibration builds, diagnostics, transit
+  # views and calibrated legacy views refuse data after snap.rewired.
+  readers_use_corr_input: false
+
+# The M0 spelling of cal.allow_upload, kept so an older config still gates the
+# upload. The cal section wins when both are present.
+allow_upload: false

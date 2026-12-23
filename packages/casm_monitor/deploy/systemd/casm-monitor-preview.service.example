@@ -1,0 +1,30 @@
+[Unit]
+Description=CASM monitor observation-preview workspace (127.0.0.1:8061, read-only, reached over ssh -L)
+After=network-online.target
+# Five restarts in ten minutes and systemd gives up, same guard as casm-monitor-web.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+EnvironmentFile=<config_dir>/preview.env
+Environment=CASM_MONITOR_READ_ONLY=1
+Environment=CASM_MONITOR_WORKSPACE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Short-lived plot arrays must not wait for host-wide huge-page compaction.
+Environment=NUMPY_MADVISE_HUGEPAGE=0
+# Retain prepared native movies and use a bounded number of parallel chunk reads.
+Environment=CASM_MONITOR_PLAYBACK_CACHE_BYTES=4294967296
+Environment=CASM_MONITOR_PLAYBACK_WORKERS=2
+# Prepare requested movies only; rebuilding overlapping windows caused memory pressure.
+Environment=CASM_MONITOR_HISTORY_PREWARM=0
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=<venv>/bin/python -m casm_monitor.web.app --port 8061
+Restart=on-failure
+RestartSec=15
+MemoryHigh=12G
+MemoryMax=16G
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

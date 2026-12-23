@@ -1,0 +1,25 @@
+[Unit]
+Description=CASM offline calibration and local payload worker
+After=network-online.target
+
+[Service]
+EnvironmentFile=<config_dir>/calibration.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MPLBACKEND=Agg
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=OMP_NUM_THREADS=2
+Environment=CASM_IO_WORKERS=1
+Environment=CASM_MONITOR_ALLOW_UPLOAD=0
+ExecStart=<venv>/bin/python -m casm_monitor.jobs.worker
+Restart=on-failure
+RestartSec=15
+MemoryMax=64G
+CPUQuota=400%
+Nice=10
+KillMode=control-group
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

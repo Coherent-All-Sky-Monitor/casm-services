@@ -1,0 +1,12 @@
+[Unit]
+Description=CASM external alerts: GCN Kafka to Slack (primary)
+After=network-online.target
+
+[Service]
+EnvironmentFile=-%h/.config/environment.d/proxy.conf
+ExecStart=/path/to/bin/casm-alerts --config %h/.config/casm/alerts.yaml
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target

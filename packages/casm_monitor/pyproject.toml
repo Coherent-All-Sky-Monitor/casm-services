@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "casm-monitor"
+version = "0.1.0"
+description = "Independent CASM radio-array monitoring service (collectors, history store, web UI)"
+license = {text = "GPL-3.0"}
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "CASM team" }]
+dependencies = [
+    "casm-io",
+    "fastapi",
+    "jinja2",
+    "nbformat",
+    "python-multipart",
+    "uvicorn",
+    "pyyaml",
+    "numpy",
+    "zarr>=3",
+    "numcodecs>=0.14",
+    "kafka-python",
+    "redis",
+    "astropy",
+    "bf_weights_generator",
+    "casm_imaging",
+    "casm-t2",
+    "casm-t3",
+    "casm_vis_analysis",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+casm-monitor-collect = "casm_monitor.collectors.runner:main"
+casm-monitor-web = "casm_monitor.web.app:main"
+casm-monitor-jobs = "casm_monitor.jobs.worker:main"
+
+[tool.setuptools.packages.find]
+include = ["casm_monitor*"]
+
+# The SPA bundle is built into casm_monitor/web/static/ and shipped with the
+# package so the server never needs node at runtime.
+[tool.setuptools.package-data]
+casm_monitor = ["web/static/*", "web/static/**/*", "web/night_windows_ovro.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = [
+    "site: requires installed site data and CASM_SITE_TESTS=1",
+    "production_hosts: run without the TestClient host name in the loopback set",
+]

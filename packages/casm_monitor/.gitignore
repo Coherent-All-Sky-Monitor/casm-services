@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+node_modules/
+frontend/dist/
+/casm_monitor/web/static/
+.pytest_cache/
+
+# Agent instruction and handover files stay local and untracked.
+CLAUDE.md
+AGENTS.md
+HANDOVER.md
+.claude/
+.codex/
+
+# Local credentials must never be committed.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa
+id_ed25519
+credentials.json
+secrets.yaml
+secrets.yml
+
+# Installed site configuration and board maps
+/config/*.yaml
+!/config/*.example.yaml
+/config/provisional/
+/frontend/.npmrc

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solar_bot"
+version = "0.1.0"
+description = "Solar burst candidates from CASM 1 ms beam dumps"
+license = {text = "GPL-3.0"}
+requires-python = ">=3.11"
+dependencies = ["numpy", "scipy", "matplotlib", "casm_io", "bf_weights_generator", "casm_vis_analysis", "casm-t2", "casm-t3"]
+
+[project.scripts]
+solar-bot = "solar_bot.cli:main"
+
+[tool.setuptools]
+packages = ["solar_bot"]

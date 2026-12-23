@@ -1,0 +1,14 @@
+[Unit]
+Description=CASM T3 artifact collector + Slack poster (primary)
+After=network-online.target
+
+[Service]
+EnvironmentFile=-%h/.config/environment.d/proxy.conf
+ExecStart=/path/to/bin/t3-collect --log-file /path/to/logs/t3_collect.log
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

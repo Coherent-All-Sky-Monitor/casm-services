@@ -1,0 +1,15 @@
+[Unit]
+Description=CASM monitor web UI (port 8050)
+After=network-online.target
+
+[Service]
+# Read-only viewer. Add --allow-label-writes to let the label buttons write the
+# T2 database, and --allowed-host NAME for each name besides localhost.
+ExecStart=/path/to/bin/t3-web --port 8050
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

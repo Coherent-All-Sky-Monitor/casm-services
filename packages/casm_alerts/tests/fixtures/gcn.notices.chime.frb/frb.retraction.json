@@ -1,0 +1,8 @@
+{
+  "$schema": "https://gcn.nasa.gov/schema/main/gcn/notices/chime/frb.schema.json",
+  "trigger_time": "2024-09-18T07:19:10.765268Z",
+  "id": "427325191",
+  "alert_type": "retraction",
+  "update_message": "Retraction of detection alert for event 427325191",
+  "description": "This alert was generated automatically by human-issued retraction."
+}

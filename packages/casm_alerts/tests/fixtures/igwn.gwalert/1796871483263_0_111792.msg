@@ -1,0 +1,1 @@
+{"$schema": "https://git.ligo.org/emfollow/igwn-gwalert-schema/-/raw/v1.3.0/igwn.alerts.Alert.schema.json", "alert_type": "RETRACTION", "time_created": "2026-12-10T02:58:03Z", "superevent_id": "MS261210c", "urls": {"gracedb": "https://gracedb.ligo.org/superevents/MS261210c/view/"}, "event": null, "external_coinc": null}
