@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Upload events in `live_events.jsonl` carry the header `utc_start`. `Registry.switches()` lists
+  events in switch-time order, and `record_live_event` stores extra fields.
 - `t2-frb-noise-fil` and `t2-convert-fil-to-dada` render injections and convert filterbanks.
 - `casm-deploy-weights` stages CB and IB files, writes live weights, saves restart defaults and records CB uploads in `weights_registry`.
 - t2d's `max_batch_bytes` (default 16 MiB) caps what one hella connection may send. A larger
@@ -49,6 +51,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The Crab window ships `voltage: false`: an intensity dump and card from S/N 10, no voltage dump.
 - Docs: a window's `min_spacing_s` and `daily_max` budget its voltage dumps only. Intensity hits
   use the shared `trigger.intensity` budget.
+
+### Fixed
+
+- Registry lookups (`live_at`, `product_at`) place each CB load at the time the beamformer
+  switched to it. A `t3-weights-watch` switch record (`applied`) sets that time; an upload
+  without one counts from the later of its transfer time and header `UTC_START`. T3 cards gave
+  tracked beams the next step's pointing for about 2.4 min after each tracking upload.
+- `casm-deploy-weights --utc-start` refuses a value that is not `YYYY-MM-DD-HH:MM:SS`.
 
 ### Breaking changes
 

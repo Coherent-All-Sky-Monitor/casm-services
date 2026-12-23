@@ -371,8 +371,12 @@ def deployed_product(settings: Settings) -> dict[str, Any]:
             return False
         if event.get('source') == 'defaults':
             return receipt['save_defaults'] and receipt['completed'] <= stamp
-        return (event.get('source') == 'upload'
-                and receipt['ts'] - 1 <= stamp <= receipt['completed'] + 1)
+        if event.get('source') == 'applied':
+            # The beamformer switch of an upload; the upload's own time binds it.
+            stamp = parse_iso(event.get('upload_utc'))
+        elif event.get('source') != 'upload':
+            return False
+        return stamp is not None and receipt['ts'] - 1 <= stamp <= receipt['completed'] + 1
     for event in events:
         stamp = parse_iso(event['utc'])
         receipt = next((r for r in receipts if matches_load(r, event, stamp)), None)

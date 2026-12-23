@@ -78,7 +78,7 @@ def latest_stream_events(path):
             if stream not in range(6) or stamp is None or stamp > time.time():
                 continue
             if stream not in found or stamp >= found[stream][0]:
-                found[stream] = (stamp, {k: event.get(k) for k in ("stream", "node", "utc", "source", "product_id", "payload_md5", "evidence", "meta")})
+                found[stream] = (stamp, {k: event.get(k) for k in ("stream", "node", "utc", "source", "product_id", "payload_md5", "evidence", "meta", "upload_utc")})
         except (ValueError, TypeError):
             continue
     return [found[s][1] for s in sorted(found)]
