@@ -79,8 +79,11 @@ others grey, and the beams carry job and correlator labels on the right.
 Right: the alt/az sky with one marker per beam that had a candidate: red
 for member beams of the triggered cluster (ring on its peak beam), grey
 for member beams of any other cluster. A beam in both sets is red only. The
-two-line title counts exactly those markers. The sun, Cas A, Cyg A and
-Tau A markers keep their legend next to the S/N size key.
+two-line title counts exactly those markers. The sun, Cas A, Cyg A, Tau A
+and B0329+54 markers keep their legend next to the S/N size key. B0329+54 is
+marked because its single pulses trigger most days. Positions come from the
+card's `sky.sources`; a source the card lacks (a t2d started before it joined
+`casm_t2.weights_registry.SKY_SOURCES`) is placed from `event_utc`.
 
 ## Hella-like cleaning (`clean="hella"`)
 

@@ -99,11 +99,51 @@ def test_shipped_crab_window():
     cfg = yaml.safe_load(Path(__file__).resolve().parents[1]
                          .joinpath("config/t2d.example.yaml").read_text())
     (w,) = [policy.VoltageWindow.from_config(d)
-            for d in cfg["trigger"]["voltage"]["dm_windows"] if d.get("enabled", True)]
+            for d in cfg["trigger"]["voltage"]["dm_windows"] if d["name"] == "crab"]
     assert (w.name, w.dm_lo, w.dm_hi, w.min_snr, w.radius_deg) == ("crab", 55.5, 58.0, 10.0, 20.0)
     assert w.width_caps == ((12.0, 5), (10.0, 3))
     assert set(w.allow_tags) == {"occupancy", "dm_floor"}
+    assert (w.voltage, w.intensity) == (False, True)
     assert cfg["trigger"]["voltage"]["enabled"] is False
+
+
+def test_shipped_known_source_windows():
+    """SGR 1935+2154 and R3 ship intensity-only; only their bright windows take rfi_wide."""
+    cfg = yaml.safe_load(Path(__file__).resolve().parents[1]
+                         .joinpath("config/t2d.example.yaml").read_text())
+    entries = cfg["trigger"]["voltage"]["dm_windows"]
+    live = [policy.VoltageWindow.from_config(d) for d in entries if d.get("enabled", True)]
+    assert [w.name for w in live] == ["crab", "sgr1935_bright", "sgr1935",
+                                      "frb20180916b_bright", "frb20180916b"]
+    assert all((w.voltage, w.intensity) == (False, True) for w in live)
+    assert [w.name for w in live if "rfi_wide" in w.allow_tags] == ["sgr1935_bright",
+                                                                    "frb20180916b_bright"]
+    sgr = (60.0, 200.0)
+    for bright, faint, dm in ((live[1], live[2], 332.7), (live[3], live[4], 348.8)):
+        assert (bright.dm_lo, bright.dm_hi) == (faint.dm_lo, faint.dm_hi)
+        assert (bright.ra_deg, bright.dec_deg) == (faint.ra_deg, faint.dec_deg)
+        assert bright.min_snr == 50.0 and bright.width_caps == ()
+        # A bright burst tagged rfi_wide qualifies, also at a wide boxcar; the
+        # faint window refuses the tag, and the bright one refuses S/N 49.
+        assert policy.voltage_window_refusal(bright, dm, 400.0, ["rfi_wide", "occupancy:90"],
+                                             sgr, sgr, width_idx=6) is None
+        assert policy.voltage_window_refusal(bright, dm, 49.0, ["rfi_wide"], sgr, sgr,
+                                             width_idx=3) == "snr"
+        assert policy.voltage_window_refusal(faint, dm, 20.0, ["rfi_wide"], sgr, sgr,
+                                             width_idx=3) == "tag:rfi_wide"
+    faint = live[2]
+    # The replayed junk (boxcar index 5 at S/N 12-14) fails the faint caps.
+    assert policy.voltage_window_refusal(faint, 327.3, 12.9, [], sgr, sgr,
+                                         width_idx=5) == "width:5>4"
+    off = {d["name"] for d in entries if not d.get("enabled", True)}
+    assert off == {"frb20220912a", "frb20201124a", "frb20240114a"}
+    for d in entries:
+        policy.VoltageWindow.from_config(d)
+
+
+def test_voltage_and_intensity_both_off_is_rejected():
+    with pytest.raises(ValueError):
+        policy.VoltageWindow.from_config({**CRAB, "voltage": False, "intensity": False})
 
 
 # ------------------------------------------------------------------ daemon
@@ -169,6 +209,16 @@ def test_intensity_off_dumps_voltages_only(daemon, ingest, make_cand, monkeypatc
     d, calls = windowed(daemon, monkeypatch, window={**NO_SKY, "intensity": False})
     ingest(d, pulse(make_cand, snr=13.0))
     assert kinds(calls) == ["voltage"]
+
+
+def test_voltage_off_dumps_intensity_only(daemon, ingest, make_cand, monkeypatch):
+    d, calls = windowed(daemon, monkeypatch, window={**NO_SKY, "voltage": False})
+    ingest(d, pulse(make_cand, snr=10.8))
+    assert kinds(calls) == ["intensity"]
+    assert voltage_rows(d) == []
+    (reason,) = [r[0] for r in d.conn.execute(
+        "SELECT detail FROM triggers WHERE kind = 'intensity'")]
+    assert reason.startswith("dm_window:crab")
 
 
 def test_window_hit_beats_a_brighter_blind_cluster(daemon, ingest, make_cand, monkeypatch):

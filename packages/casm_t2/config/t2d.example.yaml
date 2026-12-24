@@ -81,9 +81,12 @@ trigger:
     # over the six streams (4.5 s: ~56 GB, half on each node).
     archive_root: /path/to/EVENTS   # window dumps move to <root>/<event>/voltages/stream_N
                                          # on the node that wrote them; '' leaves them in place
+    # Per-window min_spacing_s/daily_max budget voltage dumps only; intensity
+    # hits share trigger.intensity.
     dm_windows:
       - name: crab
         enabled: true
+        voltage: false      # intensity dump and card only; true adds ~56 GB of voltages per match
         dm_lo: 55.5         # Crab DM 56.7 +- hella trial spacing and fit scatter
         dm_hi: 58.0
         min_snr: 10.0       # hella floor; below tier C the match is still stored
@@ -102,6 +105,84 @@ trigger:
         min_spacing_s: 60
         daily_max: 10
         intensity: true     # also the intensity dump + card (T3 figure, #candidates post)
+      - name: sgr1935_bright
+        enabled: true
+        voltage: false      # voltages off: about 56 GB per dump
+        dm_lo: 326.7        # SGR 1935+2154, FRB 200428 DM 332.7
+        dm_hi: 338.7
+        min_snr: 50.0       # under the modelled rfi_wide onset (S/N 150-200, unmeasured above 30)
+        ra_deg: 293.732     # J2000
+        dec_deg: 21.897
+        radius_deg: 20.0
+        min_alt_deg: 15.0
+        allow_tags: [occupancy, rfi_wide, dm_floor]
+        pre_s: 1.0
+        post_s: 3.0
+        timeout_s: 30.0
+        min_spacing_s: 60
+        daily_max: 4
+        intensity: true
+      - name: sgr1935
+        enabled: true
+        voltage: false
+        dm_lo: 326.7
+        dm_hi: 338.7
+        min_snr: 10.0
+        width_caps:
+          - [14.0, 5]
+          - [10.0, 4]       # 16.8 ms: every past match in range was a 33.6 ms boxcar at S/N 12-14
+        ra_deg: 293.732
+        dec_deg: 21.897
+        radius_deg: 20.0
+        min_alt_deg: 15.0
+        allow_tags: [occupancy, dm_floor]
+        pre_s: 1.0
+        post_s: 3.0
+        timeout_s: 30.0
+        min_spacing_s: 60
+        daily_max: 10
+        intensity: true
+      - name: frb20180916b_bright   # R3, bright bursts that t2d may tag rfi_wide
+        enabled: true
+        voltage: false
+        dm_lo: 342.8
+        dm_hi: 354.8
+        min_snr: 50.0
+        ra_deg: 29.503
+        dec_deg: 65.717
+        radius_deg: 20.0
+        min_alt_deg: 15.0
+        allow_tags: [occupancy, rfi_wide, dm_floor]
+        pre_s: 1.0
+        post_s: 3.0
+        timeout_s: 30.0
+        min_spacing_s: 60
+        daily_max: 4
+        intensity: true
+      - name: frb20180916b    # R3
+        enabled: true
+        voltage: false
+        dm_lo: 342.8
+        dm_hi: 354.8
+        min_snr: 10.0
+        width_caps:
+          - [14.0, 5]
+          - [10.0, 4]
+        ra_deg: 29.503
+        dec_deg: 65.717
+        radius_deg: 20.0
+        min_alt_deg: 15.0
+        allow_tags: [occupancy, dm_floor]
+        pre_s: 1.0
+        post_s: 3.0
+        timeout_s: 30.0
+        min_spacing_s: 60
+        daily_max: 10
+        intensity: true
+      # Hyperactive repeaters: enable from an ATel or CHIME VOEvent.
+      - {name: frb20220912a, enabled: false, voltage: false, dm_lo: 213.5, dm_hi: 225.5, min_snr: 10.0, width_caps: [[14.0, 5], [10.0, 4]], ra_deg: 347.270, dec_deg: 48.707, radius_deg: 20.0, min_alt_deg: 15.0, allow_tags: [occupancy, dm_floor], pre_s: 1.0, post_s: 3.0, min_spacing_s: 60, daily_max: 10, intensity: true}
+      - {name: frb20201124a, enabled: false, voltage: false, dm_lo: 406.5, dm_hi: 418.5, min_snr: 10.0, width_caps: [[14.0, 5], [10.0, 4]], ra_deg: 77.015, dec_deg: 26.061, radius_deg: 20.0, min_alt_deg: 15.0, allow_tags: [occupancy, dm_floor], pre_s: 1.0, post_s: 3.0, min_spacing_s: 60, daily_max: 10, intensity: true}
+      - {name: frb20240114a, enabled: false, voltage: false, dm_lo: 521.7, dm_hi: 533.7, min_snr: 10.0, width_caps: [[14.0, 5], [10.0, 4]], ra_deg: 321.916, dec_deg: 4.330, radius_deg: 20.0, min_alt_deg: 15.0, allow_tags: [occupancy, dm_floor], pre_s: 1.0, post_s: 3.0, min_spacing_s: 60, daily_max: 10, intensity: true}
 
 context:                # T1 neighbourhood embedded in trigger cards
   window_s: 4.0

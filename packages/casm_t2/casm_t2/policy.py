@@ -70,7 +70,8 @@ class VoltageWindow:
     leak is still refused. The dump window is
     [event - pre_s, event + sweep + width + post_s]. ``intensity`` also sends
     the match through the intensity trigger (dump, card, T3 figure and post),
-    exempt from tiers and the blind storm lockout.
+    exempt from tiers and the blind storm lockout. ``voltage`` false keeps the
+    match, its storage and that intensity route but requests no voltages.
     """
     name: str
     dm_lo: float
@@ -88,6 +89,7 @@ class VoltageWindow:
     min_spacing_s: float = 60.0
     daily_max: int = 10
     intensity: bool = True
+    voltage: bool = True
 
     @classmethod
     def from_config(cls, d: dict) -> "VoltageWindow":
@@ -104,9 +106,13 @@ class VoltageWindow:
                 timeout_s=float(d.get("timeout_s", 30.0)),
                 min_spacing_s=float(d.get("min_spacing_s", 60.0)),
                 daily_max=int(d.get("daily_max", 10)),
-                intensity=bool(d.get("intensity", True)))
+                intensity=bool(d.get("intensity", True)),
+                voltage=bool(d.get("voltage", True)))
         if not w.dm_lo < w.dm_hi:
             raise ValueError(f"voltage window {w.name}: dm_lo must be below dm_hi")
+        if not (w.intensity or w.voltage):
+            raise ValueError(f"voltage window {w.name}: intensity and voltage both off;"
+                             " use enabled: false")
         if any(i < 0 for _, i in w.width_caps):
             raise ValueError(f"voltage window {w.name}: width_caps indices must be >= 0")
         if len({w.ra_deg is None, w.dec_deg is None, w.radius_deg is None}) > 1:

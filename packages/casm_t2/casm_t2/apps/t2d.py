@@ -966,7 +966,7 @@ class T2Daemon:
             if reason is not None and event_utc is not None:
                 to_trigger.append((cl, name, event_utc, tier, reason))
                 trigger_idx.append(k)
-            if vwin is not None:
+            if vwin is not None and vwin.voltage:
                 window_hits.append((cl, name, event_utc, vwin))
 
         if rows:
@@ -1513,12 +1513,15 @@ def main(argv: list[str] | None = None) -> None:
 
     daemon = T2Daemon(cfg, shadow=shadow)
     logger.info("t2d starting%s: t2d_commit=%s, db=%s, dumps=%s, voltage=%s, "
-                "veto_widths=%s, max_cands_per_gulp=%d",
+                "dm_windows=%s, veto_widths=%s, max_cands_per_gulp=%d",
                 " in SHADOW mode" if shadow else "",
                 daemon.t2d_commit,
                 site_value("t2_db", override=cfg.get("db")),
                 "enabled" if daemon.dumps_enabled else "DISABLED (commissioning)",
                 "enabled" if daemon.voltage_enabled else "disabled",
+                ", ".join(f"{w.name}(voltage={'on' if w.voltage else 'off'}, "
+                          f"intensity={'on' if w.intensity else 'off'})"
+                          for w in daemon.voltage_windows) or "none",
                 sorted(daemon.veto_widths) or "none", daemon.max_cands_per_gulp)
     try:
         asyncio.run(daemon.serve())

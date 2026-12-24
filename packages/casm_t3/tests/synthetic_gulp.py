@@ -44,7 +44,7 @@ RULES = {"snr": 18.0, "dm_floor": 20.0, "max_beams": 8, "max_extent_deg": 25.0,
 
 # Every source the legend can list, including the "no beam" case that sizes it.
 SOURCES = {"Sun": (38.0, 210.0), "Cas A": (17.6, 30.0), "Cyg A": (-5.0, 300.0),
-           "Tau A": (50.0, 100.0)}
+           "Tau A": (50.0, 100.0), "B0329+54": (60.0, 0.0)}
 
 
 def event_utc(samp: int = EVENT_SAMP) -> str:

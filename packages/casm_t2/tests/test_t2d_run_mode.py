@@ -35,6 +35,7 @@ class FakeDaemon:
         self.cfg, self.shadow = cfg, shadow
         self.dumps_enabled = run_mode.flag(cfg, "dumps_enabled")
         self.t2d_commit, self.voltage_enabled, self.veto_widths, self.max_cands_per_gulp = "x", False, set(), 0
+        self.voltage_windows = []
         FakeDaemon.made.append(self)
 
     async def serve(self):
