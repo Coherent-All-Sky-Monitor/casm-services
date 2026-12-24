@@ -7,7 +7,7 @@ async function clockTest(run){
   const saved={setTimeout,clearTimeout,now:Date.now};
   let now=0,id=0;const timers=new Map();
   globalThis.document=new EventTarget();document.hidden=false;
-  globalThis.window=new EventTarget();globalThis.navigator={onLine:true};
+  globalThis.window=new EventTarget();Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true,writable:true});
   globalThis.setTimeout=(fn,delay)=>{timers.set(++id,{fn,at:now+delay});return id;};
   globalThis.clearTimeout=id=>timers.delete(id);Date.now=()=>now;
   const flush=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};

@@ -73,6 +73,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Use stable test dates, route checks, and ephemeris comparisons across supported dependencies.
 - Use local ephemerides and simulate the process list in calibration API tests.
 - Remove the camera and GPS metadata from the telescope photo. The pixels are unchanged.
+- Candidate annotations: the first label saved after start writes a local backup. On a
+  machine up for under 5 minutes that backup was skipped.
 
 ### Removed
 

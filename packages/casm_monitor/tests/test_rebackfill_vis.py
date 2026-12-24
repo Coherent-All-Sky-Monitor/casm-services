@@ -144,10 +144,22 @@ def august_layout(monkeypatch):
 
 @pytest.fixture
 def quiet(monkeypatch, tmp_path):
-    """No grace wait, no pause, no renice of the test process; TMPDIR under tmp_path."""
+    """No grace wait, no pause, no renice of the test process; scratch under tmp_path."""
     monkeypatch.setattr(rb, 'GRACE_S', 0.0)
     monkeypatch.setattr(rb, 'lower_priority', lambda nice: 'unchanged (test)')
-    monkeypatch.setenv('TMPDIR', str(tmp_path / 'scratch'))
+    # tmp_path is under /tmp on many machines, which sink_parent refuses.
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    monkeypatch.setattr(rb, 'sink_parent', lambda: scratch)
+
+
+def test_scratch_must_be_set_and_off_the_root_disk(monkeypatch):
+    monkeypatch.delenv('TMPDIR', raising=False)
+    with pytest.raises(rb.Refusal, match='Set TMPDIR'):
+        rb.sink_parent()
+    monkeypatch.setenv('TMPDIR', '/tmp/rebackfill-scratch')
+    with pytest.raises(rb.Refusal, match='root disk'):
+        rb.sink_parent()
 
 
 @pytest.fixture
