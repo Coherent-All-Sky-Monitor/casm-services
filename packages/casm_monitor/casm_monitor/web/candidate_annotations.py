@@ -102,7 +102,7 @@ class AnnotationStore:
         self.root = root
         self.path = root / "annotations.sqlite3"
         self.lock = threading.Lock()
-        self.last_backup = 0.0
+        self.last_backup = None  # monotonic time of the last backup
 
     @contextmanager
     def connect(self, write=False):
@@ -184,7 +184,7 @@ class AnnotationStore:
     def backup(self, conn):
         # Snapshot includes WAL commits. These local copies supplement, not
         # replace, an operator's off-host backup of the complete directory.
-        if time.monotonic() - self.last_backup < 300:
+        if self.last_backup is not None and time.monotonic() - self.last_backup < 300:
             return
         directory = self.root / "backups"
         directory.mkdir(mode=0o700, exist_ok=True)

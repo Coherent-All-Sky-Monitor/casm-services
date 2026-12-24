@@ -10,7 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from casm_monitor.config import Settings
-from casm_monitor.web.candidate_annotations import build_router, annotation_root
+from casm_monitor.web import candidate_annotations
+from casm_monitor.web.candidate_annotations import AnnotationStore, build_router, annotation_root
 from test_cands import _connect, _insert_cluster, _insert_trigger
 
 NAME = "261006aabbcc"
@@ -208,3 +209,11 @@ def test_full_app_allows_only_annotations_and_requires_both_guards(setup, monkey
         assert client.post(f"/api/cands/events/{NAME}/label", json={"label":"frb"}, headers=headers(client)).status_code == 403
         assert client.post("/api/jobs", json={}, headers=headers(client)).status_code == 403
         assert client.put(f"/api/candidate-annotations/events/{NAME}", json=payload(who), headers=headers(client)).status_code == 403
+
+
+def test_first_backup_is_written_soon_after_boot(tmp_path, monkeypatch):
+    store = AnnotationStore(tmp_path)
+    monkeypatch.setattr(candidate_annotations.time, "monotonic", lambda: 60.0)  # 1 min since boot
+    with sqlite3.connect(":memory:") as conn:
+        store.backup(conn)
+    assert len(list((tmp_path / "backups").glob("*.sqlite3"))) == 1
