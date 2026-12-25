@@ -21,7 +21,7 @@ dependencies = [
     "numpy",
     "zarr>=3",
     "numcodecs>=0.14",
-    "kafka-python",
+    "kafka-python==3.0.11",
     "redis",
     "astropy",
     "bf_weights_generator",

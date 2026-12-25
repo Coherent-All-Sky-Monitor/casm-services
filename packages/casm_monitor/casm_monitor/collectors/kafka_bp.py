@@ -344,10 +344,12 @@ class KafkaBandpassCollector(Collector):
     # -- broker ---------------------------------------------------------
     def _connect(self, ctx: CollectorContext) -> bool:
         settings = ctx.settings
+        consumer = None
         try:
-            from kafka import KafkaConsumer, TopicPartition
+            from kafka import TopicPartition
+            from ..kafka_client import ManagedKafkaConsumer
 
-            consumer = KafkaConsumer(
+            consumer = ManagedKafkaConsumer(
                 bootstrap_servers=settings.kafka_bootstrap,
                 group_id=None,  # group-less: no broker-side state, no commits
                 enable_auto_commit=False,
@@ -363,6 +365,13 @@ class KafkaBandpassCollector(Collector):
             for tp in partitions:
                 consumer.seek(tp, self._start_offset(ctx, tp.topic, begins[tp], ends[tp]))
         except Exception as exc:
+            # Assignment/offset lookup can fail after construction succeeds,
+            # before self._consumer owns this connection.
+            if consumer is not None:
+                try:
+                    consumer.close(autocommit=False)
+                except Exception:
+                    log.exception("kafka_bp: failed to close rejected connection")
             self._drop_consumer(ctx, f"connect failed: {exc}")
             return False
         self._consumer = consumer
