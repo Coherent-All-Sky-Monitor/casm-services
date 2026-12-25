@@ -608,7 +608,7 @@ def test_symlinked_hooks_folder_refused(repo, github, tmp_path):
     hooks.symlink_to(shared)
     result = publish(repo)
     assert result.returncode == 1
-    assert "no hooks folder of its own" in result.stderr
+    assert "is not its own .git/hooks" in result.stderr
     assert INSTALL_HOOK not in result.stderr
     assert git(github, "for-each-ref") == ""
 
@@ -619,9 +619,25 @@ def test_shared_hooks_path_refused(repo, github, tmp_path):
     git(repo, "config", "core.hooksPath", str(shared))
     result = publish(repo)
     assert result.returncode == 1
-    assert "no hooks folder of its own" in result.stderr
+    assert "is not its own .git/hooks" in result.stderr
     assert INSTALL_HOOK not in result.stderr
     assert git(github, "for-each-ref") == ""
+
+
+def test_empty_hooks_path_refused(repo, github):
+    git(repo, "config", "core.hooksPath", "")
+    result = publish(repo)
+    assert result.returncode == 1
+    assert "is not its own .git/hooks" in result.stderr
+    assert INSTALL_HOOK not in result.stderr
+    assert git(github, "for-each-ref") == ""
+
+
+def test_hooks_path_naming_the_clones_own_folder_accepted(repo, github):
+    git(repo, "config", "core.hooksPath", str(repo / ".git" / "hooks"))
+    result = publish(repo)
+    assert result.returncode == 0, result.stderr
+    assert ref(github, "main") == ref(repo, "HEAD")
 
 
 def test_hook_install_replaces_a_symlink_and_keeps_its_target(repo, github, tmp_path):

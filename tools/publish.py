@@ -100,11 +100,13 @@ def check_site_guard():
 def check_hook(root):
     """Without the hook a plain git push would skip every check below."""
     hook = Path(git("rev-parse", "--git-path", "hooks/pre-push"))
-    # A hooks folder set by core.hooksPath or reached through a symlink can be shared
-    # with other clones: installing the hook there would replace theirs.
-    if git_config("core.hooksPath") or hook.parent.is_symlink():
-        stop("this clone has no hooks folder of its own (core.hooksPath is set, or the "
-             "hooks folder is a symlink); give it its own folder, then install the hook.")
+    own = Path(git("rev-parse", "--git-common-dir")).resolve() / "hooks"
+    # A hooks folder anywhere else (core.hooksPath, even an empty one, or a symlink on
+    # the way) can be shared with other clones: installing the hook there would replace theirs.
+    if hook.parent.resolve() != own:
+        stop("this clone's hooks folder is not its own .git/hooks (core.hooksPath is set, "
+             "or the folder is a symlink); unset core.hooksPath or replace the link with a "
+             "folder, then install the hook.")
     # A symlinked hook is shared too; the install command removes the link, not its target.
     if hook.is_symlink():
         stop(f"the pre-push hook is a symlink; put a copy of tools/pre_push.py there:\n"
