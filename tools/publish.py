@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
-"""Push a branch, or one release tag, to the github remote after the site checks.
+"""Push branches, or one release tag, to the github remote after the site checks.
 
-    python3 tools/publish.py                    # publish main
-    python3 tools/publish.py --branch NAME      # a pull-request branch
-    python3 tools/publish.py --tag PKG/vX.Y.Z   # a release tag on published main
+    python3 tools/publish.py                          # publish main
+    python3 tools/publish.py --branch NAME            # a pull-request branch
+    python3 tools/publish.py --branch A --branch B    # several branches, one push
+    python3 tools/publish.py --tag PKG/vX.Y.Z         # a release tag on published main
 
-It reads the commit id of HEAD (or the tag object id) once, checks that id and
-pushes exactly it. Stops at the first failed step:
-1. The pre-push hook is installed, the tree is clean and HEAD is BRANCH.
-2. tools/site_guard.py passes over the tracked files.
+It reads the commit id of each branch (or the tag object id) once, checks that
+id and pushes exactly it. The checks read committed files only, so a branch
+need not be checked out. Stops at the first failed step:
+1. The pre-push hook is installed.
+Then for each branch:
+2. tools/site_guard.py and gitleaks pass over the files of its commit.
 3. github/BRANCH is the commit this tool pushed last (refs/publish/BRANCH)
-   or is merged into HEAD.
+   or is merged into the branch.
 4. For main, the commits to send are those github/main lacks. When github has
-   no main, this is the first publish: HEAD must be one commit with no parent
-   whose tree is git config casm.reviewedTree. Any other branch must contain
-   published main (refs/publish/main), and every commit after it is checked.
+   no main, this is the first publish: main must be one commit with no parent
+   whose tree is git config casm.reviewedTree. Any other branch must share
+   history with published main (refs/publish/main); every commit it has that
+   published main lacks is checked, so it may start from an older main.
 5. The site denylist and gitleaks pass over the branch name. The denylist
    passes at every commit to send over its files, message, author and
    committer. None of these carries an AI attribution.
-6. gitleaks passes over the files at HEAD, over the history of the
-   commits to send, merge commits included, and over their messages.
+6. gitleaks passes over the history of the commits to send, merge commits
+   included, and over their messages.
 7. It names the binary files the commits add or change and asks about them.
-8. It lists the commits and asks before pushing. HEAD must not have moved.
+Then:
+8. It lists the commits of every branch and asks once. No branch may have
+   moved. One atomic push sends them all: every branch updates or none does,
+   and the push key is asked for once.
 
 The denylist script lives outside the repository. Name it once per clone:
 
@@ -83,18 +90,6 @@ def has_parent(sha):
     # The raw object: a shallow clone hides parents from rev-list and %P.
     header = git("cat-file", "commit", sha).split("\n\n", 1)[0]
     return any(line.startswith("parent ") for line in header.splitlines())
-
-
-def check_tree(branch):
-    if git("status", "--porcelain"):
-        stop("commit or drop your changes first; only committed files are published.")
-    if git("branch", "--show-current") != branch:
-        stop(f"switch to {branch} first: git switch {branch}")
-
-
-def check_site_guard():
-    if subprocess.run([sys.executable, "tools/site_guard.py"]).returncode:
-        stop("site_guard found site details (listed above); remove them, commit, and run again.")
 
 
 def check_hook(root):
@@ -170,28 +165,45 @@ def check_commits(script, root, commits):
 def check_first_publish(sha, commits):
     """The first publish sends one parentless commit that holds the reviewed tree."""
     if len(commits) != 1:
-        stop(f"the first publish sends one root commit, and HEAD has {len(commits)} commits. "
+        stop(f"the first publish sends one root commit, and main has {len(commits)} commits. "
              "Make a root commit from the reviewed tree first.")
     if has_parent(sha):
-        stop("the first publish sends a commit with no parent, and HEAD has one.")
+        stop("the first publish sends a commit with no parent, and main has one.")
     reviewed = git_config("casm.reviewedTree")
     if not reviewed:
         stop("set the reviewed tree first: git config casm.reviewedTree <tree id>.")
     tree = git("rev-parse", f"{sha}^{{tree}}")
     if tree != reviewed:
-        stop(f"the tree of HEAD ({tree}) is not the reviewed tree ({reviewed}).")
+        stop(f"the tree of main ({tree}) is not the reviewed tree ({reviewed}).")
 
 
-def check_gitleaks(sha, span):
-    """Scan the files at sha, then the history of span. git log shows no diff for a merge
-    commit unless asked, so each merge is scanned as its diff from its first parent."""
+def check_files(root, sha, branch):
+    """Run site_guard and gitleaks over the files of commit sha, unpacked with git archive."""
     if not shutil.which("gitleaks"):
         stop("gitleaks is not on PATH; install it and run again.")
+    entries = git("ls-tree", "-r", "-z", sha).split("\0")
+    names = [entry.split("\t", 1)[1] for entry in entries if entry and entry.split()[1] == "blob"]
     with tempfile.TemporaryDirectory(prefix="publish-") as tree_dir:  # under $TMPDIR
         tree = subprocess.run(["git", "archive", sha], check=True, capture_output=True).stdout
         subprocess.run(["tar", "-x", "-C", tree_dir], check=True, input=tree)
+        # export-ignore in .gitattributes leaves a file out of the archive, not out of the push.
+        missing = [name for name in names if not os.path.lexists(os.path.join(tree_dir, name))]
+        if missing:
+            stop(f"git archive left out {len(missing)} files of {branch}, so they cannot be checked "
+                 f"(export-ignore in .gitattributes?): {', '.join(missing[:5])}")
+        # This clone's guard, which main has reviewed, not the branch's own copy.
+        guard = [sys.executable, str(root / "tools" / "site_guard.py"), *names]
+        if names and subprocess.run(guard, cwd=tree_dir).returncode:
+            stop(f"site_guard found site details in {branch} (listed above); "
+                 "remove them, commit, and run again.")
         if subprocess.run(["gitleaks", "dir", "--redact=100", "--no-banner", tree_dir]).returncode:
-            stop("gitleaks found secrets at HEAD (listed above); remove them and run again.")
+            stop(f"gitleaks found secrets in the files of {branch} (listed above); "
+                 "remove them and run again.")
+
+
+def check_history(span):
+    """gitleaks over the history of span. git log shows no diff for a merge commit
+    unless asked, so each merge is scanned as its diff from its first parent."""
     history = ["gitleaks", "git", "--redact=100", "--no-banner",
                f"--log-opts=--diff-merges=first-parent {span}", "."]
     if subprocess.run(history).returncode:
@@ -242,7 +254,7 @@ def fetch_remote(branch):
 def check_remote(branch, sha):
     remote = fetch_remote(branch)
     published = ref_sha(f"refs/publish/{branch}")
-    # A remote commit already merged into HEAD has been reviewed.
+    # A remote commit already merged into the branch has been reviewed.
     if remote and remote != published and not is_ancestor(remote, sha):
         stop(f"github/{branch} moved since the last publish: someone else pushed. "
              f"Review github/{branch} and merge it first.")
@@ -254,15 +266,15 @@ def check_remote(branch, sha):
 
 def outgoing_span(branch, sha, remote):
     """The commits to check: those github/main lacks, or on another branch every
-    commit after published main."""
+    commit that published main lacks. That branch may start from an older main."""
     if branch == "main":
         return f"{remote}..{sha}" if remote else sha
     base = ref_sha("refs/publish/main")
     if not base:
         stop("main is not published yet (no refs/publish/main); run make publish on main first.")
-    if not is_ancestor(base, sha):
-        stop(f"{branch} does not contain published main (refs/publish/main); merge main into it "
-             "and run again.")
+    if subprocess.run(["git", "merge-base", base, sha], capture_output=True).returncode:
+        stop(f"{branch} shares no history with published main (refs/publish/main); "
+             "branch from main and run again.")
     return f"{base}..{sha}"
 
 
@@ -273,44 +285,67 @@ def confirm(question):
         return False
 
 
-def push(object_id, ref):
-    # The pre-push hook lets this object through.
-    env = {**os.environ, "CASM_PUBLISH_OBJECT": object_id}
-    if subprocess.run(["git", "push", "--no-follow-tags", "github", f"{object_id}:{ref}"], env=env).returncode:
+def push(objects):
+    """Push each (object id, remote ref) pair in one atomic push: every ref updates or none."""
+    # The pre-push hook lets exactly these objects through.
+    env = {**os.environ, "CASM_PUBLISH_OBJECTS": " ".join(object_id for object_id, _ in objects)}
+    refspecs = [f"{object_id}:{ref}" for object_id, ref in objects]
+    if subprocess.run(["git", "push", "--atomic", "--no-follow-tags", "github", *refspecs], env=env).returncode:
         stop("the push failed (see above); nothing was published.")
 
 
-def publish_branch(root, branch):
-    check_hook(root)
-    check_tree(branch)
-    sha = git("rev-parse", "HEAD")
-    check_site_guard()
-    script = denylist_script(root)
+def check_branch(root, script, branch):
+    """Run every check on one branch. Returns (sha, span, number of commits),
+    or None when the branch has nothing to send."""
+    sha = ref_sha(f"refs/heads/{branch}")
+    if not sha:
+        stop(f"there is no branch {branch} in this clone.")
+    check_files(root, sha, branch)
     check_ref_name(script, f"refs/heads/{branch}")
     remote = check_remote(branch, sha)
     if remote == sha:
         # After GitHub merges a pull request, this records the merge as published main.
         git("update-ref", f"refs/publish/{branch}", sha)
-        print(f"github/{branch} already holds HEAD; nothing to push.")
-        return
+        print(f"github/{branch} already holds {branch}; nothing to push.")
+        return None
     span = outgoing_span(branch, sha, remote)
     commits = git("rev-list", "--reverse", span).splitlines()
     if not commits:
-        print("No commits to send; nothing to push.")
-        return
+        print(f"No commits to send on {branch}; nothing to push.")
+        return None
     if branch == "main" and not remote:
         check_first_publish(sha, commits)
     check_commits(script, root, commits)
-    check_gitleaks(sha, span)
+    check_history(span)
     confirm_binaries(span)
-    print(git("log", "--oneline", span))
-    if not confirm(f"Push {len(commits)} commits to github/{branch}?"):
+    return sha, span, len(commits)
+
+
+def publish_branches(root, branches):
+    check_hook(root)
+    script = denylist_script(root)
+    ready = []
+    for branch in branches:
+        print(f"Checking {branch}", flush=True)
+        checked = check_branch(root, script, branch)
+        if checked:
+            ready.append((branch, *checked))
+    if not ready:
+        return
+    for branch, sha, span, count in ready:
+        print(f"{branch}:")
+        print(git("log", "--oneline", span))
+    total = sum(count for *_, count in ready)
+    targets = ", ".join(f"github/{branch}" for branch, *_ in ready)
+    if not confirm(f"Push {total} commits to {targets}?"):
         stop("nothing pushed.")
-    if git("rev-parse", "HEAD") != sha:
-        stop("HEAD moved during the checks; nothing pushed. Run again.")
-    push(sha, f"refs/heads/{branch}")
-    git("update-ref", f"refs/publish/{branch}", sha)
-    print(f"Published {branch} at {git('rev-parse', '--short', sha)}.")
+    for branch, sha, *_ in ready:
+        if ref_sha(f"refs/heads/{branch}") != sha:
+            stop(f"{branch} moved during the checks; nothing pushed. Run again.")
+    push([(sha, f"refs/heads/{branch}") for branch, sha, *_ in ready])
+    for branch, sha, *_ in ready:
+        git("update-ref", f"refs/publish/{branch}", sha)
+        print(f"Published {branch} at {git('rev-parse', '--short', sha)}.")
 
 
 def tag_text(tag, tag_id):
@@ -342,15 +377,16 @@ def publish_tag(root, tag):
         stop("nothing pushed.")
     if ref_sha(f"refs/tags/{tag}") != tag_id:
         stop(f"{tag} moved during the checks; nothing pushed. Run again.")
-    push(tag_id, f"refs/tags/{tag}")
+    push([(tag_id, f"refs/tags/{tag}")])
     print(f"Published tag {tag}.")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Push to the github remote after the site checks.")
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("--branch", default="main",
-                        help="push this branch; a branch other than main must contain published main")
+    target.add_argument("--branch", action="append",
+                        help="push this branch; repeat it to push several branches in one push. "
+                             "A branch other than main must share history with published main")
     target.add_argument("--tag", help="push this annotated release tag instead of a branch")
     args = parser.parse_args()
     # Check the objects that get pushed: push ignores replace refs.
@@ -360,7 +396,7 @@ def main():
     if args.tag:
         publish_tag(root, args.tag)
     else:
-        publish_branch(root, args.branch)
+        publish_branches(root, list(dict.fromkeys(args.branch or ["main"])))
 
 
 if __name__ == "__main__":
