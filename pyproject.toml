@@ -22,7 +22,7 @@ casm-vis-analysis = { path = "../casm-software/packages/casm_vis_analysis", edit
 
 [dependency-groups]
 # casm_monitor's web tests need its test extra (httpx for the test client).
-dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff==0.17.8", "casm-monitor[test]"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "ruff==0.17.8", "casm-monitor[test]"]
 
 [tool.ruff]
 target-version = "py311"

@@ -16,6 +16,7 @@ concurrency:
 jobs:
   guards:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # The workspace takes the casm-software packages from ../casm-software, so
     # both repositories are checked out side by side and every step runs here.
     defaults:
@@ -51,6 +52,7 @@ jobs:
   # The package folders, so a new package gets its own test job.
   packages:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       names: ${{ steps.list.outputs.names }}
     steps:
@@ -63,9 +65,11 @@ jobs:
   test:
     needs: packages
     runs-on: ubuntu-latest
-    # pytest-xdist runs one worker per CPU of the runner.
+    timeout-minutes: 30
+    # pytest-xdist runs one worker per CPU of the runner. A test that runs
+    # over 10 minutes fails and prints the stack of every thread.
     env:
-      PYTEST_ADDOPTS: -n auto
+      PYTEST_ADDOPTS: -n auto --timeout=600
     strategy:
       fail-fast: false
       matrix:
@@ -89,6 +93,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: packages/casm_monitor/frontend
@@ -108,5 +113,6 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [guards, test]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: test "${{ needs.guards.result }}" = success && test "${{ needs.test.result }}" = success
