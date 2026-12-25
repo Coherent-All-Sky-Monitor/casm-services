@@ -9,21 +9,31 @@ TAG :=
 BRANCH := main
 RUN := uv run --no-sync
 
-.PHONY: check changelog-check release publish publish-tag
+.PHONY: check lint test changelog-check release publish publish-tag
 
-# ruff, the tools tests, then each package's tests from its own directory.
-# python -m puts that directory on sys.path, as some tests import from tests/.
-# Exit code 5 means the package has no tests.
+# lint, then every package's tests. CI runs the same targets, one job each.
 check:
+	@failed=; \
+	$(MAKE) -s lint || failed=lint; \
+	for p in $(PACKAGES); do \
+		echo "== $$p"; \
+		$(MAKE) -s test PKG=$$p || failed="$$failed $$p"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "check failed: $$failed"; exit 1; fi
+
+# ruff and the tools tests.
+lint:
 	@failed=; \
 	$(RUN) ruff check . || failed=ruff; \
 	echo "== tools"; \
 	$(RUN) python -m pytest -q tools/tests || failed="$$failed tools"; \
-	for p in $(PACKAGES); do \
-		echo "== $$p"; \
-		(cd packages/$$p && $(RUN) python -m pytest -q) || [ $$? -eq 5 ] || failed="$$failed $$p"; \
-	done; \
-	if [ -n "$$failed" ]; then echo "check failed: $$failed"; exit 1; fi
+	if [ -n "$$failed" ]; then echo "lint failed: $$failed"; exit 1; fi
+
+# make test PKG=casm_t2 runs one package's tests from its own directory.
+# python -m puts that directory on sys.path, as some tests import from tests/.
+# Exit code 5 means the package has no tests.
+test:
+	cd packages/$(PKG) && $(RUN) python -m pytest -q || [ $$? -eq 5 ]
 
 changelog-check:
 	$(RUN) python tools/changelog_check.py $(BASE)

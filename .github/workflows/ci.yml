@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  guards:
     runs-on: ubuntu-latest
     # The workspace takes the casm-software packages from ../casm-software, so
     # both repositories are checked out side by side and every step runs here.
@@ -39,9 +44,48 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: make changelog-check BASE="origin/$BASE_REF"
-      - name: ruff and tests
+      - name: ruff and tools tests
         if: ${{ !cancelled() }}
-        run: make check
+        run: make lint
+
+  # The package folders, so a new package gets its own test job.
+  packages:
+    runs-on: ubuntu-latest
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "names=$(ls packages | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: packages
+    runs-on: ubuntu-latest
+    # pytest-xdist runs one worker per CPU of the runner.
+    env:
+      PYTEST_ADDOPTS: -n auto
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.names) }}
+    defaults:
+      run:
+        working-directory: casm-services
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: casm-services
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Coherent-All-Sky-Monitor/casm-software
+          path: casm-software
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - run: uv sync --frozen --all-packages
+      - run: make test PKG=${{ matrix.package }}
 
   frontend:
     runs-on: ubuntu-latest
@@ -58,3 +102,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  # One result for branch rules: it passes only when the guards and every package pass.
+  check:
+    if: ${{ !cancelled() }}
+    needs: [guards, test]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.guards.result }}" = success && test "${{ needs.test.result }}" = success
