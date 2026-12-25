@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `t3-web --host` and `--port` choose the listening address (default 127.0.0.1) and port
   (default 8050).
 - `t3-web --allowed-host NAME` serves a host name besides loopback; repeat it for more names.
+- The candidate sky panel marks B0329+54 (teal triangle). Cards from a t2d without it in the
+  source list take its position from `event_utc`.
 
 ### Changed
 
@@ -37,6 +39,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Origin` header is the viewer's own address. A page on another site can no longer write
   labels through an SSH forward.
 - `t3-web` no longer counts the host name `testserver` as loopback.
+- Sky-panel positions for sources missing from a card use the IERS table on disk, so a node
+  without internet still draws them. The UT1 error moves a marker by under 0.01 deg.
 
 ### Breaking changes
 

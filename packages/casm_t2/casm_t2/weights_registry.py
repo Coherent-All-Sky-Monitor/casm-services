@@ -333,8 +333,10 @@ def fill_radec(skies: list[dict | None], utcs: list[datetime]) -> None:
         logger.warning("RA/Dec conversion failed, alt/az kept: %s", exc)
 
 
-# Bright calibrator sources marked on the candidate sky panel (ICRS J2000, deg).
-SKY_SOURCES = {"Cas A": (350.850, 58.815), "Cyg A": (299.868, 40.734), "Tau A": (83.633, 22.014)}
+# Sources marked on the candidate sky panel (ICRS J2000, deg): the bright
+# calibrators, and B0329+54 because its single pulses trigger most days.
+SKY_SOURCES = {"Cas A": (350.850, 58.815), "Cyg A": (299.868, 40.734), "Tau A": (83.633, 22.014),
+               "B0329+54": (53.24737, 54.57877)}
 
 
 def source_altaz(utc: datetime) -> dict[str, tuple[float, float]]:

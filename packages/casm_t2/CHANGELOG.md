@@ -13,6 +13,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - t2d's `max_batch_bytes` (default 16 MiB) caps what one hella connection may send. A larger
   batch is logged and dropped, and t2d keeps running.
 - `injection.enabled` in `t2d.yaml` switches `t2-inject` on. The example YAML ships `false`.
+- Known-source windows take `voltage` (default `true`). With `voltage: false` t2d keeps the
+  match, its storage and the `dm_window` intensity route, and sends no voltage request.
+  `voltage` and `intensity` both `false` is a configuration error.
+- The example `t2d.yaml` ships intensity-only windows `sgr1935_bright`, `sgr1935`,
+  `frb20180916b_bright` and `frb20180916b`. `frb20220912a`, `frb20201124a` and
+  `frb20240114a` ship `enabled: false`.
+- `weights_registry.SKY_SOURCES` includes B0329+54, so trigger cards mark it on the sky panel.
+- The t2d startup log lists each window's voltage and intensity state.
 
 ### Changed
 
@@ -38,6 +46,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - T2 reads correlator hosts, storage, logs and Slack file paths from site settings. The daemon YAML ships as an example.
 - `pyproject.toml` declares `casm_io` and `casm-t3`, which the dump client
   and the injection plots import.
+- The Crab window ships `voltage: false`: an intensity dump and card from S/N 10, no voltage dump.
+- Docs: a window's `min_spacing_s` and `daily_max` budget its voltage dumps only. Intensity hits
+  use the shared `trigger.intensity` budget.
 
 ### Breaking changes
 

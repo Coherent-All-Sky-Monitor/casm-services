@@ -1,5 +1,6 @@
 """Smoke test: full candidate figure from synthetic data, coordinates from the card's sky block."""
 import json
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -365,11 +366,11 @@ def test_corner_text_overrun_aborts_and_closes_the_figure(tmp_path, monkeypatch)
 
 
 def test_sky_source_legend_survives_the_size_key():
-    """Four source entries from the card, plus the S/N key, and no legend
+    """Five source entries from the card, plus the S/N key, and no legend
     marker within 6 px of the rim."""
     card = sg.build_card("default")
     expected = []
-    for name in ("Sun", "Cas A", "Cyg A", "Tau A"):
+    for name in ("Sun", "Cas A", "Cyg A", "Tau A", "B0329+54"):
         alt = card["sky"]["sources"][name][0]
         expected.append(name if alt >= 18 else
                         f"{name} (alt {alt:.0f}\N{DEGREE SIGN}, no beam)" if alt > 0 else
@@ -387,6 +388,25 @@ def test_sky_source_legend_survives_the_size_key():
                 p = h.get_offset_transform().transform(h.get_offsets())[0]
                 radius = np.sqrt(h.get_sizes()[0]) / 2 * fig.dpi / 72
                 assert np.hypot(*(p - centre)) - radius - rim >= 6.0
+
+
+def test_sky_sources_a_card_predates_come_from_the_event_time():
+    """A card from a t2d without B0329+54 still gets its marker, placed from
+    event_utc; a card with no source list at all keeps the sun-only legend."""
+    card = sg.build_card("default")
+    del card["sky"]["sources"]["B0329+54"]
+    alt, az = wr.radec_to_altaz(*wr.SKY_SOURCES["B0329+54"],
+                               datetime.fromisoformat(card["event_utc"]))
+    srcs = dict(card["sky"]["sources"])
+    plotting._add_missing_sources(srcs, card["event_utc"])
+    assert srcs["B0329+54"] == (round(alt, 2), round(az, 2))
+    assert 0 < alt < 90
+    legacy = {}
+    plotting._add_missing_sources(legacy, card["event_utc"])
+    assert legacy == {}
+    srcs_no_time = dict(card["sky"]["sources"])
+    plotting._add_missing_sources(srcs_no_time, None)
+    assert "B0329+54" not in srcs_no_time
 
 
 def _drawn_beams(ax, gid, pointings) -> set[int]:

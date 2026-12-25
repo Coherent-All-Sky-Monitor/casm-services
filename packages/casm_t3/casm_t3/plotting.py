@@ -42,6 +42,7 @@ from __future__ import annotations
 import logging
 import math
 import textwrap
+import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -299,7 +300,33 @@ def _polar_grid(ax) -> None:
 
 
 SOURCE_STYLE = {"Sun": ("*", "#f4a300", 190), "Cas A": ("P", "#2e86c1", 110),
-                "Cyg A": ("X", "#27ae60", 110), "Tau A": ("D", "#8e44ad", 80)}
+                "Cyg A": ("X", "#27ae60", 110), "Tau A": ("D", "#8e44ad", 80),
+                "B0329+54": ("^", "#0e8a94", 100)}
+
+
+def _add_missing_sources(srcs: dict, event_utc: str | None) -> None:
+    """Fill sources a card predates (a t2d started before a SKY_SOURCES entry
+    was added) from the card's event time. A card with no source list is left
+    alone. Fails soft: a source it cannot place is left out of the legend."""
+    missing = [n for n in SOURCE_STYLE if n not in srcs and n in weights_registry.SKY_SOURCES]
+    if not srcs or not missing or not event_utc:
+        return
+    try:
+        from astropy.utils import iers
+        utc = datetime.fromisoformat(event_utc)
+        # A node without internet cannot refresh the IERS table, and astropy then
+        # refuses a stale one. Use the table on disk: a UT1 error under 1 s moves
+        # a marker by under 0.01 deg.
+        with iers.conf.set_temp("auto_download", False), \
+                iers.conf.set_temp("auto_max_age", None), \
+                iers.conf.set_temp("iers_degraded_accuracy", "ignore"), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for name in missing:
+                alt, az = weights_registry.radec_to_altaz(*weights_registry.SKY_SOURCES[name], utc)
+                srcs[name] = (round(alt, 2), round(az, 2))
+    except Exception as exc:
+        logger.debug("sky source positions unavailable: %s", exc)
 
 
 def _source_markers(ax, card: dict):
@@ -316,6 +343,7 @@ def _source_markers(ax, card: dict):
                        s=170, color="#f4a300", edgecolors="k", linewidths=0.5, zorder=5)
         return None
     srcs = dict(sky.get("sources") or {})
+    _add_missing_sources(srcs, card.get("event_utc"))
     if not srcs and sky.get("sun_alt_deg") is not None:
         srcs["Sun"] = (sky["sun_alt_deg"], sky["sun_az_deg"])
     handles = []
@@ -337,7 +365,7 @@ def _source_markers(ax, card: dict):
     if not handles:
         return None
     return ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.86, 1.10), fontsize=8.5,
-                     frameon=False, labelspacing=0.9, handletextpad=0.6)
+                     frameon=False, labelspacing=0.6, handletextpad=0.6)
 
 
 def _dm0_curve(ax, dm: float, freqs_mhz: np.ndarray, color: str = "#e41a1c", lw: float = 1.4,
@@ -453,7 +481,7 @@ COMPASS = ((0.0, "N", "center", "bottom"), (90.0, "E", "left", "center"),
 COMPASS_TEXT_PX = 17.0           # height of a compass label at the tick-label size
 SKY_TITLE_SIZE = 11.0            # the other panels' title size
 SKY_TITLE_CLEAR_PX = 6.0         # clear space between the title and the N label
-SKY_LEGEND_ANCHOR = (0.89, 1.045)       # source legend: clear of the title and the rim
+SKY_LEGEND_ANCHOR = (0.91, 1.045)       # source legend: clear of the title and the rim
 SKY_KEY_ANCHOR = (0.88, 0.02)           # S/N size key: lower right, outside the rim
 
 

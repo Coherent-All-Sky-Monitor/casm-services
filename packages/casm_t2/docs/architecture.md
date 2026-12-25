@@ -190,7 +190,9 @@ trigger. Their requests are dispatched before the intensity dump, one per
 window per gulp, under the window's own spacing and daily budget and the disk
 floor on both nodes. A hit also triggers the intensity path as a known source
 (reason `dm_window:<name>`, no tier, no blind storm lockout, first in its gulp),
-so the event gets both dumps and a card. After the daemons reply, each node runs
+so the event gets both dumps and a card. A window with `voltage: false` keeps the
+match, its storage and the intensity route and sends no voltage request; the
+startup log lists each window's voltage and intensity state. After the daemons reply, each node runs
 `voltage_archive.py` (stdlib only, sent over ssh to the secondary node) to move its complete
 files into `<archive_root>/<event>/voltages/stream_N/`; nothing crosses nodes. The window is [stamp - pre_s, stamp + DM sweep + width +
 post_s] in stamp time, the voltage daemons' frame. The tier path

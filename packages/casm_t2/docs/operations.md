@@ -82,17 +82,31 @@ and the rule before) restarts it on every trigger-eligible event, dumped or not,
 so a storm costs one dump. `trigger` also holds `fast_path` (strict cluster-first
 when false), the per-kind budgets, `disk_floor_gb`, and the voltage block: the tier path ships `enabled: false`;
 `dm_windows` lists known-source voltage windows. The Crab ships enabled from
-S/N 10 with `width_caps` [[12, 5], [10, 3]]: any boxcar t2d keeps at S/N >= 12,
+S/N 10 with `voltage: false` (intensity dump and card only, no voltages) and `width_caps` [[12, 5], [10, 3]]: any boxcar t2d keeps at S/N >= 12,
 boxcar index <= 3 (8.4 ms) at S/N 10-12, where wider boxcars were RFI in a
 15-day replay. A window hit also takes the intensity path with reason
 `dm_window:<name>` (dump, card, T3 figure and #candidates post), exempt from the
-tiers and the blind storm lockout; `intensity: false` keeps it voltage-only.
+tiers and the blind storm lockout; `intensity: false` keeps it voltage-only,
+`voltage: false` keeps it intensity-only (both false is a config error; use
+`enabled: false` to drop the window).
+Also shipped, intensity-only, matched in list order: `sgr1935_bright` (DM 326.7-338.7,
+S/N >= 50, `rfi_wide` allowed, no width cap: on the 36-antenna grid a point burst above
+about S/N 150-200 spans more than 36 deg and is tagged `rfi_wide`; the onset is modelled,
+not measured above S/N 30), `sgr1935` (same DM, S/N >= 10), `frb20180916b_bright`
+(DM 342.8-354.8, same rules as `sgr1935_bright`) and `frb20180916b` (DM 342.8-354.8,
+S/N >= 10). The two faint windows have `width_caps` [[14, 5], [10, 4]]. Since 2026-06-12
+no stored cluster at S/N >= 40 in either DM range was anything but a tagged injection.
+`frb20220912a`, `frb20201124a` and `frb20240114a` ship `enabled: false`; enable one
+when an alert reports it active. In a 15-day replay of stored clusters (S/N >= 12)
+the new DM ranges held 5 matches, all boxcar index 5 at S/N 12-14; the caps remove them.
 `archive_root` (shipped `<events_root>`) moves each node's complete
 window files to `<root>/<event>/voltages/stream_N/` on that node, with
 `manifest_<host>.json`; the secondary node's streams 3-5 stay on the secondary node (t3-collect excludes
 `voltages/stream_*` and pulls the manifests). Incomplete streams stay in `cand_dumps`. Nothing trims the event
-tree. Each window has its
-own `min_spacing_s`/`daily_max`; the Crab window (1 s before, 3 s after the
+tree. A window's own `min_spacing_s`/`daily_max` budget its voltage dumps
+only. An intensity hit, including every hit of a `voltage: false` window, draws
+on the shared `trigger.intensity` budget (60 s spacing, 300 per day); the window's
+own caps are not read for it. The Crab window (1 s before, 3 s after the
 sweep) is 4.5 s, about 56 GB. Its start is kept late because the ring reach
 (~60 s by the host clock) binds there: worst case it asks for 57.7 s.
 `triggers` rows of kind `voltage` carry `dm_window:<name>` in `detail`. `injection` sets cadence, parameter ranges, FIFO paths
