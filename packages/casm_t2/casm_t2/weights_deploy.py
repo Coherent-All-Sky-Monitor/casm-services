@@ -108,12 +108,18 @@ def _record_registry(w_h5_path, stream_payloads, alt_deg, az_deg,
     return pid
 
 
-def _record_uploaded_stream(stream, payload, weights_h5):
-    """Record a successful CB FIFO write immediately, using the uploader clock."""
+def _record_uploaded_stream(stream, payload, weights_h5, utc_start):
+    """Record a successful CB FIFO write immediately, using the uploader clock.
+
+    ``utc_start`` is the header UTC_START ("YYYY-MM-DD-HH:MM:SS"). bfcorr applies
+    the weights when the data reach that stamp, so the registry keeps it.
+    """
+    start = datetime.strptime(utc_start, "%Y-%m-%d-%H:%M:%S").replace(tzinfo=timezone.utc)
     weights_registry.default_registry().record_live_event(
         utc=datetime.now(timezone.utc), stream=stream,
         payload_md5=weights_registry.payload_md5_of_bytes(payload), source="upload",
-        evidence=f"casm-deploy-weights {os.path.basename(weights_h5)}; FIFO write completed")
+        evidence=f"casm-deploy-weights {os.path.basename(weights_h5)}; FIFO write completed",
+        utc_start=start.isoformat(timespec="milliseconds"))
 
 
 def write_to_pipe_path(host, pipe_path, header, data_bytes, dry_run=False):
@@ -367,6 +373,11 @@ def main(argv=None):
     # ── Build headers ────────────────────────────────────────────────────
     if args.utc_start:
         utc_start = args.utc_start
+        try:
+            datetime.strptime(utc_start, "%Y-%m-%d-%H:%M:%S")
+        except ValueError:
+            print(f"ERROR: --utc-start {utc_start!r} is not YYYY-MM-DD-HH:MM:SS", file=sys.stderr)
+            sys.exit(2)
     else:
         utc_start = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H:%M:%S")
 
@@ -442,7 +453,8 @@ def main(argv=None):
                           dry_run=args.dry_run)
             if record:
                 try:
-                    _record_uploaded_stream(stream_id, stream_payloads[stream_id], args.weights_h5)
+                    _record_uploaded_stream(stream_id, stream_payloads[stream_id], args.weights_h5,
+                                            utc_start)
                 except Exception as exc:
                     print(f"ERROR: stream {stream_id} was sent but its registry event failed: {exc}. "
                           "Further transfers stopped; verify this partial upload before retrying.", file=sys.stderr)

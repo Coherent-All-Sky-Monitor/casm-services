@@ -13,6 +13,12 @@ the timeline is reconstructed from what our own tools do and can observe:
 * t2d resolves (beam, event UTC) -> pointings through the live-event timeline and
   stamps alt/az/RA/Dec into every cluster row and trigger card at insert time.
 
+bfcorr holds uploaded weights until the data reach the header UTC_START, or applies
+them at once when that stamp has passed. ``t3-weights-watch`` reads the data stamp
+of each switch from the bfcorr log and records it as an ``applied`` event naming the
+upload it confirms. The lookup takes a confirmed upload at that stamp, and an
+unconfirmed one at the later of its upload time and its header UTC_START.
+
 Layout of ``weights_registry`` (append-only, plain files, primary disk):
 
     products/<product_id>.json    one per weights product
@@ -79,6 +85,7 @@ class Registry:
         self.events_path = self.root / "live_events.jsonl"
         self.alerts_path = self.root / "alerts.jsonl"
         self._events_cache: tuple[float, list[dict]] | None = None
+        self._switch_cache: tuple[list[dict], list[tuple[str, dict]]] | None = None
         self._product_cache: dict[str, dict] = {}
         self._product_identities: dict[str, tuple[int, int, int]] = {}
 
@@ -167,9 +174,11 @@ class Registry:
 
     def record_live_event(self, *, utc: datetime | str, stream: int, payload_md5: str | None,
                           source: str, node: str | None = None,
-                          evidence: str = "") -> dict:
+                          evidence: str = "", **fields) -> dict:
         """Append a weights-load event for one bfcorr stream. ``source`` is
-        'upload', 'defaults' or 'unknown'. Returns the event as stored."""
+        'upload', 'applied', 'defaults' or 'unknown'. ``fields`` are stored as
+        given (an upload's ``utc_start``, an applied event's ``upload_utc``).
+        Returns the event as stored."""
         self._ensure()
         pid = self.lookup_payload(payload_md5) if payload_md5 else None
         ev = {
@@ -181,6 +190,7 @@ class Registry:
             "source": source,
             "evidence": evidence,
             "recorded_utc": _now_iso(),
+            **fields,
         }
         with open(self.events_path, "a") as f:
             f.write(json.dumps(ev) + "\n")
@@ -253,13 +263,38 @@ class Registry:
         self._events_cache = (mtime, out)
         return out
 
+    def switches(self) -> list[tuple[str, dict]]:
+        """(UTC the load took effect on the data, event) for every load, oldest first.
+
+        An upload confirmed by an ``applied`` event is left out: the applied event
+        carries the data stamp bfcorr switched at. An unconfirmed upload takes effect
+        at its header UTC_START when that is later than the upload.
+        """
+        events = self.events()
+        if self._switch_cache is not None and self._switch_cache[0] is events:
+            return self._switch_cache[1]
+        confirmed = {(int(e["stream"]), e.get("upload_utc"))
+                     for e in events if e.get("source") == "applied"}
+        out = []
+        for ev in events:
+            when = ev["utc"]
+            if ev.get("source") == "upload":
+                if (int(ev["stream"]), when) in confirmed:
+                    continue
+                when = max(when, ev.get("utc_start") or when)
+            out.append((when, ev))
+        out.sort(key=lambda item: item[0])
+        self._switch_cache = (events, out)
+        return out
+
     def live_at(self, utc: datetime | str) -> dict[int, dict]:
-        """Latest event per stream with event utc <= the given utc."""
+        """Latest load per stream that took effect at or before the given utc."""
         t = utc if isinstance(utc, str) else utc.astimezone(timezone.utc).isoformat(timespec="milliseconds")
         state: dict[int, dict] = {}
-        for ev in self.events():
-            if ev["utc"] <= t:
-                state[int(ev["stream"])] = ev
+        for when, ev in self.switches():
+            if when > t:
+                break
+            state[int(ev["stream"])] = ev
         return state
 
     def product_at(self, utc: datetime | str) -> tuple[dict | None, str]:

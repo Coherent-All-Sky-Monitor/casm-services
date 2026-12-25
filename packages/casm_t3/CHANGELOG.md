@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `t3-weights-watch` records the data stamp at which bfcorr applied each CB upload, as an
+  `applied` event linked to its upload by `upload_utc`. A defaults reload whose header
+  `UTC_START` differs from the upload's is not counted as its switch.
 - `t3-web --host` and `--port` choose the listening address (default 127.0.0.1) and port
   (default 8050).
 - `t3-web --allowed-host NAME` serves a host name besides loopback; repeat it for more names.
@@ -32,6 +35,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `t3-weights-watch` fills beam widths for the product that the matched upload names.
 - Raise the image-panel mask key by 1 pt so it clears the two-line title of the gulp row below it.
 - `t3-solar-janitor start` passes the caller's site file and `CASM_*` overrides to the
   units it starts. Tests skip when `casm_io` is not installed.

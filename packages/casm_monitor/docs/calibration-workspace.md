@@ -427,8 +427,10 @@ Full-six-stream payload hashes define the product ID even for a partial upload;
 only selected streams get live events. Missing/mixed stream evidence has no single
 all-band pointing. IB-only uploads leave CB geometry unchanged.
 
-Future `UTC_START` remains a limitation: the registry records transfer time, not
-future activation, and the UI warns about that interval. T2/watcher source fixes
+The registry records each upload at transfer time with its header `UTC_START`;
+`t3-weights-watch` adds the beamformer switch time of each stream. The workspace
+binds a switch row to its upload receipt through the upload time. Deployment
+cards still show the upload time, and the UI warns about a future `UTC_START`. T2/watcher source fixes
 need their processes reloaded; this is separate from refreshing the monitor.
 External CLI changes have no monitor receipt: a same-payload SCALE repush can
 leave an older saved receipt as the last recorded default. Independently verify

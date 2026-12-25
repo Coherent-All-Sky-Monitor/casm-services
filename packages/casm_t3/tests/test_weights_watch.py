@@ -281,3 +281,124 @@ def test_backfill_dry_run_writes_nothing(tmp_path):
     assert rows[pid_ok]["status"] == "computed"
     assert reg.product(pid_ok)["beam_fwhm_x_deg"] == rows[pid_ok]["fwhm_x"]
     assert reg.product(pid_gone)["beam_fwhm_x_deg"] is None
+
+
+# Verbatim bfcorr lines for stream 0 (local time): an upload sent two minutes ahead
+# of its UTC_START, and a re-stamped one whose UTC_START had passed.
+ON_TIME = (
+    "0 [2026-12-22 21:22:02.694] [info] casm::UpdatingWeights::consume_data_block Received new weights to be "
+    "applied starting at BYTE_OFFSET=3405590298624 with scale factor=8064 [UTC_START=2026-12-23-05:24:00 "
+    "(1798003440), obs_utc_start=1797996624]",
+    "0 [2026-12-22 21:24:12.488] [info] casm::UpdatingWeights::check_new_weights curr_output_bytes=3405607075840, "
+    "pending weights output offset = 3405590298624, applying new weights",
+)
+LATE = (
+    "0 [2026-12-22 21:30:54.148] [info] casm::UpdatingWeights::consume_data_block Received new weights to be "
+    "applied starting at BYTE_OFFSET=3603949944832 with scale factor=8064 [UTC_START=2026-12-23-05:30:37 "
+    "(1798003837), obs_utc_start=1797996624]",
+    "0 [2026-12-22 21:30:54.148] [info] casm::UpdatingWeights::check_new_weights curr_output_bytes=3606396796928, "
+    "pending weights output offset = 3603949944832, applying new weights",
+)
+# The IB half of a deploy: one beam, 512 times less output.
+IB = (
+    "0 [2026-12-23 10:03:19.081] [info] casm::UpdatingWeights::consume_data_block Received new weights to be "
+    "applied starting at BYTE_OFFSET=568933376 with scale factor=32 [UTC_START=2026-12-23-18:02:55 (1798048975), "
+    "obs_utc_start=1798048392]",
+    "0 [2026-12-23 10:03:19.081] [info] casm::UpdatingWeights::check_new_weights curr_output_bytes=569049088, "
+    "pending weights output offset = 568933376, applying new weights",
+)
+
+
+def _utc(h, m, s, us=0):
+    return datetime(2026, 12, 23, h, m, s, us, tzinfo=timezone.utc)
+
+
+def _upload(reg, utc, utc_start, md5="b0"):
+    return reg.record_live_event(utc=utc, stream=0, payload_md5=md5, source="upload",
+                                 utc_start=utc_start.isoformat(timespec="milliseconds"))
+
+
+def _feed(watcher, lines):
+    for line in lines:
+        received = ww.parse_received(line)
+        if received:
+            watcher.note_received(*received)
+        applied = ww.parse_applied(line)
+        if applied:
+            watcher.note_applied(*applied)
+
+
+def test_parse_bfcorr_weight_lines():
+    s, t, due, utc_start, obs_start = ww.parse_received(LATE[0])
+    assert (s, due, utc_start, obs_start) == (0, 3603949944832, 1798003837, 1797996624)
+    assert t == _utc(5, 30, 54, 148000)
+    assert ww.parse_applied(LATE[1]) == (0, 3606396796928, 3603949944832)
+    assert ww.parse_received(LATE[1]) is None and ww.parse_applied(LATE[0]) is None
+
+
+def test_switch_stamp_of_on_time_late_and_ib_loads():
+    on_time = ww.switch_stamp(3405590298624, 3405607075840, 1798003440, 1797996624)
+    assert abs((on_time - _utc(5, 24, 0)).total_seconds()) < 0.05      # at its UTC_START
+    late = ww.switch_stamp(3603949944832, 3606396796928, 1798003837, 1797996624)
+    assert abs((late - _utc(5, 30, 41, 897000)).total_seconds()) < 0.01  # where the output was on receipt
+    assert ww.switch_stamp(568933376, 569049088, 1798048975, 1798048392) is None
+    assert ww.switch_stamp(0, 1000, 1798048392, 1798048392) is None
+
+
+def test_late_upload_switch_recorded_at_its_data_stamp(tmp_path):
+    """A late upload switches where the output was on receipt, 12 s before it is recorded."""
+    reg = _reg(tmp_path)
+    up = _upload(reg, _utc(5, 30, 54, 126000), _utc(5, 30, 37))
+    watcher = ww.Watcher(reg, alert=False)
+    _feed(watcher, LATE)
+    watcher.flush_switches()
+    applied = reg.events()[0]
+    assert applied["source"] == "applied" and applied["upload_utc"] == up["utc"]
+    assert applied["product_id"] == up["product_id"]
+    assert reg.live_at(_utc(5, 30, 41, 800000)) == {}
+    assert reg.live_at(_utc(5, 30, 52, 422000))[0]["source"] == "applied"
+
+
+def test_on_time_switch_survives_an_interleaved_ib_load(tmp_path):
+    """bfcorr logs the IB load between the CB load's receipt and its switch."""
+    reg = _reg(tmp_path)
+    up = _upload(reg, _utc(5, 22, 2, 626000), _utc(5, 24, 0))
+    watcher = ww.Watcher(reg, alert=False)
+    ib_received = ON_TIME[0].replace("3405590298624", "6651543552").replace("8064", "32")
+    ib_applied = ON_TIME[1].replace("3405607075840", "6651576320").replace("3405590298624", "6651543552")
+    _feed(watcher, [ON_TIME[0], ib_received, ib_applied, ON_TIME[1]])
+    watcher.flush_switches()
+    applied = [e for e in reg.events() if e["source"] == "applied"]
+    assert len(applied) == 1 and applied[0]["upload_utc"] == up["utc"]
+    assert applied[0]["utc"].startswith("2026-12-23T05:24:00.0")
+
+
+def test_ib_load_and_defaults_push_record_nothing(tmp_path):
+    reg = _reg(tmp_path)
+    watcher = ww.Watcher(reg, alert=False, grace_s=0.0)
+    _feed(watcher, IB)
+    assert watcher.pending_switches == []
+    _feed(watcher, LATE)                 # no upload event: a defaults push
+    watcher.flush_switches()
+    assert watcher.pending_switches == [] and reg.events() == []
+
+
+def test_switch_waits_for_its_upload_event(tmp_path):
+    reg = _reg(tmp_path)
+    watcher = ww.Watcher(reg, alert=False, grace_s=60.0)
+    _feed(watcher, LATE)
+    watcher.flush_switches()
+    assert len(watcher.pending_switches) == 1 and reg.events() == []
+    _upload(reg, _utc(5, 30, 54, 126000), _utc(5, 30, 37))
+    watcher.flush_switches()
+    assert watcher.pending_switches == [] and reg.events()[0]["source"] == "applied"
+
+
+def test_defaults_reload_after_an_upload_is_not_its_switch(tmp_path):
+    """A restart loads defaults from an older header; its UTC_START names the other load."""
+    reg = _reg(tmp_path)
+    _upload(reg, _utc(5, 30, 50), _utc(5, 33, 0))
+    watcher = ww.Watcher(reg, alert=False, grace_s=0.0)
+    _feed(watcher, LATE)
+    watcher.flush_switches()
+    assert [e["source"] for e in reg.events()] == ["upload"]

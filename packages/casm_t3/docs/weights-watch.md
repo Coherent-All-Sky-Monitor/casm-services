@@ -20,6 +20,24 @@ A failed probe uses the local observation time as an upper bound. An
 unmatched transfer near an upload can remain unknown even when on-disk
 defaults match. The pending grace queue lives in memory.
 
+## Switch times
+
+The beamformer applies a CB load at a data stamp. A load sent ahead of its
+header `UTC_START` switches at that `UTC_START`. A load whose `UTC_START` has
+passed switches where the output was when the load arrived. The watcher reads
+the two beamformer lines of each load (`Received new weights ... BYTE_OFFSET`
+and `applying new weights`) and computes the switch stamp from the output byte
+counts. It records one `applied` event per stream, linked to its upload by
+`upload_utc` and matched on the header `UTC_START`. T2 and T3 take each
+stream's pointing from that time. IB loads and defaults reloads add no
+`applied` event.
+
+List the last switches:
+
+```bash
+grep '"applied"' /path/to/registry/live_events.jsonl | tail -6
+```
+
 ## Replay saved logs
 
 Use copies of the two logs and the registry. Replay keeps the original log

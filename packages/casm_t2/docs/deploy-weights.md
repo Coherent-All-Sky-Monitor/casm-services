@@ -117,8 +117,11 @@ The restart directory holds `direct.dada.<stream>` for CB and
 registers the CB product, including all six subband identities and beam
 geometry when available, before the first CB FIFO write. A registry
 preparation error stops the upload before that write. The command records
-each completed CB transfer immediately. These events use transfer time.
-Use the beamformer application records to confirm a scheduled activation.
+each completed CB transfer immediately, with the header `UTC_START`. Until the
+beamformer switch is recorded, the registry treats the upload as live from the
+later of the two times. `t3-weights-watch` then records the data stamp at which
+the beamformer switched each stream (an `applied` event), and lookups use that
+time.
 
 ## Verify what landed
 
@@ -134,7 +137,8 @@ After every live run, check:
    product ID.
 2. The registry (`weights_registry`): `products/<product_id>.json` lists the
    per-stream payload md5s and the beam pointings; `live_events.jsonl` has one
-   new line per uploaded stream with that stream's md5.
+   new `upload` line per uploaded stream with that stream's md5, and one
+   `applied` line per stream once the beamformer has switched.
 3. The beamformer consumer logs on each node, which show whether each stream
    accepted the weights. The files on disk do not show what is in GPU memory.
 4. With `--save-defaults`, the restart files in `default_weights_dir` on each

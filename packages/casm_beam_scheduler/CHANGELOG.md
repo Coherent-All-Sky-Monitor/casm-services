@@ -12,6 +12,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The safety test stub takes the header `UTC_START` that `casm-deploy-weights` now records.
 - The tracking-spec docs name `primary_host` and `secondary_host` for uploads.
 - Require Python 3.11 or newer, as `casm_io` does.
 - Released under GPL-3.0; the package now ships a LICENSE file.
