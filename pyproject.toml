@@ -4,10 +4,6 @@
 [tool.uv.workspace]
 members = ["packages/*"]
 
-[tool.uv]
-# Lock for the Python versions we support, not for every version a package allows.
-environments = ["python_version >= '3.11'"]
-
 [tool.uv.sources]
 casm-alerts = { workspace = true }
 casm-beam-scheduler = { workspace = true }
@@ -26,7 +22,7 @@ casm-vis-analysis = { path = "../casm-software/packages/casm_vis_analysis", edit
 
 [dependency-groups]
 # casm_monitor's web tests need its test extra (httpx for the test client).
-dev = ["pytest>=8", "ruff==0.17.8", "casm-monitor[test]"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "ruff==0.17.8", "casm-monitor[test]"]
 
 [tool.ruff]
 target-version = "py311"

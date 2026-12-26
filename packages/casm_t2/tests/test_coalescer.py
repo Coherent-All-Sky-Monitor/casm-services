@@ -26,6 +26,15 @@ def job_cands(job: int, n: int = 6) -> list[Candidate]:
             for i in range(n)]
 
 
+async def finish_tasks(d):
+    """Wait for every spawned task, and for the tasks those spawn."""
+    while d.tasks:
+        await asyncio.gather(*list(d.tasks))
+        # gather returns at once when its tasks have already ended. The sleep
+        # lets the event loop remove them from d.tasks, or this never stops.
+        await asyncio.sleep(0)
+
+
 def drive(d, jobs, gap_s, utc_start=None, pause_s=0.0):
     """Feed one batch per job, gap_s apart, then let every spawned task finish."""
     utc_start = utc_start or recent_utc_start()
@@ -38,8 +47,7 @@ def drive(d, jobs, gap_s, utc_start=None, pause_s=0.0):
             await asyncio.sleep(gap_s)
         if pause_s:
             await asyncio.sleep(pause_s)
-        while d.tasks:
-            await asyncio.gather(*list(d.tasks))
+        await finish_tasks(d)
     asyncio.run(run())
     return utc_start
 
@@ -116,8 +124,7 @@ def test_late_batch_after_flush_warns_and_forms_its_own_fragment(daemon, caplog)
             await d._handle(
                 FakeReader(make_payload(job_cands(job), utc_start, GULP)),
                 FakeWriter(), job=job)
-            while d.tasks:
-                await asyncio.gather(*list(d.tasks))
+            await finish_tasks(d)
 
     with caplog.at_level("WARNING", logger="t2d"):
         asyncio.run(run())

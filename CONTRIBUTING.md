@@ -5,7 +5,9 @@
 - One change per branch. Keep a pull request to about 400 changed lines excluding
   tests; split larger work into steps that each make sense alone.
 - Run `make check` before asking for review. It runs ruff and every package's
-  tests.
+  tests. `make test PKG=casm_t2` runs one package's tests;
+  `PYTEST_ADDOPTS="-n 4" make test PKG=casm_t2` spreads them over 4 processes,
+  as CI does.
 - Add a bullet under `## [Unreleased]` in the `CHANGELOG.md` of each package
   you touch. `make changelog-check` and CI fail without it.
 - Only the maintainer pushes, opens and merges pull requests. Hand over the
@@ -293,11 +295,11 @@ code that both layers need belongs in casm-software.
 - Tests use synthetic data and never read site paths. A test that needs a
   real file skips when the file is absent.
 - CI checks out casm-software next to this repository and runs every test,
-  as `make check` does locally. Without a casm-software checkout the tests
-  skip instead of failing: a test module that needs a casm-software package
-  starts with `pytest.importorskip("casm_io")`, naming the package it needs,
-  and `casm_monitor` and `casm_t2`, which import `casm_io` themselves, skip
-  every test module from their `tests/conftest.py`.
+  as `make check` does locally, with one job per package. Without a
+  casm-software checkout the tests skip instead of failing: a test module that
+  needs a casm-software package starts with `pytest.importorskip("casm_io")`,
+  naming the package it needs, and `casm_monitor` and `casm_t2`, which import
+  `casm_io` themselves, skip every test module from their `tests/conftest.py`.
 - CI also runs `npm ci`, `npm test` and `npm run build` in
   `packages/casm_monitor/frontend`.
 - No IP addresses, host or site names, home or mount paths, MAC addresses or
