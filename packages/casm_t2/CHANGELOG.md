@@ -26,6 +26,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `t2-inject` takes the Redis password from `REDIS_PW` in `medusa_cfg` when `redis_password_file` is not set.
 - The README states which run mode stops which injection output.
 - Docs describe behaviour without citing old source revisions.
 - Require Python 3.11 or newer, as `casm_io` does.

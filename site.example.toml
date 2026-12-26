@@ -49,7 +49,7 @@ hella_log = "/path/to/hella_log"
 t2d_log = "/path/to/t2d_log"
 # Injector log
 inject_log = "/path/to/inject_log"
-# Redis password for live injection statistics on primary_host (mode 600)
+# Optional file with the Redis password (mode 600); without it, REDIS_PW in medusa_cfg is used
 redis_password_file = "/path/to/redis_password"
 # Injection scratch directory
 injection_dir = "/path/to/injection_dir"

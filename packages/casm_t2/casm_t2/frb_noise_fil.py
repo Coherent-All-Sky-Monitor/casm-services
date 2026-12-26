@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from casm_io.site import site_path, site_value
+from casm_io.site import SiteValueMissing, site_path, site_value
 
 
 def _w_string(fh, s: str):
@@ -211,6 +211,19 @@ def parse_range_str(value):
     return np.arange(start, end, step)
 
 
+def _redis_password() -> str:
+    """The Redis password: redis_password_file when set, else REDIS_PW in medusa.cfg."""
+    try:
+        return site_path("redis_password_file").read_text().strip()
+    except SiteValueMissing:
+        medusa_cfg = site_path("medusa_cfg")
+    for line in medusa_cfg.read_text(errors="replace").splitlines():
+        words = line.split(None, 1)
+        if len(words) == 2 and words[0] == "REDIS_PW":
+            return words[1].strip()
+    raise ValueError(f"no REDIS_PW in {medusa_cfg}")
+
+
 def _redis_get(key: str, host: str, password: str) -> str:
     # mean/stddev are published as plain string GETs by BlockFormatBeam.cpp
     out = subprocess.run(
@@ -278,7 +291,7 @@ def query_live_noise_std(
             return (float(entry["mean"]), float(entry["stddev"]), mean_key, stddev_key, age)
 
     host = site_value("primary_host")
-    password = site_path("redis_password_file").read_text().strip()
+    password = _redis_password()
     mean = float(_redis_get(mean_key, host, password))
     stddev = float(_redis_get(stddev_key, host, password))
 
