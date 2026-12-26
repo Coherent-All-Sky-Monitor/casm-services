@@ -26,6 +26,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `t2d_commit` is the casm-services commit named in `RELEASE.json` when the code runs from a release.
 - `t2-inject` takes the Redis password from `REDIS_PW` in `medusa_cfg` when `redis_password_file` is not set.
 - The README states which run mode stops which injection output.
 - Docs describe behaviour without citing old source revisions.

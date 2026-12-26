@@ -19,6 +19,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `t3_commit` is the casm-services commit named in `RELEASE.json` when the code runs from a release.
 - Docs and comments name the live search config by file name only.
 - Require Python 3.11 or newer, as `casm_io` does.
 - Declare the GPL-3.0 license in the package metadata.

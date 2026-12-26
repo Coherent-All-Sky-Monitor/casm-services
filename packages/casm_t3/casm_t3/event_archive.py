@@ -40,6 +40,7 @@ from casm_io.filterbank import write_filterbank
 
 import casm_t3
 from casm_t2 import timing
+from casm_t2.release import release_commit
 
 logger = logging.getLogger(__name__)
 
@@ -136,12 +137,14 @@ def archive_event(events_root: Path, candname: str, files: list[Path]) -> Path:
 # --------------------------------------------------------------------------
 
 def source_version(repo: str | Path | None = None) -> str:
-    """Git commit of the casm_t3 checkout this process imports from.
+    """Git commit of the release or the casm_t3 checkout this process imports from.
 
-    "<sha>" (12 hex digits) for a tree with no tracked changes, "<sha>+dirty"
-    when tracked files differ from HEAD, "unknown" when git cannot answer.
-    Never raises.
+    "<sha>" (12 hex digits) for a release or a tree with no tracked changes,
+    "<sha>+dirty" when tracked files differ from HEAD, "unknown" when git cannot
+    answer. Never raises.
     """
+    if repo is None and (commit := release_commit()):
+        return commit
     try:
         repo = str(repo or Path(casm_t3.__file__).resolve().parent.parent)
         head = subprocess.run(["git", "-C", repo, "rev-parse", "--short=12", "HEAD"],
