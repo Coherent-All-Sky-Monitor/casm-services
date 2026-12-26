@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solar_bot"
-version = "0.1.0"
+version = "1.0.0"
 description = "Solar burst candidates from CASM 1 ms beam dumps"
 license = {text = "GPL-3.0"}
 requires-python = ">=3.11"
