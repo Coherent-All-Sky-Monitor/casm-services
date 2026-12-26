@@ -15,4 +15,4 @@ group-less without committing offsets, and has no code path to any SNAP
 programming call.
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
