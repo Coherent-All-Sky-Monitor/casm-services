@@ -167,9 +167,9 @@ files only and never dumps; the CSV loads straight into hiplot:
     t2-replay --from 2026-06-11T03:00:00 --to 2026-06-11T04:00:00 \
        --cands-dir /path/to/candidates --csv /tmp/clusters.csv
 
-Live injection statistics use `redis-cli` to query `primary_host`. Set
-`redis_password_file` in the site configuration to the path of a mode 600
-file containing the Redis password. For offline files, run `t2-frb-noise-fil`
+Live injection statistics use `redis-cli` to query `primary_host`. The password
+is `REDIS_PW` in the file that the site value `medusa_cfg` names. To use another
+file, set `redis_password_file` to a mode 600 file that holds only the password. For offline files, run `t2-frb-noise-fil`
 with `--no_snr` and convert the result with `t2-convert-fil-to-dada`.
 
 `t2-inject` starts only when the YAML sets `injection.enabled: true`; the

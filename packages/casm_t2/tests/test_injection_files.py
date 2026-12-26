@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import numpy as np
+import pytest
 
 from casm_t2 import frb_noise_fil
 from casm_t2.apps import inject_daemon
@@ -60,3 +61,23 @@ def test_redis_password_stays_out_of_arguments_and_cache(tmp_path, monkeypatch):
     assert "synthetic-password" not in cache.read_text()
     secret.unlink()
     assert frb_noise_fil.query_live_noise_std(7, cache_path=cache)[:2] == (128, 20)
+
+
+def test_redis_password_comes_from_medusa_cfg_without_a_password_file(tmp_path, monkeypatch):
+    cfg = tmp_path / "medusa.cfg"
+    cfg.write_text("# settings\nREDIS_PORT   6379\n#REDIS_PW  old\nREDIS_PW     synthetic-password\n")
+    monkeypatch.setenv("CASM_MEDUSA_CFG", str(cfg))
+    assert frb_noise_fil._redis_password() == "synthetic-password"
+
+    secret = tmp_path / "password"
+    secret.write_text("other-password\n")
+    monkeypatch.setenv("CASM_REDIS_PASSWORD_FILE", str(secret))
+    assert frb_noise_fil._redis_password() == "other-password"
+
+
+def test_medusa_cfg_without_a_password_names_the_file(tmp_path, monkeypatch):
+    cfg = tmp_path / "medusa.cfg"
+    cfg.write_text("REDIS_PORT 6379\n")
+    monkeypatch.setenv("CASM_MEDUSA_CFG", str(cfg))
+    with pytest.raises(ValueError, match="no REDIS_PW in .*medusa.cfg"):
+        frb_noise_fil._redis_password()
