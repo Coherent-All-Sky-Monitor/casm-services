@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "casm-t2"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "packages/casm_t2" }
 dependencies = [
     { name = "bf-weights-generator" },

@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - Upload events in `live_events.jsonl` carry the header `utc_start`. `Registry.switches()` lists

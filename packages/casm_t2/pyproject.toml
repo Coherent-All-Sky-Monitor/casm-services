@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casm-t2"
-version = "0.1.0"
+version = "1.0.0"
 description = "CASM T2: real-time candidate ingest, filtering and dump triggering"
 license = {text = "GPL-3.0"}
 requires-python = ">=3.11"
