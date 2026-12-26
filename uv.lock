@@ -364,7 +364,7 @@ requires-dist = [
 
 [[package]]
 name = "casm-t3"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "packages/casm_t3" }
 dependencies = [
     { name = "bf-weights-generator" },

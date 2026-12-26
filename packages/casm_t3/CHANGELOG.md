@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - `t3-weights-watch` records the data stamp at which bfcorr applied each CB upload, as an
