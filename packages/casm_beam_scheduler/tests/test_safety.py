@@ -153,7 +153,7 @@ def test_restamp_rewrites_utc_start_bytes_in_all_streams(layout_csv, tmp_path, m
                         lambda host, sid, hdr, data, dry_run=False: pushed.append(sid))
     monkeypatch.setattr(dbw, "_record_registry", lambda *a, **k: registered.append("product"))
     monkeypatch.setattr(dbw, "_record_uploaded_stream",
-                        lambda stream, payload, h5: registered.append(stream))
+                        lambda stream, payload, h5, utc_start: registered.append(stream))
 
     spec = TrackingSpec.from_dict(_spec_dict(layout_csv), resolve_sources=False)
     snap = assemble_snapshot(spec, time.time())

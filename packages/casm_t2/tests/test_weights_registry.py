@@ -146,3 +146,61 @@ def test_old_product_without_fwhm_keys_reads_and_backfills(tmp_path):
     reg.record_product(h5_path="/a.h5", stream_md5={s: f"a{s}" for s in range(6)},
                        alt_deg=alt, az_deg=az, beam_fwhm_x_deg=19.0, beam_fwhm_y_deg=3.9)
     assert reg.pointings_for(_t(1))["beam_fwhm_x_deg"] == 19.0
+
+
+def _two_products(reg):
+    alt, az = _alt_az()
+    pid_a = reg.record_product(h5_path="/a.h5", stream_md5={s: f"a{s}" for s in range(6)}, alt_deg=alt, az_deg=az)
+    pid_b = reg.record_product(h5_path="/b.h5", stream_md5={s: f"b{s}" for s in range(6)}, alt_deg=alt, az_deg=az)
+    for s in range(6):
+        reg.record_live_event(utc=_t(0), stream=s, payload_md5=f"a{s}", source="upload")
+    return pid_a, pid_b
+
+
+def _iso(t):
+    return t.isoformat(timespec="milliseconds")
+
+
+def test_upload_takes_effect_at_its_header_utc_start(tmp_path):
+    """bfcorr holds weights uploaded ahead of their UTC_START until the data reach it."""
+    reg = wr.Registry(tmp_path)
+    pid_a, pid_b = _two_products(reg)
+    for s in range(6):
+        reg.record_live_event(utc=_t(10), stream=s, payload_md5=f"b{s}", source="upload", utc_start=_iso(_t(40)))
+    assert reg.product_at(_t(20))[0]["product_id"] == pid_a
+    assert reg.product_at(_t(40))[0]["product_id"] == pid_b
+
+
+def test_late_upload_takes_effect_when_sent(tmp_path):
+    """A UTC_START already past when the upload finished does not move the switch earlier."""
+    reg = wr.Registry(tmp_path)
+    pid_a, pid_b = _two_products(reg)
+    for s in range(6):
+        reg.record_live_event(utc=_t(30), stream=s, payload_md5=f"b{s}", source="upload", utc_start=_iso(_t(20)))
+    assert reg.product_at(_t(25))[0]["product_id"] == pid_a
+    assert reg.product_at(_t(30))[0]["product_id"] == pid_b
+
+
+def test_applied_event_sets_the_switch_of_its_upload(tmp_path):
+    """The data stamp bfcorr applied a late upload at replaces the upload time."""
+    reg = wr.Registry(tmp_path)
+    pid_a, pid_b = _two_products(reg)
+    for s in range(6):
+        up = reg.record_live_event(utc=_t(30), stream=s, payload_md5=f"b{s}", source="upload", utc_start=_iso(_t(20)))
+        reg.record_live_event(utc=_t(25), stream=s, payload_md5=f"b{s}", source="applied", upload_utc=up["utc"])
+    assert reg.product_at(_t(24))[0]["product_id"] == pid_a
+    assert reg.product_at(_t(26))[0]["product_id"] == pid_b
+    assert len(reg.switches()) == 12   # six first uploads, six applied events; confirmed uploads left out
+
+
+def test_applied_event_confirms_only_its_own_upload(tmp_path):
+    """Uploading the same product twice: the applied event moves only the upload it names."""
+    reg = wr.Registry(tmp_path)
+    pid_a, pid_b = _two_products(reg)
+    for s in range(6):
+        first = reg.record_live_event(utc=_t(10), stream=s, payload_md5=f"b{s}", source="upload")
+        reg.record_live_event(utc=_t(12), stream=s, payload_md5=f"b{s}", source="applied", upload_utc=first["utc"])
+        reg.record_live_event(utc=_t(30), stream=s, payload_md5=f"a{s}", source="upload")
+    assert reg.product_at(_t(11))[0]["product_id"] == pid_a
+    assert reg.product_at(_t(20))[0]["product_id"] == pid_b
+    assert reg.product_at(_t(31))[0]["product_id"] == pid_a

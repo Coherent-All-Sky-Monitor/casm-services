@@ -67,6 +67,16 @@ without an ellipse and logs a warning, and t2d then falls back to its config
 values. ``t3-weights-watch --backfill-fwhm`` does the same pass over every product
 already in the registry (``--dry-run`` prints what it would write).
 
+Switch times. bfcorr holds uploaded weights until its output reaches
+the byte offset of the header UTC_START, or applies them at once when that offset
+has passed. It logs both steps ("Received new weights to be applied starting at
+BYTE_OFFSET=..." and "curr_output_bytes=..., applying new weights"). For each CB
+load this watch turns the applied offset into a data stamp (obs_utc_start plus
+offset over the output rate) and records an ``applied`` event at that stamp,
+naming the upload it confirms. The registry lookup then switches products at the
+data sample bfcorr switched at. IB loads (one beam, about 512 times less output)
+are skipped.
+
 Configure the proxy in the service environment for Slack notifications.
 """
 from __future__ import annotations
@@ -94,6 +104,16 @@ logger = logging.getLogger("t3.weights_watch")
 LOG_TZ = ZoneInfo("America/Los_Angeles")
 CB_BYTES = 67108864
 STARTS_KEPT = 256          # bfcorr STARTs remembered per stream (whole-log replay)
+# CB output is 512 beams per stream (~500 MB/s), IB one beam (~1 MB/s).
+CB_MIN_OUTPUT_RATE = 32e6  # bytes per second
+# A negative BYTE_OFFSET (header UTC_START before the observation start) is an old
+# defaults header, applied at once; it never belongs to an upload, so it does not match.
+RECEIVED_RE = re.compile(r"^(\d) \[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}\.\d+)\] \[info\] "
+                         r"casm::UpdatingWeights::consume_data_block Received new weights to be applied "
+                         r"starting at BYTE_OFFSET=(\d+) .*\[UTC_START=[\d:-]+ \((\d+)\), obs_utc_start=(\d+)\]")
+APPLIED_RE = re.compile(r"^(\d) \[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}\.\d+)\] \[info\] "
+                        r"casm::UpdatingWeights::check_new_weights curr_output_bytes=(\d+), "
+                        r"pending weights output offset = (\d+), applying new weights")
 TRANSFER_RE = re.compile(r"^(\d) \[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}\.\d+)\] \[info\] Transferred (\d+) bytes, finishing")
 START_RE = re.compile(r"^(\d) \[(\d{4}-\d{2}-\d{2})-(\d{2}:\d{2}:\d{2}\.\d+)\] START casm_bfcorr ")
 
@@ -118,6 +138,37 @@ def parse_start(line: str) -> tuple[int, datetime] | None:
     if not m:
         return None
     return int(m.group(1)), _to_utc(m.group(2), m.group(3))
+
+
+def parse_received(line: str) -> tuple[int, datetime, int, int, int] | None:
+    """(stream, receipt UTC, due byte offset, header UTC_START, obs_utc_start) of a bfcorr load."""
+    m = RECEIVED_RE.match(line)
+    if not m:
+        return None
+    return (int(m.group(1)), _to_utc(m.group(2), m.group(3)),
+            int(m.group(4)), int(m.group(5)), int(m.group(6)))
+
+
+def parse_applied(line: str) -> tuple[int, int, int] | None:
+    """(stream, output byte at the switch, due byte offset) of a bfcorr switch."""
+    m = APPLIED_RE.match(line)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(4)), int(m.group(5))
+
+
+def switch_stamp(due: int, applied_at: int, utc_start: int, obs_start: int) -> datetime | None:
+    """Data stamp of a CB switch: the output byte it took effect at, over the output rate.
+
+    None for IB loads, and for loads due at the obs start, whose rate the log
+    does not give.
+    """
+    if utc_start <= obs_start or due <= 0:
+        return None
+    rate = due / (utc_start - obs_start)
+    if rate < CB_MIN_OUTPUT_RATE:
+        return None
+    return datetime.fromtimestamp(obs_start + max(applied_at, due) / rate, timezone.utc)
 
 
 def defaults_payload_md5(stream: int, timeout_s: float = 120.0) -> str | None:
@@ -169,6 +220,25 @@ class PendingTransfer:
     utc: datetime
     deadline: float
     timing_evidence: str
+
+
+@dataclass
+class ReceivedLoad:
+    """A load bfcorr has received and not yet applied."""
+    log_utc: datetime
+    utc_start: int
+    obs_start: int
+
+
+@dataclass
+class PendingSwitch:
+    """A CB switch waiting for its upload event in the registry."""
+    stream: int
+    received_utc: datetime
+    utc_start: int
+    switch_utc: datetime
+    deadline: float
+    evidence: str
 
 
 def beam_fwhm_from_h5(h5_path: str | Path) -> tuple[float, float] | None:
@@ -270,6 +340,8 @@ class Watcher:
         self.recent_starts: dict[int, deque[datetime]] = {}
         self.grace_s = grace_s
         self.pending: list[PendingTransfer] = []
+        self.received: dict[tuple[int, int], ReceivedLoad] = {}   # (stream, due byte offset)
+        self.pending_switches: list[PendingSwitch] = []
         self.clock_offsets: dict[str, tuple[float, tuple[float, float] | None]] = {}
 
     def observe_transfer(self, stream: int, log_utc: datetime, nbytes: int) -> None:
@@ -328,26 +400,79 @@ class Watcher:
         return None
 
     def upload_matches(self, stream: int, utc: datetime) -> bool:
+        return self.matching_upload(stream, utc) is not None
+
+    def matching_upload(self, stream: int, utc: datetime, skip: frozenset = frozenset(),
+                        utc_start: int | None = None) -> dict | None:
+        """The newest upload event on ``stream`` within the match window of ``utc``,
+        leaving out uploads whose (stream, utc) is in ``skip``. With ``utc_start``
+        (header UTC_START, unix s), an upload that recorded its own header must agree."""
         for ev in reversed(self.reg.events()):
-            if ev["source"] != "upload" or int(ev["stream"]) != stream:
+            if ev["source"] != "upload" or int(ev["stream"]) != stream or (stream, ev["utc"]) in skip:
                 continue
             t = datetime.fromisoformat(ev["utc"])
-            if abs(t - utc) <= self.match_window:
-                return True
             if t < utc - self.match_window:
                 break
-        return False
+            if abs(t - utc) > self.match_window:
+                continue
+            if utc_start is not None and ev.get("utc_start"):
+                if abs(datetime.fromisoformat(ev["utc_start"]).timestamp() - utc_start) >= 1:
+                    continue
+            return ev
+        return None
+
+    def note_received(self, stream: int, log_utc: datetime, due: int, utc_start: int, obs_start: int) -> None:
+        self.received[(stream, due)] = ReceivedLoad(log_utc, utc_start, obs_start)
+        stale = [key for key, load in self.received.items() if log_utc - load.log_utc > timedelta(hours=1)]
+        for key in stale:
+            del self.received[key]
+
+    def note_applied(self, stream: int, applied_at: int, due: int) -> None:
+        """Queue a CB switch at the data stamp bfcorr applied it."""
+        load = self.received.pop((stream, due), None)
+        if load is None:
+            return
+        when = switch_stamp(due, applied_at, load.utc_start, load.obs_start)
+        if when is None:
+            return
+        due_utc = datetime.fromtimestamp(load.utc_start, timezone.utc).isoformat()
+        evidence = (f"bfcorr applied at output byte {applied_at} (due at byte {due}, header UTC_START "
+                    f"{due_utc}); received {load.log_utc.isoformat(timespec='milliseconds')} node log clock")
+        self.pending_switches.append(PendingSwitch(stream, load.log_utc, load.utc_start, when,
+                                                   time.monotonic() + self.grace_s, evidence))
+
+    def flush_switches(self) -> None:
+        """Record each queued switch against its upload, once the upload event exists."""
+        events = self.reg.events()
+        confirmed = frozenset((int(e["stream"]), e.get("upload_utc"))
+                              for e in events if e.get("source") == "applied")
+        waiting = []
+        for item in self.pending_switches:
+            upload = self.matching_upload(item.stream, item.received_utc, skip=confirmed,
+                                          utc_start=item.utc_start)
+            if upload is not None:
+                self.reg.record_live_event(utc=item.switch_utc, stream=item.stream,
+                                           payload_md5=upload.get("payload_md5"), source="applied",
+                                           evidence=item.evidence, upload_utc=upload["utc"])
+                confirmed = confirmed | {(item.stream, upload["utc"])}
+                logger.info("stream %d switched to %s at data stamp %s", item.stream,
+                            upload.get("product_id"), item.switch_utc.isoformat(timespec="milliseconds"))
+            elif time.monotonic() < item.deadline:
+                waiting.append(item)
+            else:
+                logger.info("stream %d switch at data stamp %s matches no upload (a defaults push); "
+                            "not recorded", item.stream, item.switch_utc.isoformat(timespec="milliseconds"))
+        self.pending_switches = waiting
 
     def handle_transfer(self, stream: int, utc: datetime, nbytes: int, *,
                         log_utc: datetime | None = None, timing_evidence: str = "",
                         protect_uploads: bool = False) -> dict | None:
         if nbytes != CB_BYTES:
             return None                     # IB weights or partial; not a pointing change
-        if self.upload_matches(stream, utc):
+        upload = self.matching_upload(stream, utc)
+        if upload is not None:
             logger.info("stream %d transfer at %s matches an upload event", stream, utc.isoformat())
-            prod, status = self.reg.product_at(utc + timedelta(seconds=1))
-            if prod is not None:
-                ensure_product_fwhm(self.reg, prod.get("product_id"))
+            ensure_product_fwhm(self.reg, upload.get("product_id"))
             return None
         started = self.start_near(stream, log_utc or utc)
         seen = ("bfcorr START within %.0f s" % self.restart_window.total_seconds()
@@ -458,6 +583,14 @@ def main(argv=None) -> None:
             st = parse_start(line)
             if st:
                 watcher.note_start(*st)
+                continue
+            received = parse_received(line)
+            if received:
+                watcher.note_received(*received)
+                continue
+            applied = parse_applied(line)
+            if applied:
+                watcher.note_applied(*applied)
         for line in wtail.lines():
             tr = parse_transfer(line)
             if tr:
@@ -466,6 +599,7 @@ def main(argv=None) -> None:
                 else:
                     watcher.observe_transfer(*tr)
         watcher.flush_pending()
+        watcher.flush_switches()
         if args.once:
             return
         time.sleep(args.interval_s)

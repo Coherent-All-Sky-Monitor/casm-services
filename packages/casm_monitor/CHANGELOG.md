@@ -50,6 +50,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Calibration defaults bind a beamformer switch row (`applied`) to its upload receipt, so the
+  current calibration and scale stay known once `t3-weights-watch` records switches.
 - The HELLA runtime collector reports an unset `hella_config_dir` as an error payload.
 - HELLA error payloads and events name an unset site value without the path of the site file.
 - Two different mount paths no longer share a stored disk metric or a status row. Metric

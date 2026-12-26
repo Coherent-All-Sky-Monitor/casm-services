@@ -100,6 +100,19 @@ def test_saved_defaults_reload_retains_scale_and_deployment_date(settings, tmp_p
     assert after['last_load_utc'] != before['last_load_utc']
 
 
+def test_beamformer_switch_rows_keep_the_upload_reference(settings, tmp_path, monkeypatch):
+    settings, snapshot, stamp, events = environment(settings, tmp_path, monkeypatch)
+    receipt(settings, snapshot, stamp)
+    before = cd.deployed_product(settings)
+    switched = [dict(e, source='applied', upload_utc=e['utc'],
+                     utc=datetime.fromtimestamp(stamp+144, timezone.utc).isoformat()) for e in events]
+    (settings.registry_dir/'live_events.jsonl').write_text('\n'.join(map(json.dumps, events + switched)))
+    after = cd.deployed_product(settings)
+    assert after['reference_source'] == before['reference_source'] == 'successful_upload'
+    assert after['scale'] == before['scale'] == 4096
+    assert after['last_load_utc'] == switched[0]['utc']
+
+
 def test_ledger_fallback_after_unmatched_cli_load_is_labelled(settings, tmp_path, monkeypatch):
     settings, snapshot, stamp, events = environment(settings, tmp_path, monkeypatch)
     receipt(settings, snapshot, stamp)
