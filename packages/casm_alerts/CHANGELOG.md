@@ -6,8 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Changed
 
+- Takes in `casm_io` 1.1.0 from casm-software, pinned to its release tag.
 - Require Python 3.11 or newer, as `casm_io` does.
 - Released under GPL-3.0; the package now ships a LICENSE file.
 - Document the alert rules and mock replay with examples.

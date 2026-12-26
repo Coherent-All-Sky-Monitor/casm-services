@@ -179,20 +179,17 @@ make release PKG=casm_t2 VERSION=0.2.0
 ```
 
 This moves the Unreleased bullets under `## [0.2.0] - <date>`, sets the version
-in `packages/casm_t2/pyproject.toml`, refreshes `uv.lock`, commits, and creates
-the annotated tag `casm_t2/v0.2.0`. It pushes nothing. The maintainer pushes the
-tag, and the GitHub release text is that changelog section, unchanged.
+in `packages/casm_t2/pyproject.toml` and `__version__`, refreshes `uv.lock`,
+commits, and creates the annotated tag `casm_t2/v0.2.0`. It pushes nothing. The
+maintainer pushes the tag, and the GitHub release text is that changelog section, unchanged.
 
 Versions follow semantic versioning: a breaking change bumps the major
 version, and a function is deprecated for one minor release before it is
 removed.
 
-Until casm-software makes its first release, `pyproject.toml` takes its
-packages as editable installs from `../casm-software`, so a change there
-reaches the services as soon as both checkouts are updated. After that first
-release, the sources become version pins, and a casm-software change reaches
-the services only through a pull request here that moves the pins. Its
-changelog bullet names the library versions it takes in, for example "Takes in
+`pyproject.toml` pins each casm-software package to its release tag. A
+casm-software change reaches the services only through a pull request here that
+moves the pins and runs `uv lock`. Its changelog bullet names the library versions it takes in, for example "Takes in
 `casm_io` 1.2.0 for `read_full_band(subbands=...)`".
 
 ## Publishing
@@ -285,19 +282,17 @@ already be on published `main`.
 
 ## The import rule
 
-casm-services is the online layer and depends on the casm-software packages:
-editable installs from `../casm-software` until casm-software's first release,
-pinned versions after it. casm-software never imports a package from here, so
+casm-services is the online layer and depends on pinned releases of the
+casm-software packages. casm-software never imports a package from here, so
 code that both layers need belongs in casm-software.
 
 ## Tests and site data
 
 - Tests use synthetic data and never read site paths. A test that needs a
   real file skips when the file is absent.
-- CI checks out casm-software next to this repository and runs every test,
-  as `make check` does locally, with one job per package. Without a
-  casm-software checkout the tests skip instead of failing: a test module that
-  needs a casm-software package starts with `pytest.importorskip("casm_io")`,
+- CI runs every test, as `make check` does locally, with one job per package.
+  Where the casm-software packages are not installed the tests skip instead of
+  failing: a test module that needs a casm-software package starts with `pytest.importorskip("casm_io")`,
   naming the package it needs, and `casm_monitor` and `casm_t2`, which import
   `casm_io` themselves, skip every test module from their `tests/conftest.py`.
 - CI also runs `npm ci`, `npm test` and `npm run build` in

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casm-t3"
-version = "0.1.0"
+version = "1.0.0"
 description = "CASM T3: candidate plotting, classification and alerting"
 license = {text = "GPL-3.0"}
 requires-python = ">=3.11"

@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - `solar-bot run --post` and `start --post` post to the channel ID in the site value
@@ -13,6 +15,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0, `casm_vis_analysis` 1.1.0 and `bf_weights_generator` 2.0.0 from casm-
+  software, pinned to their release tags.
 - Released under GPL-3.0; the package now ships a LICENSE file.
 - Document background control and offline beam replay.
 - Document foreground solar monitoring, offline replay, and site settings.

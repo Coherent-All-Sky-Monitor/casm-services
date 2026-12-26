@@ -6,12 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - `pyproject.toml`, so `sefd_daily` installs with its dependencies.
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0 from casm-software, pinned to its release tag.
 - Released under GPL-3.0; the package now ships a LICENSE file.
 - Document on-demand runs and log inspection under systemd.
 - Document local report generation, backfills, and timer configuration.

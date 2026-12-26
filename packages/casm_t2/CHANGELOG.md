@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - Upload events in `live_events.jsonl` carry the header `utc_start`. `Registry.switches()` lists
@@ -26,6 +28,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0, `bf_weights_generator` 2.0.0 and `casm_offline_frb_injector` 0.2.0 from
+  casm-software, pinned to their release tags.
 - `t2d_commit` is the casm-services commit named in `RELEASE.json` when the code runs from a release.
 - `t2-inject` takes the Redis password from `REDIS_PW` in `medusa_cfg` when `redis_password_file` is not set.
 - The README states which run mode stops which injection output.

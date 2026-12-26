@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 
 - `t3-weights-watch` records the data stamp at which bfcorr applied each CB upload, as an
@@ -19,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0 and `bf_weights_generator` 2.0.0 from casm-software, pinned to their
+  release tags.
 - `t3_commit` is the casm-services commit named in `RELEASE.json` when the code runs from a release.
 - Docs and comments name the live search config by file name only.
 - Require Python 3.11 or newer, as `casm_io` does.

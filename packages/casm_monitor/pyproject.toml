@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casm-monitor"
-version = "0.1.0"
+version = "1.0.0"
 description = "Independent CASM radio-array monitoring service (collectors, history store, web UI)"
 license = {text = "GPL-3.0"}
 readme = "README.md"

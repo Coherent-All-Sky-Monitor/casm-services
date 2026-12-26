@@ -25,7 +25,7 @@ radec_to_altaz      -- (ra, dec, unix_time) -> (alt_deg, az_deg)
 tracked_beams_to_filterbank -- beam dump -> SIGPROC .fil per tracked beam
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 from .spec import TrackingSpec, BeamSpec, FillSpec, OutputSpec, load_spec
 from .sources import resolve_source, radec_to_altaz
