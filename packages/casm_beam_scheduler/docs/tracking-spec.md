@@ -87,12 +87,13 @@ geometry-only weights.
 
 ## Fill modes
 
-The fill supplies pointings for every unspecified slot. Those slots use the
-top-level antenna and calibration settings.
+The fill supplies every unspecified slot. `grid` slots use the top-level
+antenna and calibration settings. `from_weights` slots copy the file's int8
+weights unchanged.
 
 | Mode | Example `fill` value | Behavior |
 | --- | --- | --- |
-| `from_weights` | `{"mode": "from_weights", "path": "/path/to/survey.h5"}` | Copies pointings by original index. The HDF5 file must cover at least `n_beams` slots. Use the deployed survey for live tracking. |
+| `from_weights` | `{"mode": "from_weights", "path": "/path/to/survey.h5"}` | Copies the pointing and int8 weights of each unspecified slot from the file, by original index, so these slots and the exit restore match the file byte for byte. The file must cover at least `n_beams` slots and use the run's channels and int8 scale. Use the deployed survey for live tracking. |
 | `zero` | `{"mode": "zero"}` | Sets unspecified weights to zero. |
 | `grid` | `{"mode": "grid", "spacing_deg": 4, "alt_min_deg": 30, "alt_max_deg": 90, "elliptical": true}` | Generates an analytic survey grid. These values are the defaults. Use this mode for offline experiments. |
 
@@ -133,7 +134,7 @@ seconds late is restamped to five seconds ahead of the current time. A step
 more than one cadence late is skipped. After a live tracking upload, the
 scheduler attempts a survey-only restore on exit. A `zero` fill switches to
 `grid` for that restore. Use `from_weights` to restore the supplied survey
-pointings.
+file exactly.
 
 Exit status is 2 for invalid specifications or preflight refusals, and 130
 for a keyboard interrupt that reaches the CLI. Inspect the final step summary

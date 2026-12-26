@@ -238,3 +238,64 @@ def test_from_weights_fill_too_few_beams_raises(layout_csv, tmp_path):
     )
     with pytest.raises((ValueError, RuntimeError)):
         assemble_snapshot(spec_big, T0)
+
+
+def _edited_copy(src, dst, edit):
+    """Copy an HDF5 weights file and apply ``edit(h5py.File)`` to the copy."""
+    import shutil
+    import h5py
+    shutil.copy(src, dst)
+    with h5py.File(dst, "r+") as f:
+        edit(f)
+    return str(dst)
+
+
+def test_from_weights_fill_copies_int8_values(layout_csv, survey_weights_file, tmp_path):
+    """Fill slots carry the file's int8 values as stored, not values rebuilt from pointings."""
+    import h5py
+    survey_path, _ = survey_weights_file
+
+    def nudge(f):
+        w = f["weights_int8"][:]
+        w[1, 7, 0, 5, 3] += 1  # a value no rebuild from the pointings would give
+        f["weights_int8"][...] = w
+
+    path = _edited_copy(survey_path, tmp_path / "nudged.h5", nudge)
+    with h5py.File(path, "r") as f:
+        stored = f["weights_int8"][:]
+
+    spec = _spec(layout_csv, n_beams=16, fill_mode="from_weights",
+                 fill_extra={"path": path})
+    w = assemble_snapshot(spec, T0).weights.weights_int8
+
+    np.testing.assert_array_equal(w[:, :, :, 1:, :], stored[:, :, :, 1:, :])
+    assert not np.array_equal(w[:, :, :, 0, :], stored[:, :, :, 0, :])  # beam 0 tracks B0329
+
+
+def test_restore_snapshot_matches_fill_file(layout_csv, survey_weights_file):
+    """The exit-restore snapshot equals the fill file byte for byte."""
+    import h5py
+    from casm_beam_scheduler.scheduler import _survey_only_spec
+    survey_path, _ = survey_weights_file
+
+    spec = _spec(layout_csv, n_beams=16, fill_mode="from_weights",
+                 fill_extra={"path": survey_path})
+    restore = assemble_snapshot(_survey_only_spec(spec), T0 + 3600.0)
+    with h5py.File(survey_path, "r") as f:
+        stored = f["weights_int8"][:]
+    assert restore.weights.weights_int8.tobytes() == stored.tobytes()
+
+
+def test_from_weights_fill_other_channels_refused(layout_csv, survey_weights_file, tmp_path):
+    """A fill file built for other channels is refused at setup."""
+    from casm_beam_scheduler.spec import SpecError
+    survey_path, _ = survey_weights_file
+
+    def shift(f):
+        f["frequencies_hz"][...] = f["frequencies_hz"][:] + 1e6
+
+    path = _edited_copy(survey_path, tmp_path / "shifted.h5", shift)
+    spec = _spec(layout_csv, n_beams=16, fill_mode="from_weights",
+                 fill_extra={"path": path})
+    with pytest.raises(SpecError, match="channels"):
+        build_context(spec)

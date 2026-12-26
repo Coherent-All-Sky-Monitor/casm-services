@@ -127,8 +127,11 @@ def _log_setup(ctx: SnapshotContext, log) -> None:
             f"{cal_text(b['calibration'], b['calibration_source'])}, "
             f"inactive {b['inactive_antennas']}, {b['n_active']} active antennas")
     f = ctx.fill_setup
-    how = f"{f['mode']} {f['path']}" if f["path"] else f["mode"]
-    log(f"[scheduler] fill: {f['n_fill']} beam(s) ({how}): "
+    if f["path"]:
+        log(f"[scheduler] fill: {f['n_fill']} beam(s) ({f['mode']} {f['path']}): "
+            f"int8 weights copied from the file")
+        return
+    log(f"[scheduler] fill: {f['n_fill']} beam(s) ({f['mode']}): "
         f"{cal_text(f['calibration'], 'top-level')}, "
         f"inactive {f['inactive_antennas']}, {f['n_active']} active antennas")
 
