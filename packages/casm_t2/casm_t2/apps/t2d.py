@@ -64,6 +64,7 @@ import casm_t2
 from casm_t2 import (beams, cluster, db, events, gulp_card, logsetup, policy, run_mode,
                      voltage_archive, weights_registry, sdnotify, timing, wire)
 from casm_t2.dump_client import request_dump_async, request_voltage_dump_async
+from casm_t2.release import release_commit
 
 logger = logging.getLogger("t2d")
 
@@ -200,11 +201,13 @@ def occupancy_beams(samps: list[int], beam_by_samp: list[int],
 
 
 def source_version() -> str:
-    """Git commit of the casm_t2 checkout this process imports from.
+    """Git commit of the release or the casm_t2 checkout this process imports from.
 
-    "<sha>" for a tree with no tracked changes, "<sha>+dirty" when tracked
-    files differ from HEAD, "unknown" when git cannot answer. Never raises.
+    "<sha>" for a release or a tree with no tracked changes, "<sha>+dirty" when
+    tracked files differ from HEAD, "unknown" when git cannot answer. Never raises.
     """
+    if commit := release_commit():
+        return commit
     try:
         repo = str(Path(casm_t2.__file__).resolve().parent.parent)
         head = subprocess.run(

@@ -336,7 +336,8 @@ samples from `UTC_START`, so the primary node clock offset that shifts `tstart` 
 
 The summary's `provenance` holds the observation `UTC_START` (dump header),
 `weights_id` and beam FWHMs (card), `t2d_commit` (card), `t3_commit` (git of the
-casm_t3 source, computed once at startup: `<sha>`, `<sha>+dirty` or `unknown`),
+casm_t3 source, or the casm-services commit from `RELEASE.json` in a release, computed
+once at startup: `<sha>`, `<sha>+dirty` or `unknown`),
 `hella_binary_md5`, `hella_cfg_sha256` and `hella_flag` (flag1, flag2 and the
 SumThreshold settings, from the first record header used; null without a mask),
 `sub_incoh`, `sub_incoh_source` and `utc_clock`. `dump` has `utc_start`,
