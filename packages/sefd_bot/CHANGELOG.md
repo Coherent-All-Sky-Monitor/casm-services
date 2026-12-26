@@ -12,6 +12,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0 from casm-software, pinned to its release tag.
 - Released under GPL-3.0; the package now ships a LICENSE file.
 - Document on-demand runs and log inspection under systemd.
 - Document local report generation, backfills, and timer configuration.

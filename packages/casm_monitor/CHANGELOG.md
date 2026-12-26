@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0, `casm_vis_analysis` 1.1.0, `casm_imaging` 1.1.0 and
+  `bf_weights_generator` 2.0.0 from casm-software, pinned to their release tags.
 - The Commissioning page links the calibration walkthrough in the casm-software repository.
 - Docstrings and API notes no longer cite private notes or dated reviews.
 - The hella collectors read the search configs from the `hella_config_dir` site value

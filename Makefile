@@ -1,5 +1,5 @@
-# Run `uv sync --all-packages` once before these targets. The workspace takes
-# the casm-software packages from ../casm-software.
+# Run `uv sync --all-packages` once before these targets. uv fetches
+# the pinned casm-software packages from GitHub.
 
 PACKAGES := $(notdir $(wildcard packages/*))
 BASE := main

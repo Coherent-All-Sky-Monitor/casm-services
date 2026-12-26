@@ -4,8 +4,8 @@
     python tools/release.py PKG X.Y.Z
 
 Moves the "## [Unreleased]" bullets under "## [X.Y.Z] - <today>", sets
-version = "X.Y.Z" in packages/PKG/pyproject.toml, refreshes uv.lock, commits
-the three files and creates the annotated tag PKG/vX.Y.Z with the changelog
+version = "X.Y.Z" in packages/PKG/pyproject.toml and in any __version__ line,
+refreshes uv.lock, commits these files and creates the annotated tag PKG/vX.Y.Z with the changelog
 section as its message. Nothing is pushed.
 """
 
@@ -66,8 +66,16 @@ def main(argv):
     changelog.write_text(f"{head}## [Unreleased]\n\n{section}\n{rest}")
     pyproject.write_text(text[:current.start(1)] + version + text[current.end(1):])
 
+    changed = [changelog, pyproject]
+    for source in root.rglob("__init__.py"):
+        code = source.read_text()
+        new = re.sub(r'^__version__ = "[^"]*"', f'__version__ = "{version}"', code, flags=re.M)
+        if new != code:
+            source.write_text(new)
+            changed.append(source)
+
     run("uv", "lock")
-    run("git", "add", str(changelog), str(pyproject), "uv.lock")
+    run("git", "add", "uv.lock", *map(str, changed))
     run("git", "commit", "-q", "-m", f"{package}: release {version}")
     notes = f"{package} {version}\n\n{body.strip()}\n"
     run("git", "tag", "-a", tag, "-F", "-", input=notes)

@@ -3,9 +3,8 @@
 casm-services runs the online services for the Coherent All-Sky Monitor (CASM).
 It processes real-time candidates, issues alerts, monitors the array and
 schedules beam weights. Packages release independently and depend on the
-offline libraries in casm-software. Until casm-software makes its first
-release, the workspace installs those libraries as editable packages from a
-casm-software checkout next to this one; after that it pins their versions.
+offline libraries in casm-software. `pyproject.toml` pins each of those
+libraries to a release tag.
 
 | Directory | What runs |
 | --- | --- |
@@ -19,7 +18,6 @@ casm-software checkout next to this one; after that it pins their versions.
 
 ## Install and check
 
-Keep a casm-software checkout next to this repository as `../casm-software`.
 From the workspace root, sync all seven packages and run the checks.
 
 ```bash

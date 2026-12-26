@@ -4,6 +4,11 @@
 [tool.uv.workspace]
 members = ["packages/*"]
 
+[tool.uv]
+# casm-software packages name each other as workspace siblings. The overrides
+# make every one of them use the pins below.
+override-dependencies = ["bf-weights-generator", "casm-calibrator", "casm-imaging", "casm-io", "casm-offline-frb-injector", "casm-vis-analysis"]
+
 [tool.uv.sources]
 casm-alerts = { workspace = true }
 casm-beam-scheduler = { workspace = true }
@@ -12,13 +17,13 @@ casm-t2 = { workspace = true }
 casm-t3 = { workspace = true }
 sefd-bot = { workspace = true }
 solar-bot = { workspace = true }
-# casm-software packages come from a casm-software checkout next to this one.
-# After the first casm-software release these become pins to its <pkg>/vX.Y.Z tags.
-bf-weights-generator = { path = "../casm-software/packages/bf_weights_generator", editable = true }
-casm-imaging = { path = "../casm-software/packages/casm_bf_imaging", editable = true }
-casm-io = { path = "../casm-software/packages/casm_io", editable = true }
-casm-offline-frb-injector = { path = "../casm-software/packages/casm_offline_frb_injector", editable = true }
-casm-vis-analysis = { path = "../casm-software/packages/casm_vis_analysis", editable = true }
+# The casm-software packages, each pinned to its release tag.
+bf-weights-generator = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "bf_weights_generator/v2.0.0", subdirectory = "packages/bf_weights_generator" }
+casm-calibrator = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "casm_calibrator/v1.1.0", subdirectory = "packages/casm_calibrator" }
+casm-imaging = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "casm_bf_imaging/v1.1.0", subdirectory = "packages/casm_bf_imaging" }
+casm-io = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "casm_io/v1.1.0", subdirectory = "packages/casm_io" }
+casm-offline-frb-injector = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "casm_offline_frb_injector/v0.2.0", subdirectory = "packages/casm_offline_frb_injector" }
+casm-vis-analysis = { git = "https://github.com/Coherent-All-Sky-Monitor/casm-software.git", tag = "casm_vis_analysis/v1.1.0", subdirectory = "packages/casm_vis_analysis" }
 
 [dependency-groups]
 # casm_monitor's web tests need its test extra (httpx for the test client).

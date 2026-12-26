@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Takes in `casm_io` 1.1.0 and `bf_weights_generator` 2.0.0 from casm-software, pinned to their
+  release tags.
 - The safety test stub takes the header `UTC_START` that `casm-deploy-weights` now records.
 - The tracking-spec docs name `primary_host` and `secondary_host` for uploads.
 - Require Python 3.11 or newer, as `casm_io` does.

@@ -5,8 +5,8 @@ Clusters live search candidates, records trigger decisions and requests beam or 
 ## Install
 
 Use the workspace Python version in [`.python-version`](../../.python-version).
-Keep the companion `casm-software` checkout next to this workspace so uv
-can resolve the generator, I/O and offline injection dependencies.
+uv installs the pinned casm-software packages for the generator, I/O and
+offline injection.
 
 ```bash
 uv sync --package casm_t2
