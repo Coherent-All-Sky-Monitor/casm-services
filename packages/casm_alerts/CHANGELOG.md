@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Changed
 
 - Takes in `casm_io` 1.1.0 from casm-software, pinned to its release tag.
