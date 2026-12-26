@@ -33,9 +33,10 @@ release:
 	$(RUN) python tools/release.py $(PKG) $(VERSION)
 
 # Push main to github after the site checks; asks before pushing.
-# make publish BRANCH=<name> pushes a pull-request branch.
+# make publish BRANCH=<name> pushes a pull-request branch, and
+# make publish BRANCH="<name> <name>" pushes several in one push.
 publish:
-	python3 tools/publish.py --branch $(BRANCH)
+	python3 tools/publish.py $(addprefix --branch ,$(BRANCH))
 
 # make publish-tag TAG=casm_t2/v0.2.0, once its commit is on published main
 publish-tag:

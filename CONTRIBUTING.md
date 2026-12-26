@@ -206,7 +206,8 @@ Install the pre-push hook once per clone, as a copy. It refuses every push to
 GitHub that does not come from `make publish` or `make publish-tag`, and
 `make publish` refuses to run without it or with a symlinked hook. `rm -f`
 drops a symlink first, so `cp` never writes into a hook shared with other
-clones:
+clones. Install it again when `tools/pre_push.py` changes; `make publish`
+stops until you do:
 
 ```
 hook=$(git rev-parse --git-path hooks/pre-push) && rm -f "$hook" && cp tools/pre_push.py "$hook" && chmod 755 "$hook"
@@ -218,25 +219,28 @@ Before the first publish, name the tree the review approved:
 git config casm.reviewedTree <tree id>
 ```
 
-`make publish` pushes `main` to GitHub. It reads the commit id of `HEAD` once,
-checks that commit and pushes exactly it. It stops at the first failed step:
+`make publish` pushes `main` to GitHub. It reads the commit id of the branch
+once, checks that commit and pushes exactly it. The checks read committed files
+only: the branch need not be checked out, and uncommitted changes stay local.
+It stops at the first failed step:
 
-1. The pre-push hook is installed, and the tree is clean and on the branch to
-   publish.
-2. `tools/site_guard.py` passes over the tracked files.
+1. The pre-push hook is installed.
+2. `tools/site_guard.py` and gitleaks pass over the files of the commit.
 3. The branch on GitHub is the commit this tool pushed last, or is merged into
-   `HEAD`.
+   the branch.
 4. For `main`, the commits to send are those GitHub `main` lacks. When GitHub
-   has no `main`, `HEAD` must be one commit with no parent whose tree is
-   `casm.reviewedTree`. Any other branch must contain published `main`
-   (`refs/publish/main`), and every commit after it is sent.
+   has no `main`, `main` must be one commit with no parent whose tree is
+   `casm.reviewedTree`. Any other branch must share history with published
+   `main` (`refs/publish/main`), and every commit that published `main` lacks
+   is sent.
 5. The denylist script passes over the branch name, and at every commit to send
    over its files, message, author and committer. No message or identity carries
    an AI attribution; a human `Co-authored-by` line is fine.
-6. gitleaks finds no secret in the branch name, in the files at `HEAD`, in the
-   commits to send, merge commits included, or in their messages.
+6. gitleaks finds no secret in the branch name, in the commits to send, merge
+   commits included, or in their messages.
 7. It names each binary file the commits add or change and asks about them.
-8. It lists the commits and asks before it pushes. `HEAD` must not have moved.
+8. It lists the commits and asks before it pushes. The branch must not have
+   moved.
 
 A pull request needs its branch on GitHub. Branch from published `main`,
 commit, and publish the branch:
@@ -246,10 +250,20 @@ git switch -c fix-reader main
 make publish BRANCH=fix-reader
 ```
 
-This runs the same checks over every commit after published `main` and pushes
-the branch to `fix-reader` on GitHub. To update the pull request, add commits
-or merge `main`, then publish again; the tool never force-pushes. After GitHub
-merges the pull request, take the merge into `main` and record it as published:
+This runs the same checks over every commit that published `main` lacks and
+pushes the branch to `fix-reader` on GitHub. To update the pull request, add
+commits, then publish again; the tool never force-pushes. The branch need not
+hold the latest `main`: GitHub tests a pull request merged with `main`.
+
+Name several branches to send them in one push, so the push key is asked for
+once. Every branch is checked first, then all of them reach GitHub or none does:
+
+```
+make publish BRANCH="fix-reader fix-plot"
+```
+
+After GitHub merges a pull request, take the merge into `main` and record it as
+published:
 
 ```
 git switch main

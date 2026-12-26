@@ -165,7 +165,7 @@ def test_first_publish_of_two_commits_refused(repo, github):
     git(repo, "config", "casm.reviewedTree", git(repo, "rev-parse", "HEAD^{tree}"))
     result = publish(repo)
     assert result.returncode == 1
-    assert "one root commit, and HEAD has 2 commits" in result.stderr
+    assert "one root commit, and main has 2 commits" in result.stderr
     assert ref(github, "main") is None
 
 
@@ -213,7 +213,7 @@ def test_head_moved_during_checks_refused(repo, github, published, tmp_path):
     write_script(tmp_path / "bin" / "gitleaks", "#!/bin/sh\ngit commit -q --allow-empty -m moved\n")
     result = publish(repo)
     assert result.returncode == 1
-    assert "HEAD moved during the checks" in result.stderr
+    assert "main moved during the checks" in result.stderr
     assert ref(github, "main") == published
     assert ref(repo, "refs/publish/main") == published
 
@@ -226,20 +226,38 @@ def test_branch_push_sends_no_tags(repo, github):
     assert ref(github, "refs/tags/pkg/v1.0.0") is None
 
 
-def test_dirty_tree_refused(repo, github):
-    (repo / "a.txt").write_text("data\n")
+def test_uncommitted_files_are_neither_checked_nor_pushed(repo, github):
+    (repo / "hosts.txt").write_text("server " + ".".join(["10", "0", "0", "7"]) + "\n")
     result = publish(repo)
-    assert result.returncode == 1
-    assert "commit or drop your changes" in result.stderr
-    assert ref(github, "main") is None
+    assert result.returncode == 0, result.stderr
+    assert ref(github, "main") == ref(repo, "HEAD")
+    assert git(github, "ls-tree", "-r", "--name-only", "main").splitlines() == [
+        "tools/pre_push.py", "tools/publish.py", "tools/site_guard.py"]
 
 
-def test_wrong_branch_refused(repo, github):
+def test_branch_need_not_be_checked_out(repo, github):
+    main = ref(repo, "HEAD")
     git(repo, "switch", "-q", "-c", "feature")
+    commit(repo, "a.txt")
+    result = publish(repo)
+    assert result.returncode == 0, result.stderr
+    assert ref(github, "main") == main
+    assert ref(github, "feature") is None
+
+
+def test_unknown_branch_refused(repo, github, published):
+    result = publish(repo, "--branch", "nosuch")
+    assert result.returncode == 1
+    assert "there is no branch nosuch" in result.stderr
+
+
+def test_file_left_out_of_the_archive_refused(repo, github, published):
+    commit(repo, ".gitattributes", "key.txt export-ignore\n")
+    commit(repo, "key.txt", "LEAKED_TOKEN\n")
     result = publish(repo)
     assert result.returncode == 1
-    assert "switch to main first" in result.stderr
-    assert ref(github, "main") is None
+    assert "git archive left out 1 files of main" in result.stderr
+    assert ref(github, "main") == published
 
 
 def test_remote_moved_refused_until_merged(repo, github, published, tmp_path):
@@ -414,7 +432,7 @@ def test_gitleaks_finding_refused(repo, github, published):
     commit(repo, "key.txt", "LEAKED_TOKEN\n")
     result = publish(repo)
     assert result.returncode == 1
-    assert "gitleaks found secrets at HEAD" in result.stderr
+    assert "gitleaks found secrets in the files of main" in result.stderr
     assert ref(github, "main") == published
 
 
@@ -699,7 +717,7 @@ def test_pull_request_branch_without_published_main_refused(repo, github, publis
     git(repo, "commit", "-q", "-m", "Start again")
     result = publish(repo, "--branch", "fix")
     assert result.returncode == 1
-    assert "does not contain published main" in result.stderr
+    assert "shares no history with published main" in result.stderr
     assert ref(github, "fix") is None
 
 
@@ -762,11 +780,78 @@ def test_pull_request_merged_on_github_becomes_published_main(repo, github, publ
 
     result = publish(repo)
     assert result.returncode == 0, result.stderr
-    assert "already holds HEAD" in result.stdout
+    assert "already holds main" in result.stdout
     assert ref(repo, "refs/publish/main") == ref(github, "main")
     git(repo, "tag", "-a", "pkg/v1.0.0", "-m", "pkg 1.0.0")
     result = publish(repo, "--tag", "pkg/v1.0.0")
     assert result.returncode == 0, result.stderr
+
+
+def test_pull_request_branch_from_an_older_published_main(repo, github, published):
+    git(repo, "switch", "-q", "-c", "fix")
+    git(repo, "switch", "-q", "main")
+    commit(repo, "a.txt")
+    assert publish(repo).returncode == 0
+    git(repo, "switch", "-q", "fix")
+    head = commit(repo, "b.txt")
+    result = publish(repo, "--branch", "fix")
+    assert result.returncode == 0, result.stderr
+    assert "Push 1 commits to github/fix?" in result.stdout
+    assert ref(github, "fix") == head
+
+
+def branches_from_main(repo, *names):
+    """One branch per name, each with one new commit on main; returns their commits."""
+    heads = []
+    for name in names:
+        git(repo, "switch", "-q", "-c", name, "main")
+        heads.append(commit(repo, f"{name}.txt"))
+    git(repo, "switch", "-q", "main")
+    return heads
+
+
+def test_several_branches_checked_and_pushed_together(repo, github, published):
+    one, two = branches_from_main(repo, "fix-one", "fix-two")
+    result = publish(repo, "--branch", "fix-one", "--branch", "fix-two")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("[y/N]") == 1
+    assert "Push 2 commits to github/fix-one, github/fix-two?" in result.stdout
+    assert (ref(github, "fix-one"), ref(github, "fix-two")) == (one, two)
+    assert (ref(repo, "refs/publish/fix-one"), ref(repo, "refs/publish/fix-two")) == (one, two)
+
+
+def test_one_failing_branch_pushes_none(repo, github, published):
+    branches_from_main(repo, "fix-one")
+    git(repo, "switch", "-q", "-c", "fix-two", "main")
+    commit(repo, "site.txt", "SITE_DETAIL\n")
+    git(repo, "switch", "-q", "main")
+    result = publish(repo, "--branch", "fix-one", "--branch", "fix-two")
+    assert result.returncode == 1
+    assert "site denylist found site details at" in result.stderr
+    assert ref(github, "fix-one") is None
+    assert ref(github, "fix-two") is None
+
+
+def test_push_of_several_branches_is_atomic(repo, github, published):
+    branches_from_main(repo, "fix-one", "fix-two")
+    write_script(github / "hooks" / "update", '#!/bin/sh\n[ "$1" != refs/heads/fix-two ]\n')
+    result = publish(repo, "--branch", "fix-one", "--branch", "fix-two")
+    assert result.returncode == 1
+    assert "the push failed" in result.stderr
+    assert ref(github, "fix-one") is None
+    assert ref(repo, "refs/publish/fix-one") is None
+
+
+def test_hook_refuses_an_object_publish_did_not_name(hooked, github, monkeypatch):
+    git(hooked, "branch", "other", "main")
+    git(hooked, "switch", "-q", "other")
+    commit(hooked, "a.txt")
+    monkeypatch.setenv("CASM_PUBLISH_OBJECTS", ref(hooked, "main"))
+    result = subprocess.run(["git", "-C", str(hooked), "push", "--atomic", "github", "main", "other"],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "push to GitHub with make publish" in result.stderr
+    assert git(github, "for-each-ref") == ""
 
 
 @pytest.mark.parametrize("target", ["github", "url"])
@@ -779,7 +864,7 @@ def test_plain_push_to_github_refused_by_the_hook(hooked, github, target):
 
 
 def test_push_of_another_object_refused_by_the_hook(hooked, github, monkeypatch):
-    monkeypatch.setenv("CASM_PUBLISH_OBJECT", "0" * 40)
+    monkeypatch.setenv("CASM_PUBLISH_OBJECTS", "0" * 40)
     result = subprocess.run(["git", "-C", str(hooked), "push", "github", "main"], capture_output=True, text=True)
     assert result.returncode != 0
     assert "push to GitHub with make publish" in result.stderr
