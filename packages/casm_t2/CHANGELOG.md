@@ -54,6 +54,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The gulp coalescing tests no longer hang when a task ends just as the test starts to wait for it.
 - Registry lookups (`live_at`, `product_at`) place each CB load at the time the beamformer
   switched to it. A `t3-weights-watch` switch record (`applied`) sets that time; an upload
   without one counts from the later of its transfer time and header `UTC_START`. T3 cards gave
