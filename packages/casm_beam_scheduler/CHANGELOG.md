@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Fixed
 
 - A `from_weights` fill copies the file's int8 weights into every slot without a
