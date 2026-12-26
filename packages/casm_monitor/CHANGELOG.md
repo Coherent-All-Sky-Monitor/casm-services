@@ -52,6 +52,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Calibration defaults bind a beamformer switch row (`applied`) to its upload receipt, so the
   current calibration and scale stay known once `t3-weights-watch` records switches.
+- A failed Kafka connection no longer leaves threads or sockets in the collector: each
+  Kafka consumer runs in its own subprocess, which is stopped after any error.
+- The service probe waits 30 s after a Kafka error, doubling up to 5 min, and reports
+  `services.kafka_retry_in_s`. `services.kafka_advancing` is 0 while Kafka is down.
+- `kafka-python` is pinned to 3.0.11.
 - The HELLA runtime collector reports an unset `hella_config_dir` as an error payload.
 - HELLA error payloads and events name an unset site value without the path of the site file.
 - Two different mount paths no longer share a stored disk metric or a status row. Metric

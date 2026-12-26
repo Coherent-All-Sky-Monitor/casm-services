@@ -35,6 +35,7 @@ import yaml
 from casm_io.site import SiteValueMissing, site_path
 
 from ..config import medusa_endpoints
+from ..kafka_client import ManagedKafkaConsumer
 from ..store import Store
 from ..util import run
 from .base import Collector, CollectorContext
@@ -77,6 +78,11 @@ class ServicesCollector(Collector):
     name = "services"
     default_cadence_s = 30.0
     timeout_s = 30.0
+
+    def __init__(self, settings: Any, cadence_s: float | None = None) -> None:
+        super().__init__(settings, cadence_s)
+        self._kafka_retry_at = 0.0
+        self._kafka_backoff_s = 30.0
 
     def collect(self, ctx: CollectorContext) -> None:
         checks = {"redis": self._redis, "kafka": self._kafka, "t2d": self._t2d}
@@ -124,10 +130,16 @@ class ServicesCollector(Collector):
         settings = ctx.settings
         topics = list(settings.kafka_topics)
         offsets: dict[str, int] = {}  # only topics whose end offsets we really got
+        now = time.monotonic()
+        if now < self._kafka_retry_at:
+            ctx.scalar("services.kafka_retry_in_s", round(self._kafka_retry_at - now, 1))
+            ctx.scalar("services.kafka_ok", 0)
+            ctx.scalar("services.kafka_advancing", 0)
+            return
         try:
-            from kafka import KafkaConsumer, TopicPartition
+            from kafka import TopicPartition
 
-            consumer = KafkaConsumer(
+            consumer = ManagedKafkaConsumer(
                 bootstrap_servers=settings.kafka_bootstrap,
                 group_id=None,  # group-less: no broker-side state, no commits
                 enable_auto_commit=False,
@@ -150,6 +162,13 @@ class ServicesCollector(Collector):
                 consumer.close(autocommit=False)
         except Exception as exc:
             ctx.scalar("services.kafka_error", str(exc)[:200])
+            self._kafka_retry_at = time.monotonic() + self._kafka_backoff_s
+            self._kafka_backoff_s = min(300.0, self._kafka_backoff_s * 2)
+        else:
+            self._kafka_retry_at = 0.0
+            self._kafka_backoff_s = 30.0
+            ctx.scalar("services.kafka_error", "")
+        ctx.scalar("services.kafka_retry_in_s", max(0.0, self._kafka_retry_at - time.monotonic()))
 
         # Healthy means: every configured topic answered. A partial answer is
         # not "kafka is up", it is "we do not know about topic X".
@@ -190,7 +209,7 @@ class ServicesCollector(Collector):
         # The strip needs one number plus the name of the first offender.
         ctx.on_change(
             "services.kafka_advancing",
-            0 if stalled else 1,
+            1 if ok and not stalled else 0,
             kind="kafka_stalled",
             severity="warn",
             subject="kafka offsets",

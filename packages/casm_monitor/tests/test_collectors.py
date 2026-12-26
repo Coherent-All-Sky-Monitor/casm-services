@@ -543,7 +543,10 @@ def test_kafka_ok_requires_every_topic(settings, store: Store, monkeypatch):
         import types
 
         module = types.ModuleType("kafka")
-        module.KafkaConsumer = lambda **_kw: FakeConsumer(offsets)
+        monkeypatch.setattr(
+            "casm_monitor.collectors.services.ManagedKafkaConsumer",
+            lambda **_kw: FakeConsumer(offsets),
+        )
         module.TopicPartition = lambda topic, p: type(
             "TP", (), {"topic": topic, "partition": p, "__hash__": lambda s: hash((topic, p))}
         )()

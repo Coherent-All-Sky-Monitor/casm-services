@@ -74,6 +74,33 @@ Visibility waterfall strips can use additional SSH forwards when a link
 limits throughput per connection. Each forward must reach the same monitor
 instance. [Waterfall transport](visibility-playback.md#page-waterfall-strips)
 
+## Kafka connections
+
+The service probe and the bandpass collector read Kafka through
+`ManagedKafkaConsumer` (`casm_monitor/kafka_client.py`). Each consumer runs in
+its own subprocess. When a connection, setup call or poll fails, the collector
+stops that subprocess and starts a new one on the next try, so a failed Kafka
+client cannot leave threads or sockets in the collector.
+
+- Consumers do not join groups, commit offsets or create topics.
+- Bootstrap times out after 5 s. Other calls time out 3 s after the configured
+  request timeout. Replies above 128 MiB are refused.
+- After an error the service probe waits 30 s, then doubles the wait up to
+  300 s. It publishes `services.kafka_retry_in_s`, and sets
+  `services.kafka_ok` and `services.kafka_advancing` to 0 while Kafka is down.
+- The bandpass collector keeps its 2 to 60 s backoff.
+- The worker needs `kafka-python` 3.0.11, the version the lock pins, and
+  refuses any other.
+
+A change to this code needs a restart of `casm-monitor-collect.service` only.
+
+The failure tests use local endpoints that refuse connections or never answer:
+
+```bash
+python -m pytest -q tests/test_kafka_resources.py tests/test_collectors.py tests/test_kafka_bp.py
+CASM_KAFKA_STRESS_ATTEMPTS=300 python -m pytest -q -s tests/test_kafka_resources.py
+```
+
 ## Diagnostics
 
 Use the browser and science checks listed in the corresponding page guides.
