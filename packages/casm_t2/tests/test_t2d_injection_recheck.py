@@ -180,3 +180,19 @@ def test_fast_path_rechecks_before_triggering(tmp_path):
     daemon._refresh_injections(force=True)
     asyncio.run(daemon._fast_path(batch))
     assert len(triggered) == 1
+
+
+def test_fast_path_triggers_in_the_first_minute_after_boot(tmp_path, monkeypatch):
+    daemon = make_daemon(tmp_path)
+    triggered = []
+
+    async def fake_trigger(*a, **kw):
+        triggered.append(a)
+
+    daemon._trigger = fake_trigger
+    cand = make_cluster(beam=10, samp=1000, dm=100).peak
+    batch = t2d.wire.Batch(gulp=0, utc_start=UTC_START_S, cands=[cand],
+                           tsamp_s=timing.TSAMP_S)
+    monkeypatch.setattr(t2d.time, "monotonic", lambda: 3.0)
+    asyncio.run(daemon._fast_path(batch))
+    assert len(triggered) == 1

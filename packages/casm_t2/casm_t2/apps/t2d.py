@@ -411,14 +411,14 @@ class T2Daemon:
         # (name -> (event_epoch, beam, dm)), plus a dedup clock so an event
         # spread over several jobs' batches fires once.
         self.pending_fast: dict[str, tuple[float, int, float]] = {}
-        self._last_fast_mono = 0.0
+        self._last_fast_mono = -math.inf  # time.monotonic() can start near 0 at boot
         # Rate-limiter state for the two log lines that can fire per gulp or
         # per connection during a storm.
         self._ingest_errors: dict[str, int] = {}
         self._n_storm_caps = 0
         # Injection ledger cache, refreshed per gulp from the DB.
         self._inj_cache: list[tuple[float, int, float]] = []  # (epoch, beam, dm)
-        self._inj_cache_ts = 0.0
+        self._inj_cache_ts = -math.inf
         # Trigger-card reporting only, read by no decision: post-width-veto
         # candidate counts of the last few flushed gulps, and the thresholds
         # the card's gulp block quotes.
