@@ -34,7 +34,7 @@ export class LinkRate {
 /** The array snapshot (0.6 MB autos, 1.5 MB crosses), read before every view;
  * the first non-hover strip when no snapshot sample exists. */
 export const linkRate=new LinkRate({snapshot:url=>/\/api\/science\/array\?/.test(url),minBytes:256*1024,
-  strip:url=>/\/api\/science\/array\/strip\?/.test(url)&&!/[?&]encoding=hover/.test(url),stripMinBytes:64*1024,keep:5});
+  strip:url=>/\/api\/science\/array\/strip(-group)?\?/.test(url)&&!/[?&]encoding=hover/.test(url),stripMinBytes:64*1024,keep:5});
 
 /** Record the snapshot and strip replies of this tab; once. */
 let installed=false;

@@ -4,8 +4,10 @@ import {PlaybackRequestError,readWithStall,responseError,withRetries} from '../.
 import {foregroundActivity,quietFetch} from '../../lib/foregroundActivity';
 import {readCache} from '../../lib/readCache';
 import {loopbackPage,StripTunnels} from '../../lib/stripTunnels';
-import {colourWords,decodeStrip,paletteName,scaleKind,StripCache,StripLoader,stripEncoding,StripTables,STRIP_RETRY_MS,TABLE_VERSION,windowLimits,windowValid,
-  type ScaleKind,type Segment,type Source,type StripEncoding,type StripManifest} from '../../lib/visibilityStrips';
+import {colourWords,decodeStrip,paletteName,scaleKind,StripCache,StripLoader,stripEncoding,StripTables,STRIP_RETRY_MS,TABLE_VERSION,windowLimits,windowValid,type StripGroups,
+  type ScaleKind,type Segment,type Source,type Strip,type StripEncoding,type StripManifest} from '../../lib/visibilityStrips';
+import {canGunzip,groupUrl,gunzip,StripFrames} from '../../lib/stripGroups';
+import {StripStore} from '../../lib/stripStore';
 import {linkRate} from '../../lib/linkRate';
 import {StripFamilies,type FamilyRecord,type FamilyView} from '../../lib/stripFamilies';
 import {userInput} from '../../lib/userInput';
@@ -13,7 +15,7 @@ import {firstGroup,panelLimits,partialAntennas,plan,revision,shouldCommit,slowLi
   type Revision,type SplitState,type StripTarget,type WindowStats} from './stripWaterfallModel';
 import {columnOrder,matrixColumns,matrixCommit,matrixFitOf,matrixLimitMessage,matrixPlan,type MatrixCandidate} from './stripMatrixModel';
 import {MATRIX_CACHE_BYTES,MATRIX_CAP_RATE,MATRIX_CONCURRENCY,MATRIX_FILL,MATRIX_STRIP_BYTES,PROVISIONAL_S,STRIP_CACHE_BYTES,STRIP_CONCURRENCY,STRIP_EARLY_INPUT_MS,STRIP_EARLY_PREFETCH,STRIP_EARLY_REFRESH_MS,STRIP_EARLY_VIEWS,STRIP_EXTRA_CONCURRENCY,
-  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,
+  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_GROUP_CELLS,STRIP_GROUP_MAX,STRIP_STORE,STRIP_STORE_ANTENNAS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,
   STRIP_PREFETCH_IDLE_MS,STRIP_PROBE_EVENT_MS,STRIP_PROBE_INTERVAL_MS,STRIP_PROBE_MAX_INTERVAL_MS,STRIP_PROBE_TIMEOUT_MS,STRIP_SCREEN_FIRST,STRIP_SPLIT_MAX_RATE,
   STRIP_SPLIT_MIN_PARTS,STRIP_TOTAL_CONCURRENCY} from './stripSettings';
 import {EarlyStripPrefetch,type EarlyItem,type EarlyView} from './earlyStripPrefetch';
@@ -65,6 +67,40 @@ async function loadStrip(url:string,signal:AbortSignal,background:boolean,origin
   const r=origin?await read():await withRetries(read,CHUNK_RETRY_DELAYS,signal);
   const strip=decodeStrip(r.bytes,c.m,c.k,c.encoding,url);strip.wire=r.wire;return strip;
 }
+/** Strips this browser downloaded before. */
+const store=typeof caches!=='undefined'&&canGunzip()?new StripStore(()=>caches.open(STRIP_STORE),STRIP_STORE_ANTENNAS):null;
+async function openStrip(url:string,c:Context,gzip:Uint8Array){
+  const strip=decodeStrip(await gunzip(gzip),c.m,c.k,c.encoding,url);strip.wire=gzip.byteLength;return strip;
+}
+/** Strips of one table: those the store holds from there, the others in one
+ * reply. A strip that does not arrive is asked for by itself (loadStrip), which
+ * retries it or gives the reason. */
+async function loadGroup(urls:string[],signal:AbortSignal,background:boolean,origin:string,arrived:(url:string,strip:Strip)=>void){
+  await store!.ready;
+  const table=new Map(urls.map(u=>[u,contexts.get(u)])),missing:string[]=[];
+  await Promise.all(urls.map(async url=>{
+    const c=table.get(url),held=c&&await store!.get(url);
+    if(!held){missing.push(url);return;}
+    try{arrived(url,{...await openStrip(url,c,held),wire:0});}catch{store!.forget(url);missing.push(url);}
+  }));
+  if(!missing.length)return;
+  const asked=urls.filter(u=>missing.includes(u)&&table.get(u)),work:Promise<void>[]=[];let next=0;
+  const frames=new StripFrames(gzip=>{
+    const url=asked[next++];if(!url)return;
+    work.push(openStrip(url,table.get(url)!,gzip).then(strip=>{void store!.put(url,gzip);arrived(url,strip);}));
+  });
+  const r=await readWithStall(origin+groupUrl(asked),signal,CHUNK_STALL_MS,background?quietFetch:undefined,undefined,part=>frames.push(part)).finally(()=>Promise.allSettled(work));
+  if(!r.ok)throw responseError(r.status,r.bytes,'Waterfall strips unavailable');
+}
+const groups:StripGroups={
+  size:url=>{
+    const c=contexts.get(url);if(!store?.usable||!c||!STRIP_GROUP_CELLS)return 0;
+    const chunk=c.m.chunks[c.k];
+    if(c.m.times[chunk.first+chunk.count-1]>=c.m.end-PROVISIONAL_S)return 1;
+    return Math.max(1,Math.min(STRIP_GROUP_MAX,Math.floor(STRIP_GROUP_CELLS/(c.m.pairs.length*c.m.freq_mhz.length*c.m.strip_rows))));
+  },
+  same:(a,b)=>{const x=contexts.get(a),y=contexts.get(b);return !!x&&!!y&&x.m===y.m&&x.encoding===y.encoding;},
+  load:loadGroup};
 // 409 and 410 need a new table (the renewal below), not a retry of the same URL.
 const renewable=(e:unknown)=>e instanceof PlaybackRequestError&&e.renewable;
 // A 422 refusal (night template layout or channels) is final: no timed retry. Refresh
@@ -79,7 +115,7 @@ export const stripRetryable=(e:Error)=>!renewable(e)&&!refused(e);
 const loader=new StripLoader(cache,loadStrip,notify,{concurrency:STRIP_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
   pacing:{idleMs:STRIP_PREFETCH_IDLE_MS,bytesPerMinute:STRIP_PREFETCH_BYTES_PER_MINUTE},retryable:stripRetryable,activity:foregroundActivity,
   estimate:url=>{const c=contexts.get(url);return c?c.m.pairs.length*c.m.freq_mhz.length*c.m.chunks[c.k].count*cellBytes(c.m,c.encoding):0;},
-  origins:tunnels?{of:url=>tunnels.originFor(url),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
+  groups,origins:tunnels?{of:url=>tunnels.originFor(url),live:()=>tunnels.live(),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
     ok:origin=>tunnels.ok(origin)}:undefined});
 foregroundActivity.subscribe(()=>loader.pump());
 // Snapshot timings taken while strips download read low.

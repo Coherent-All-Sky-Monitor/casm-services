@@ -491,6 +491,57 @@ def test_validator_gives_304_409_and_410(native, store):
     assert get(client, oldest['url'], 'real').status_code == 410
 
 
+def group_url(m, chunks, encoding='amp'):
+    """Address of several strips of one table as one request, as the page builds it."""
+    split = urlsplit(chunks[0]['url'])
+    shared = [(k, v) for k, v in parse_qsl(split.query) if k not in ('bucket', 't0', 't1', 'v')]
+    parts = [('part', ','.join(dict(parse_qsl(urlsplit(c['url']).query))[k] for k in ('bucket', 't0', 't1', 'v'))) for c in chunks]
+    return f'{split.path}-group?' + urlencode([*shared, ('encoding', encoding), *parts])
+
+
+def frames(body):
+    """The gzip strips of a joined reply."""
+    out = []
+    while body:
+        size = int.from_bytes(body[:4], 'little')
+        out.append(body[4:4+size])
+        body = body[4+size:]
+    return out
+
+
+@pytest.mark.parametrize('encoding', ['amp', 'phase'])
+def test_a_joined_reply_holds_the_same_strips_in_the_order_asked(native, encoding):
+    client = native[0]
+    m = table(client)
+    chunks = m['chunks'][::-1][:3]
+    r = client.get(group_url(m, chunks, encoding))
+    assert r.status_code == 200 and r.headers['cache-control'] == 'no-store'
+    assert [gzip.decompress(f) for f in frames(r.content)] == [get(client, c['url'], encoding).content for c in chunks]
+
+
+def test_a_joined_request_is_checked_before_reads(native, monkeypatch):
+    client = native[0]
+    m = table(client)
+    url = group_url(m, m['chunks'][:1])
+    monkeypatch.setattr(movie.PlaybackStore, '_read_cube', lambda *a: pytest.fail('read'))
+    bare = url[:url.index('&part=')]
+    part = url[url.index('&part='):]
+    for bad in (bare, bare + '&part=1,2,3', bare + '&part=a,b,c,d', bare + part*(strips.GROUP_STRIPS+1),
+                url.replace('encoding=amp', 'encoding=hover')):
+        assert client.get(bad).status_code == 400, bad
+
+
+def test_a_strip_that_fails_in_a_joined_reply_gives_its_status_first_or_ends_the_reply(native, store):
+    client, playback, _, _, times = native
+    m = table(client)
+    oldest, newest = m['chunks'][0], m['chunks'][-1]
+    store.execute('DELETE FROM shards WHERE t0 <= ?', (times[oldest['count'] - 1],))
+    assert client.get(group_url(m, [oldest, newest])).status_code == 410
+    r = client.get(group_url(m, [newest, oldest]))
+    assert r.status_code == 200
+    assert [gzip.decompress(f) for f in frames(r.content)] == [get(client, newest['url'], 'amp').content]
+
+
 def test_strips_share_the_playback_reply_budget_and_one_read(native, monkeypatch):
     client, playback, _, _, _ = native
     m = table(client)

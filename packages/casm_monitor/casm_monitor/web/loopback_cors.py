@@ -24,7 +24,7 @@ from starlette.datastructures import Headers, MutableHeaders
 # the same id as the page's own origin.
 INSTANCE_ID = secrets.token_hex(16)
 IDENTITY_PATH = '/api/instance'
-PATHS = frozenset({IDENTITY_PATH, '/api/science/array/strip'})
+PATHS = frozenset({IDENTITY_PATH, '/api/science/array/strip', '/api/science/array/strip-group'})
 LOOPBACK_ORIGIN = re.compile(r'http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}')
 
 

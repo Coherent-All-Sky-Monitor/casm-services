@@ -732,19 +732,38 @@ into the caches, and the page keeps any it wants. A hidden tab starts nothing.
 A failure is never shown as the page's error. `STRIP_EARLY_PREFETCH=false`
 disables it.
 
-Reuse across reloads and days uses the browser's HTTP cache: strip replies are
-`Cache-Control: private, max-age=604800, immutable` with a weak ETag,
-`Vary: Accept-Encoding`, `Content-Length` and gzip. A reload, a reopened
-browser with the same profile and a later visit whose window has slid download
-only new strips (measured in [resources and storage](resources-and-storage.md#memory-and-bandwidth))
-when all of these hold: the same view (mode, reference, hours, band, quantity,
-scale, antenna set), the same strip family (the record above makes the page and
-the early download agree), the same set of live extra origins (the cache key
-holds the host name and port; a different set moves 50-81% of the strips to
-another origin, downloaded once more) and the browser has not evicted the entries. The newest
-part's strip changes with each new integration and is always downloaded.
-The HTTP cache is the browser's, shared with every site and evicted by the
-browser; the page adds no store of its own. Tables (no cache headers) and the
+Joined downloads. The page asks for several strips of one table in one
+`GET /api/science/array/strip-group`, so a slow link waits one round trip for
+all of them. The query holds the shared parameters once and `part=bucket,t0,t1,v`
+per strip (at most 16). The reply holds, per strip in the order asked, its gzip
+size (uint32, little endian) and its gzip bytes, sent as each strip is ready.
+One request holds strips of about 1,000,000 cells (`STRIP_GROUP_CELLS`), so a
+board block has many antennas or many parts per request. Strips of the newest
+2 h (`PROVISIONAL_S`), which set the first colours, are asked for one by one.
+If the first strip fails, the request fails with its status. A later failure
+ends the reply early. The page then asks for the strips that did not arrive one
+by one, which retries them or gives the reason. `STRIP_GROUP_CELLS=0` asks for
+every strip by itself.
+
+Reuse across reloads and days uses two places in the browser. Strips from joined
+replies go into the page's own store (`lib/stripStore.ts`, Cache API name
+`casm-monitor.strips`): their gzip bytes by strip URL, without the host name, so
+they serve whichever origin the page uses next. It holds at most 24,000 antenna
+strips (`STRIP_STORE_ANTENNAS`; 84 antennas at 24 h are 6,700 per quantity, at
+5-20 kB each) and drops the ones stored first. Strips asked for one by one stay
+in the HTTP cache: their replies are `Cache-Control: private, max-age=604800,
+immutable` with a weak ETag, `Vary: Accept-Encoding`, `Content-Length` and gzip.
+Browsers offer the Cache API at `localhost` and `127.0.0.1`. Without it, or
+without `DecompressionStream`, every strip is asked for by itself and only the
+HTTP cache is used. A reload, a reopened browser with the same profile and a
+later visit whose window has slid download only new strips (measured in
+[resources and storage](resources-and-storage.md#memory-and-bandwidth)) when the
+view is the same (mode, reference, hours, band, quantity, scale, antenna set),
+the strip family is the same (the record above makes the page and the early
+download agree) and the browser has not evicted the entries. The HTTP cache key
+holds the host name and port, so for those strips the set of live extra origins
+must be the same too. The newest part's strip changes with each new integration
+and is always downloaded. Tables (no cache headers) and the
 snapshot (`no-cache`) are read again. A 409 or 410 renews the table (0, 1, 3 and
 8 s). Other failures retry as playback chunks do within one request; a strip
 that still fails is tried again after 5, 15, 30 s and then every 60 s
@@ -795,14 +814,15 @@ answers.
 
 Only strip downloads (foreground and prefetch) use the extra ports. Tables,
 the snapshot, hover strips and every other request stay on the page's origin.
-Each strip URL goes to the origin with the highest rendezvous (highest random
+A joined request goes to the origin with the most free connections. A strip
+asked for by itself goes to the origin with the highest rendezvous (highest random
 weight) hash of its path and query among the page's origin and the live ports.
-A strip keeps its origin while the live set is unchanged, so the HTTP cache
+Such a strip keeps its origin while the live set is unchanged, so the HTTP cache
 (keyed by full URL) hits on reload. A port that joins or leaves moves only the
 strips that hash to it. The strip cache, coverage and URLs are
 origin-independent. At most 3 strips run at a time per extra port
 (`STRIP_EXTRA_CONCURRENCY`), 5 on the page's origin and 10 in all
-(`STRIP_TOTAL_CONCURRENCY`). Prefetch keeps its one
+(`STRIP_TOTAL_CONCURRENCY`); a joined request counts as one. Prefetch keeps its one
 background connection, idle time and byte cap across all origins. Each origin
 takes its strips in the page's order, so panels on screen still load first. A
 strip that fails on an extra port with a readable retryable status (408, 429 or

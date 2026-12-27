@@ -76,8 +76,10 @@ export const HEADER_WAIT_MS=180000;
  * for `stallMs`: a slow link that keeps delivering never times out, a silent
  * one does. Before them, allow `headerMs`. The race also releases callers when
  * a transport ignores abort. */
-/** `wire` is the reply's Content-Length (compressed size), else the body size. */
-export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:number,fetcher:typeof fetch=fetch,headerMs=HEADER_WAIT_MS):Promise<{status:number;ok:boolean;bytes:ArrayBuffer;wire:number}>{
+/** `wire` is the reply's Content-Length (compressed size), else the body size.
+ * With `sink`, the body of a successful reply goes there part by part as it
+ * arrives, and `bytes` is empty. */
+export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:number,fetcher:typeof fetch=fetch,headerMs=HEADER_WAIT_MS,sink?:(part:Uint8Array)=>void):Promise<{status:number;ok:boolean;bytes:ArrayBuffer;wire:number}>{
   return new Promise((resolve,reject)=>{
     const controller=new AbortController();
     let settled=false,timer:ReturnType<typeof setTimeout>|undefined;
@@ -93,11 +95,12 @@ export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:nu
     (async()=>{
       const response=await fetcher(url,{signal:controller.signal});arm();
       const parts:Uint8Array[]=[];let size=0;
+      const take=(part:Uint8Array)=>{size+=part.byteLength;if(sink&&response.ok)sink(part);else parts.push(part);};
       if(response.body){
         const reader=response.body.getReader();
-        for(;;){const {done,value}=await reader.read();if(settled)return;if(done)break;parts.push(value);size+=value.byteLength;arm();}
-      }else{const whole=new Uint8Array(await response.arrayBuffer());parts.push(whole);size=whole.byteLength;}
-      const out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.byteLength;}
+        for(;;){const {done,value}=await reader.read();if(settled)return;if(done)break;take(value);arm();}
+      }else take(new Uint8Array(await response.arrayBuffer()));
+      const out=new Uint8Array(parts.reduce((n,p)=>n+p.byteLength,0));let offset=0;for(const p of parts){out.set(p,offset);offset+=p.byteLength;}
       finish(null,{status:response.status,ok:response.ok,bytes:out.buffer,wire:Number(response.headers?.get('content-length'))||size});
     })().catch(e=>finish(e instanceof TypeError?new PlaybackRequestError('Connection to the monitor was interrupted'):e));
   });

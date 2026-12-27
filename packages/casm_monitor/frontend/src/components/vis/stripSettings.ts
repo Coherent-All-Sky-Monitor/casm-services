@@ -75,6 +75,17 @@ export const STRIP_CONCURRENCY=5;
  * origin. */
 export const STRIP_LOOPBACK_NAMES=['localhost','127.0.0.1'];
 export const STRIP_NAME_CONCURRENCY=5;
+/** Joined strip downloads (stripGroups.ts): one request holds strips of about
+ * this many cells (0.4 MB of amplitude), at most STRIP_GROUP_MAX, so a slow
+ * link waits fewer round trips; 0 asks for every strip by itself. The newest
+ * PROVISIONAL_S, which set the first colours, always come one by one. */
+export const STRIP_GROUP_CELLS=1_000_000;
+export const STRIP_GROUP_MAX=16;
+/** Strips the browser keeps across reloads (stripStore.ts): the Cache API name
+ * and at most this many antenna strips (5-20 kB each; 84 antennas at 24 h are
+ * 6,700). Joined downloads need this store. */
+export const STRIP_STORE='casm-monitor.strips';
+export const STRIP_STORE_ANTENNAS=24_000;
 /** Extra local ports a page at 127.0.0.1 or localhost tries for strip downloads
  * (scripts/casm-monitor-tunnels forwards them to the server over separate SSH
  * connections). A port is used only when it reaches the page's own server. */

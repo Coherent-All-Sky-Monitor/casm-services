@@ -144,7 +144,9 @@ view's first load on a slow link fetches the panels on screen first: their
 antennas' strips for every part, then the other antennas' (two strips per
 part, all channels). The choice (all antennas, or which first group) is kept in
 localStorage per view for 7 days and followed by later loads and the early
-download, so they ask for the URLs already in the HTTP cache. A page at `127.0.0.1` or `localhost`
+download, so they ask for the URLs this browser already holds. Strips older than
+2 h come several to a request (`src/lib/stripGroups.ts`) and are kept by the
+page in the Cache API (`src/lib/stripStore.ts`). A page at `127.0.0.1` or `localhost`
 downloads strips under both names (`STRIP_LOOPBACK_NAMES`, 5 at a time each):
 browsers allow six connections per host name, and one tunnel carries both. It
 also downloads strips through extra SSH tunnels on local ports 18062-18065 when
@@ -156,8 +158,8 @@ snapshot, tables, strips) under the prefetch pacing, and refreshes them only
 while the tab had input within 30 min. Prefetch yields to every page's requests:
 `src/lib/foregroundActivity.ts` counts each `fetch()` until its body ends
 (resource timing) and every finished image or script; prefetch reads use
-`quietFetch`. Strips persist across reloads in the browser's HTTP cache
-(immutable replies). A hidden
+`quietFetch`. Strips persist across reloads in the page's own store (joined
+requests) or the browser's HTTP cache (single, immutable replies). A hidden
 tab starts no strip download; failed strips are tried again after 5, 15, 30 and
 then every 60 s, and at once for a new table, a shown tab or a restored network.
 Settings are in `components/vis/stripSettings.ts` and take effect after

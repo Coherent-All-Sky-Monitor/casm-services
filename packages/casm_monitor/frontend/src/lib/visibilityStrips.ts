@@ -454,12 +454,21 @@ export type Activity={busy:()=>boolean;last:()=>number};
 /** Waits before a failed strip is tried again (ms); the last one repeats. */
 export const STRIP_RETRY_MS=[5_000,15_000,30_000,60_000];
 
-/** Where strips download (extra tunnels): '' is the page's own origin. `of`
- * picks a URL's origin; `limit` is an extra origin's foreground concurrency and
+/** Joined downloads: one request for several strips. `size` is how many strips
+ * the request that starts with `url` may hold, `same` whether two strips can
+ * share one (0 and false until joining works in this browser). `load` hands
+ * each strip to `arrived` as it comes and settles when the request ends; the
+ * strips it did not bring are asked for one by one. */
+export type StripGroups={size:(url:string)=>number;same:(a:string,b:string)=>boolean;
+  load:(urls:string[],signal:AbortSignal,background:boolean,origin:string,arrived:(url:string,strip:Strip)=>void)=>Promise<void>};
+
+/** Where strips download (the page's other loopback name, extra tunnels): '' is
+ * the page's own origin. `of` picks a URL's origin, `live` lists the extra ones
+ * (a joined request takes the one with the most free connections); `limit` is an extra origin's foreground concurrency and
  * `total` the foreground concurrency over all origins; `fault` records a failed
  * download on an extra origin and returns true when the strip should be tried
  * on the page's origin at once; `ok` records a success there. */
-export type StripOrigins={of:(url:string)=>string;limit:(origin:string)=>number;total:number;fault:(origin:string,error:Error)=>boolean;ok:(origin:string)=>void};
+export type StripOrigins={of:(url:string)=>string;live?:()=>string[];limit:(origin:string)=>number;total:number;fault:(origin:string,error:Error)=>boolean;ok:(origin:string)=>void};
 
 /** Concurrency-limited strip downloads: foreground first, then at most one
  * background prefetch. A hidden tab starts no download; requests already
@@ -473,19 +482,24 @@ export type StripOrigins={of:(url:string)=>string;limit:(origin:string)=>number;
  * foreground limit (`concurrency` for the page's origin) in the same priority
  * order, under one total; the background connection, pacing and byte cap stay
  * global. A strip whose extra origin fails goes back to the page's origin at
- * once when `origins.fault` says so. */
+ * once when `origins.fault` says so. With `groups`, neighbours in the order that
+ * can share a request do; concurrency then counts requests, not strips. */
+type StripRequest={controller:AbortController;background:boolean;origin:string;urls:Set<string>};
 export class StripLoader {
-  private pending=new Map<string,{controller:AbortController;background:boolean;origin:string}>();
+  /** Every strip on its way and the request that brings it. */
+  private pending=new Map<string,StripRequest>();
   private foreground:string[]=[];private background:string[]=[];
   /** Failures: attempts so far and the earliest retry (ms clock; Infinity: none). */
   private failed=new Map<string,{error:Error;attempts:number;at:number}>();
   /** Strips sent back to the page's origin after a fault elsewhere; at most the wanted strips. */
   private home=new Set<string>();
+  /** Strips a joined request did not bring: asked for by themselves. */
+  private alone=new Set<string>();
   private busy=false;private stopped=false;private lastForeground=-Infinity;private reads=0;private cap=Infinity;
   private spent:{at:number;bytes:number}[]=[];private wake:number|null=null;
   constructor(private cache:StripCache,private load:(url:string,signal:AbortSignal,background:boolean,origin:string)=>Promise<Strip>,private changed:(url:string)=>void,
     private options:{concurrency:number;prefetch:boolean;hidden:()=>boolean;estimate:(url:string)=>number;keep:()=>Set<string>;
-      pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins}){}
+      pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins;groups?:StripGroups}){}
   private now(){return this.options.pacing?.now?.()??Date.now();}
   private originOf(url:string){return this.home.has(url)?'':this.options.origins?.of(url)??'';}
   private limit(origin:string){return origin?this.options.origins?.limit(origin)??0:this.options.concurrency;}
@@ -494,9 +508,9 @@ export class StripLoader {
   plan(foreground:string[],background:string[],abort=true){
     this.foreground=foreground;this.background=background;
     const wanted=new Set([...foreground,...background]);
-    if(abort)for(const [url,p] of this.pending)if(!wanted.has(url))p.controller.abort();
+    if(abort)for(const p of this.requests)if(![...p.urls].some(u=>wanted.has(u)))p.controller.abort();
     for(const url of this.failed.keys())if(!wanted.has(url))this.failed.delete(url);
-    for(const url of this.home)if(!wanted.has(url))this.home.delete(url);
+    for(const set of [this.home,this.alone])for(const url of set)if(!wanted.has(url))set.delete(url);
     for(const url of foreground){const p=this.pending.get(url);if(p)p.background=false;}
     this.pump();
   }
@@ -504,11 +518,12 @@ export class StripLoader {
    * again where `origins.of` now sends them. */
   leave(origin:string){
     if(!origin)return;
-    for(const [url,p] of this.pending)if(p.origin===origin){p.controller.abort();this.pending.delete(url);}
+    for(const p of this.requests)if(p.origin===origin){p.controller.abort();for(const url of p.urls)this.pending.delete(url);}
     this.pump();this.changed('');
   }
-  /** Running requests per origin (tests). */
-  activeOn(origin:string){return [...this.pending.values()].filter(p=>p.origin===origin).length;}
+  private get requests(){return [...new Set(this.pending.values())];}
+  /** Running requests per origin. */
+  activeOn(origin:string){return this.requests.filter(p=>p.origin===origin).length;}
   /** Most foreground strips at once over all origins (All pairs: MATRIX_CONCURRENCY);
    * running ones over a lowered cap complete. */
   setCap(cap:number){if(cap!==this.cap){this.cap=cap;this.pump();}}
@@ -528,10 +543,10 @@ export class StripLoader {
     this.pump();
   }
   stop(){this.stopped=true;for(const p of this.pending.values())p.controller.abort();this.pending.clear();}
-  get active(){return this.pending.size;}
+  get active(){return this.requests.length;}
   /** Background strips and tracked prefetch reads running now. */
-  get backgroundActive(){return [...this.pending.values()].filter(p=>p.background).length+this.reads;}
-  private get foregroundActive(){return [...this.pending.values()].filter(p=>!p.background).length;}
+  get backgroundActive(){return this.requests.filter(p=>p.background).length+this.reads;}
+  private get foregroundActive(){return this.requests.filter(p=>!p.background).length;}
   /** Prefetch wire bytes over the last minute. */
   get recentPrefetchBytes(){const since=this.now()-60_000;this.spent=this.spent.filter(e=>e.at>since);return this.spent.reduce((a,e)=>a+e.bytes,0);}
   /** Prefetch bytes read outside strips (tables, snapshot) count against the cap. */
@@ -541,25 +556,48 @@ export class StripLoader {
     this.reads++;
     return read.finally(()=>{this.reads--;if(!this.stopped){this.changed('');this.pump();}});
   }
-  private start(url:string,background:boolean,origin:string){
-    const controller=new AbortController();this.pending.set(url,{controller,background,origin});
-    void this.load(url,controller.signal,background,origin).then(strip=>{
-      if(controller.signal.aborted)return;
+  private start(urls:string[],background:boolean,origin:string){
+    const controller=new AbortController(),request:StripRequest={controller,background,origin,urls:new Set(urls)},groups=this.options.groups;
+    for(const url of urls)this.pending.set(url,request);
+    const release=(url:string)=>{request.urls.delete(url);if(this.pending.get(url)===request)this.pending.delete(url);};
+    const arrived=(url:string,strip:Strip)=>{
+      if(controller.signal.aborted||!request.urls.has(url))return;
       if(origin)this.options.origins?.ok(origin);
-      if(this.pending.get(url)?.background)this.spend(strip.wire??strip.bytes);
-      this.failed.delete(url);this.home.delete(url);this.cache.put(url,strip,this.options.keep());
-    }).catch(e=>{
-      if(controller.signal.aborted)return;
+      if(request.background)this.spend(strip.wire??strip.bytes);
+      this.failed.delete(url);this.home.delete(url);this.alone.delete(url);this.cache.put(url,strip,this.options.keep());
+      // No longer on its way: a new plan must not cut the reply that brought it.
+      release(url);this.changed(url);
+    };
+    const joined=groups&&this.joinable(urls[0]);
+    const read=joined?groups.load(urls,controller.signal,background,origin,arrived)
+      :this.load(urls[0],controller.signal,background,origin).then(strip=>arrived(urls[0],strip));
+    void read.then(()=>{if(request.urls.size)throw new Error('Waterfall strips missing from a joined reply');}).catch(e=>{
+      const missing=[...request.urls];
+      if(controller.signal.aborted||!missing.length)return;
       // A transport failure on an extra origin: the page's origin next, at once.
-      if(origin&&this.options.origins?.fault(origin,e as Error)){this.home.add(url);return;}
-      const error=e as Error,attempts=(this.failed.get(url)?.attempts??0)+1;
+      if(origin&&this.options.origins?.fault(origin,e as Error)){for(const u of missing){this.home.add(u);if(joined)this.alone.add(u);}return;}
+      if(joined){for(const u of missing)this.alone.add(u);return;}
+      const url=urls[0],error=e as Error,attempts=(this.failed.get(url)?.attempts??0)+1;
       const at=this.options.retryable?.(error)??true?this.now()+STRIP_RETRY_MS[Math.min(attempts,STRIP_RETRY_MS.length)-1]:Infinity;
       this.failed.set(url,{error,attempts,at});
     }).finally(()=>{
-        const own=this.pending.get(url);
-        if(own?.controller===controller){this.pending.delete(url);if(!own.background)this.lastForeground=this.now();}
-        if(!this.stopped){this.changed(url);this.pump();}
+        for(const url of [...request.urls])release(url);
+        if(!request.background)this.lastForeground=this.now();
+        if(!this.stopped){this.changed(urls[0]);this.pump();}
       });
+  }
+  private joinable(url:string){return !!this.options.groups?.size(url)&&!this.alone.has(url);}
+  /** The strips to ask for with `list[from]`: the next open ones that can share its request. */
+  private group(list:string[],from:number,now:number){
+    const first=list[from],out=[first],groups=this.options.groups;
+    if(!groups||!this.joinable(first))return out;
+    const size=groups.size(first);
+    for(let i=from+1;i<list.length&&out.length<size;i++){
+      const url=list[i];if(!this.open(url,now))continue;
+      if(!this.joinable(url)||!groups.same(first,url))break;
+      out.push(url);
+    }
+    return out;
   }
   /** Pump and notify again at `at` (ms clock), once. */
   private later(at:number){
@@ -597,21 +635,17 @@ export class StripLoader {
     if(this.stopped)return;
     const now=this.now();
     if(!this.options.hidden()){
-      if(!this.options.origins)for(const url of this.foreground){
-        if(this.foregroundActive>=Math.min(this.options.concurrency,this.cap))break;
-        if(this.open(url,now))this.start(url,false,'');
-      }else{
-        // Each origin takes the first open strips assigned to it, in priority order, up to the total.
-        const active=new Map<string,number>();
-        let total=0;
-        for(const p of this.pending.values())if(!p.background){active.set(p.origin,(active.get(p.origin)??0)+1);total++;}
-        for(const url of this.foreground){
-          if(total>=Math.min(this.options.origins.total,this.cap))break;
-          if(!this.open(url,now))continue;
-          const origin=this.originOf(url),n=active.get(origin)??0;
-          if(n>=this.limit(origin))continue;
-          active.set(origin,n+1);total++;this.start(url,false,origin);
-        }
+      // Each origin takes the first open strips assigned to it, in priority order, up to the total.
+      const {origins,concurrency}=this.options,active=new Map<string,number>(),most=Math.min(origins?.total??concurrency,this.cap);
+      const room=(origin:string)=>this.limit(origin)-(active.get(origin)??0);
+      let total=0;
+      for(const p of this.requests)if(!p.background){active.set(p.origin,(active.get(p.origin)??0)+1);total++;}
+      for(let i=0;i<this.foreground.length&&total<most;i++){
+        const url=this.foreground[i];
+        if(!this.open(url,now))continue;
+        const origin=this.joinable(url)?['',...origins?.live?.()??[]].reduce((a,b)=>room(b)>room(a)?b:a):this.originOf(url);
+        if(room(origin)<=0)continue;
+        active.set(origin,(active.get(origin)??0)+1);total++;this.start(this.group(this.foreground,i,now),false,origin);
       }
     }
     // Next retry of a failure still wanted.
@@ -622,9 +656,11 @@ export class StripLoader {
     // Paused: no new prefetch starts; one already running completes.
     const at=this.prefetchAt(now);
     if(at>now){if(at<Infinity)this.later(at);return;}
-    const next=this.background.find(u=>this.open(u,now));
-    if(!next||this.cache.bytes+this.options.estimate(next)>this.cache.limit)return;
-    this.start(next,true,this.originOf(next));
+    const next=this.background.findIndex(u=>this.open(u,now));
+    if(next<0)return;
+    const urls=this.group(this.background,next,now);
+    while(urls.length&&this.cache.bytes+urls.reduce((n,u)=>n+this.options.estimate(u),0)>this.cache.limit)urls.pop();
+    if(urls.length)this.start(urls,true,this.joinable(urls[0])?'':this.originOf(urls[0]));
   }
 }
 

@@ -45,12 +45,15 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import Future
-from dataclasses import replace
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from functools import partial
+from typing import Annotated
 
 import anyio
 import numpy as np
-from fastapi import HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from .. import vis_ops
 from ..collectors.vis import DT_S, STREAM_FULL
@@ -116,6 +119,8 @@ STRIP_THREADS = 4
 # Cube reads started by strip requests at once. A request waiting for a read
 # already in flight holds no slot; packing has its own two slots (ENCODE_SLOTS).
 STRIP_READS = 2
+# Strips one joined reply may hold (/array/strip-group).
+GROUP_STRIPS = 16
 
 # Log codes (formats 2 and 3): 0 missing (non-finite), 1 exact zero, else 2 +
 # round((dB - CODE_ORIGIN_DB) / step) with dB = factor*log10|x|; signed encodings
@@ -531,6 +536,48 @@ class StripManifests:
                     codes=dict(phase_missing=PHASE_MISSING, phase_missing8=PHASE_MISSING8), **extra)
 
 
+@dataclass
+class StripQuery:
+    """Query parameters every strip of one table and quantity shares."""
+    inputs: str = ''
+    mode: str = 'cross'
+    reference_input: int | None = None
+    reference: str = 'raw'
+    resolution: str = 'full'
+    fmin: float = 390.625
+    fmax: float = 484.375
+    encoding: str = ''
+    format: int = 0
+    night: str | None = None
+    night_estimator: str | None = None
+    delay_model: str | None = None
+    delay_window: str | None = None
+    delay_digest: str | None = None
+
+    def spec(self, bucket, t0, t1, v):
+        if bucket is None or t0 is None or t1 is None or self.format not in FORMATS:
+            raise HTTPException(400, 'This waterfall strip address is from an older page; reload the page')
+        return parse_chunk(bucket=bucket, t0=t0, t1=t1, inputs=self.inputs, mode=self.mode, reference_input=self.reference_input,
+                           reference=self.reference, resolution=self.resolution, fmin=self.fmin, fmax=self.fmax, v=v,
+                           night=self.night, night_estimator=self.night_estimator, delay_model=self.delay_model,
+                           delay_window=self.delay_window, delay_digest=self.delay_digest)
+
+
+def group_specs(query, parts):
+    """Strips of a joined request; each part is ``bucket,t0,t1,v``."""
+    if not 1 <= len(parts) <= GROUP_STRIPS:
+        raise HTTPException(400, f'Ask for 1 to {GROUP_STRIPS} strips at once')
+    specs = []
+    for part in parts:
+        try:
+            bucket, t0, t1, v = part.split(',')
+            address = int(bucket), float(t0), float(t1), v
+        except ValueError:
+            raise HTTPException(400, 'Invalid strip in a joined request') from None
+        specs.append(query.spec(*address))
+    return specs
+
+
 def register_routes(router, playback):
     path = f'{router.prefix}/array/strip'
     manifests = StripManifests(playback, path)
@@ -569,45 +616,70 @@ def register_routes(router, playback):
         return await in_thread(partial(table, request, inputs, mode, reference_input, reference, hours, end, fmin, fmax,
                                        night, night_inputs, night_estimator, delay_model, delay_inputs))
 
-    @router.get('/array/strip')
-    async def strip(request: Request, bucket: int | None = None, t0: float | None = None, t1: float | None = None,
-                    inputs: str = '', mode: str = 'cross', reference_input: int | None = None, reference: str = 'raw',
-                    resolution: str = 'full', fmin: float = 390.625, fmax: float = 484.375, v: str = '',
-                    encoding: str = '', pair: int | None = None, view: str = '', format: int = 0, night: str | None = None,
-                    night_estimator: str | None = None, delay_model: str | None = None, delay_window: str | None = None,
-                    delay_digest: str | None = None):
-        return await in_thread(partial(strip_reply, request, bucket, t0, t1, inputs, mode, reference_input, reference,
-                                       resolution, fmin, fmax, v, encoding, pair, view, format, night, night_estimator,
-                                       delay_model, delay_window, delay_digest))
+    def packer(q, pair=None, view=''):
+        exact = q.reference != 'raw' or q.night is not None
+        hover = partial(exact_hover_values, playback) if q.encoding == 'hover' and exact else None
+        return partial(pack_strip, encoding=q.encoding, fmt=q.format, pair=pair, view=view or None, hover=hover)
 
-    def strip_reply(request, bucket, t0, t1, inputs, mode, reference_input, reference, resolution, fmin, fmax, v,
-                    encoding, pair, view, format, night=None, night_estimator=None, delay_model=None, delay_window=None,
-                    delay_digest=None):
-        if bucket is None or t0 is None or t1 is None or format not in FORMATS:
-            raise HTTPException(400, 'This waterfall strip address is from an older page; reload the page')
-        spec = parse_chunk(bucket=bucket, t0=t0, t1=t1, inputs=inputs, mode=mode, reference_input=reference_input,
-                           reference=reference, resolution=resolution, fmin=fmin, fmax=fmax, v=v, night=night,
-                           night_estimator=night_estimator, delay_model=delay_model, delay_window=delay_window,
-                           delay_digest=delay_digest)
-        name = check_strip(spec, encoding, format, pair, view)
-        etag = f'W/"{spec.v}-{name}"'
+    @contextmanager
+    def renewing():
+        # A strip refused as changed or gone: tables are asked for again.
         try:
+            yield
+        except HTTPException as exc:
+            if exc.status_code in (409, 410):
+                manifests.renew()
+            raise
+
+    @router.get('/array/strip')
+    async def strip(request: Request, q: Annotated[StripQuery, Depends()], bucket: int | None = None, t0: float | None = None,
+                    t1: float | None = None, v: str = '', pair: int | None = None, view: str = ''):
+        return await in_thread(partial(strip_reply, request, q, bucket, t0, t1, v, pair, view))
+
+    def strip_reply(request, q, bucket, t0, t1, v, pair, view):
+        spec = q.spec(bucket, t0, t1, v)
+        name = check_strip(spec, q.encoding, q.format, pair, view)
+        etag = f'W/"{spec.v}-{name}"'
+        with renewing():
             if etag_matches(request, etag):
                 # Same conditions as a full reply: content held, or source unchanged.
                 if not playback.cached(spec, name, False):
                     playback.chunk_rows(spec)
                 return not_modified(etag)
-            exact = spec.reference != 'raw' or spec.night is not None
-            hover = partial(exact_hover_values, playback) if encoding == 'hover' and exact else None
-            packer = partial(pack_strip, encoding=encoding, fmt=format, pair=pair, view=view or None, hover=hover)
+            work = dict(packer=packer(q, pair, view), slots=reads)
             if accepts_gzip(request):
-                return movie_response(playback.wire(spec, name, False, packer=packer, slots=reads, level=STRIP_GZIP_LEVEL), request, compressed=True,
+                return movie_response(playback.wire(spec, name, False, level=STRIP_GZIP_LEVEL, **work), request, compressed=True,
                                       cache_control=IMMUTABLE, etag=etag)
-            return movie_response(playback.batch(spec, name, False, packer=packer, slots=reads), request,
-                                  cache_control=IMMUTABLE, etag=etag)
-        except HTTPException as exc:
-            if exc.status_code in (409, 410):
-                manifests.renew()
-            raise
+            return movie_response(playback.batch(spec, name, False, **work), request, cache_control=IMMUTABLE, etag=etag)
+
+    @router.get('/array/strip-group')
+    async def strip_group(q: Annotated[StripQuery, Depends()], part: Annotated[list[str], Query()] = []):
+        """Several strips of one table in one reply, in the order asked: for each
+        its gzip size (uint32, little endian) and its gzip bytes, as
+        ``/array/strip`` sends them. Strips are sent as they are ready, and each
+        takes its own turn for a strip thread. A strip that fails after the first
+        ends the reply: the page asks for the missing ones by themselves, which
+        gives the reason."""
+        specs = group_specs(q, part)
+        names = [check_strip(spec, q.encoding, q.format, None, '') for spec in specs]
+
+        def packed(spec, name):
+            with renewing():
+                data = playback.wire(spec, name, False, packer=packer(q), slots=reads, level=STRIP_GZIP_LEVEL)
+            return len(data).to_bytes(4, 'little') + data
+
+        first = await in_thread(partial(packed, specs[0], names[0]))
+
+        async def body():
+            yield first
+            for spec, name in zip(specs[1:], names[1:]):
+                try:
+                    data = await in_thread(partial(packed, spec, name))
+                except HTTPException:
+                    return
+                yield data
+
+        # The page keeps the strips in its own store, one by one.
+        return StreamingResponse(body(), media_type='application/octet-stream', headers={'Cache-Control': 'no-store'})
 
     return manifests
