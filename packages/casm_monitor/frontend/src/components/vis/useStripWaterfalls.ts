@@ -637,6 +637,9 @@ async function readEarlySnapshot(url:string,maxAgeMs=0){
   },maxAgeMs,false);
 }
 
+/** Whether a strip download runs. */
+export const stripsLoading=()=>loader.active>0;
+
 /** Re-render `f` whenever strip work changes (strips, tables, the end of a pacing wait). */
 export function onStripChange(f:()=>void){listeners.add(f);return()=>{listeners.delete(f);};}
 /** Snapshot prefetch failures by URL (ms clock); tried again a minute later. */
@@ -651,7 +654,7 @@ export function prefetchSnapshot(url:string,maxAgeMs:number,paced=true){
   const now=Date.now(),held=readCache.peek(url),failed=snapshotFailures.get(url);
   if(held&&now-held.at<maxAgeMs||failed!==undefined&&now-failed<SNAPSHOT_RETRY_MS||readCache.reading(url)||hidden())return;
   if(paced?!loader.prefetchReady():loader.active>0)return;
-  void loader.track(readEarlySnapshot(url,maxAgeMs)).then(()=>{snapshotFailures.delete(url);},()=>{
+  return loader.track(readEarlySnapshot(url,maxAgeMs)).then(()=>{snapshotFailures.delete(url);},()=>{
     snapshotFailures.set(url,Date.now());while(snapshotFailures.size>16)snapshotFailures.delete(snapshotFailures.keys().next().value!);});
 }
 

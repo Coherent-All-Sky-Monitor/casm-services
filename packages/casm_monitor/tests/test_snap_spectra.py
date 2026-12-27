@@ -536,6 +536,96 @@ def test_saved_integration_time_uses_each_rows_accumulator_metadata(fixture):
     assert module.integration_seconds({'acc_len':32768,'fs_hz':None}) is None
 
 
+def unpack_steps(response):
+    """The browser's decoder (lib/snapSteps.ts)."""
+    assert response.status_code == 200, response.text[:200]
+    size = struct.unpack('<I', response.content[:4])[0]
+    header = json.loads(response.content[4:4+size])
+    assert (header['version'], header['encoding']) == (2, 'steps8') and not (4 + size) % 4
+    body = np.frombuffer(response.content, np.uint8, offset=4+size)
+    escapes, small = body[:2*header['escapes']].view('<u2'), body[2*header['escapes']:].astype(int)
+    small[small == 255] = escapes
+    codes = np.cumsum(((small >> 1) ^ -(small & 1)).reshape(header['shape']), axis=-1) & 0xffff
+    return header, np.where(codes == 0, np.nan, (codes - 0x8000)*header['step_db'])
+
+
+def test_stepped_frames_keep_every_channel_missing_values_and_board_times(fixture):
+    client, store, shards, settings = fixture
+    values = 10**np.random.default_rng(3).uniform(-9, 3, size=(12, 4096))
+    values[6, :4] = [0, np.nan, -1, np.inf]
+    first, second = save(shards, NOW-1000, values), save(shards, NOW-100, values*10, epoch='e2')
+    bad = save(shards, NOW-50)
+    store.execute('UPDATE shards SET path=? WHERE id=?', (str(settings.store_root/'gone.zarr'), bad['id']))
+    path = '/api/snap-workspace/spectra-playback-frames'
+    params = {'frames': f'{first["id"]};{second["id"]};{bad["id"]}', 'inputs': f'{IP}/6,{IP}/2'}
+    response = client.get(path, params={**params, 'steps': True})
+    header, data = unpack_steps(response)
+    assert header['inputs'] == [f'{IP}/6', f'{IP}/2'] and [f['ids'] for f in header['frames']] == [[r['id']] for r in (first, second, bad)]
+    exact = np.stack([module.power_db(values[[6, 2]]), module.power_db(values[[6, 2]]*10), np.full((2, 4096), np.nan)])
+    assert np.array_equal(np.isnan(data), np.isnan(exact)) and np.isnan(data[0, 0, :4]).all()
+    assert np.nanmax(np.abs(data - exact)) <= header['step_db']/2 + 1e-9
+    # Counts are listed for the inputs that have any.
+    assert header['frames'][0]['boards'][0]['zero_channels'] == {'6': 1} and header['frames'][0]['boards'][0]['invalid_channels'] == {'6': 3}
+    # The rest of a board's description is that of the plain reply.
+    plain, _ = unpack_playback(client.get(path, params=params))
+    for a, b in zip(header['frames'], plain['frames']):
+        for x, y in zip(a['boards'], b['boards']):
+            assert {k: v for k, v in x.items() if 'channels' not in k} == {k: v for k, v in y.items() if 'channels' not in k}
+    raw = client.get(path, params={**params, 'steps': True}, headers={'accept-encoding': 'identity'})
+    assert 'content-encoding' not in raw.headers and raw.content == response.content
+    assert response.headers['content-encoding'] == 'gzip'
+
+
+def test_the_axes_come_apart_from_the_list_of_reads(fixture, monkeypatch):
+    from datetime import datetime, timezone
+    from casm_monitor.web import local_array
+    client, store, shards, settings = fixture
+    day = datetime.fromtimestamp(NOW, timezone.utc).date().isoformat()
+    values = 10**np.random.default_rng(4).uniform(-9, 3, size=(12, 4096))
+    values[3] = 0
+    save(shards, NOW-1000, values)
+    save(shards, NOW-500, values*3)
+    save(shards, NOW-400, values*1e9, ip='not-configured')
+    path, limits = '/api/snap-workspace/spectra-playback', '/api/snap-workspace/spectra-playback-limits'
+    whole = client.get(path, params={'day': day}).json()
+    loads, rows = [], local_array.local_rows
+    monkeypatch.setattr(local_array, 'local_rows', lambda *a, **k: loads.append(1) or rows(*a, **k))
+    fast = client.get(path, params={'day': day, 'limits': False}).json()
+    assert not loads, 'The list must not wait for any array'
+    assert fast['snapshots'] == whole['snapshots'] and 'limits_db' not in fast
+    assert len(fast['freq_mhz']) == 4096 and fast['freq_mhz'][0] == 500
+    asked = {'start': fast['start'], 'end': fast['end']}
+    out = client.get(limits, params=asked).json()
+    assert out['limits_db'].keys() == whole['limits_db'].keys() and f'{IP}/3' not in out['limits_db']
+    for key, held in whole['limits_db'].items():
+        assert out['limits_db'][key] == pytest.approx(held)
+    # Only the new read is loaded the next time.
+    loads.clear()
+    save(shards, NOW-300, values*9)
+    grown = client.get(limits, params=asked).json()
+    assert len(loads) == 1 and grown['limits_db'][f'{IP}/6'][1] > out['limits_db'][f'{IP}/6'][1]
+    lost = save(shards, NOW-200)
+    store.execute('UPDATE shards SET path=? WHERE id=?', (str(settings.store_root/'gone.zarr'), lost['id']))
+    assert client.get(limits, params=asked).json() == {**grown, 'unavailable_ids': [lost['id']]}
+    assert client.get(limits, params={'start': 0, 'end': 10}).json()['limits_db'] == {}
+    for start, end in ((5, 1), ('nan', 1), (0, 'inf')):
+        assert client.get(limits, params={'start': start, 'end': end}).status_code == 400
+
+
+def test_a_week_of_every_board_fits_in_one_playback(fixture, monkeypatch):
+    """Twelve boards every 15 minutes are more reads than the former limit of 4096."""
+    from datetime import datetime, timezone
+    client, _, shards, _ = fixture
+    assert module.PLAYBACK_MAX_READS >= 7*96*12
+    save(shards, NOW-1000)
+    save(shards, NOW-500)
+    monkeypatch.setattr(module, 'PLAYBACK_MAX_READS', 1)
+    day = datetime.fromtimestamp(NOW, timezone.utc).date().isoformat()
+    refused = client.get('/api/snap-workspace/spectra-playback', params={'day': day, 'limits': False})
+    assert refused.status_code == 400 and 'exceeds 1 board reads' in refused.json()['detail']
+    assert client.get('/api/snap-workspace/spectra-playback-limits', params={'start': NOW-2000, 'end': NOW}).status_code == 400
+
+
 def test_movie_frames_reuse_exact_powers_from_scale_preparation(fixture, monkeypatch):
     from datetime import datetime, timezone
     from casm_monitor.web import local_array

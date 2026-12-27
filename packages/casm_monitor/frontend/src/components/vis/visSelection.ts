@@ -5,6 +5,7 @@ import {LIGHT_SNAPSHOT,PAGE_WATERFALLS} from './stripSettings';
 import {NIGHT_DEFAULTS,type NightChoice} from './nightTemplate';
 import type {DelayChoice} from './delayModel';
 import {SKY_SOURCES} from './skyEvents';
+import {peekTabState} from '../../lib/tabState';
 
 /** Controls the Visibilities page opens with; each is remembered per tab as `vis.<name>`. */
 export const VIS_DEFAULTS={mode:'auto',quantity:'amp' as Quantity,view:'spectrum',reference:'raw',referenceInput:8,hours:'24',
@@ -27,6 +28,12 @@ export function arraySnapshotUrl({mode,quantity,view,reference,referenceInput,ho
     reference_input:String(referenceInput),hours,fmin:String(band[0]),fmax:String(band[1]),images};
   if(images==='none')Object.assign(query,{spectra:LIGHT_SNAPSHOT&&view!=='spectrum'?'none':spectrumQuantity(mode,quantity),matrix:'none'});
   return '/api/science/array?'+new URLSearchParams(query).toString();
+}
+/** The snapshot the Visibilities page opens with: its controls as last left. */
+export function openingSnapshotUrl(){
+  const last=<K extends keyof VisSelection>(name:K)=>peekTabState<VisSelection[K]>(visStateKey(name),VIS_DEFAULTS[name]);
+  return arraySnapshotUrl({mode:last('mode'),quantity:last('quantity'),view:last('view'),reference:last('reference'),referenceInput:last('referenceInput'),
+    hours:last('hours'),band:last('band'),powerScale:last('powerScale'),statistic:last('statistic')});
 }
 /** The Spectrum snapshots of the quantities not shown, for a switch without waiting. */
 export function otherSpectrumUrls(c:SnapshotControls){

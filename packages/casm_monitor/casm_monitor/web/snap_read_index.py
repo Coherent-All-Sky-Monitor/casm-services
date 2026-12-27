@@ -85,6 +85,10 @@ class Snapshot:
             chosen = chosen[:limit]
         return list(zip(self.ids[chosen].tolist(), self.t0[chosen].tolist()))
 
+    def board_ips(self, ids):
+        """Board IP of each listed row."""
+        return [self.ips[code] for code in self.ip[np.searchsorted(self.ids, ids)].tolist()]
+
     def saved_days(self, ips):
         """``date(t0,'unixepoch')`` groups of the listed boards, newest day first."""
         key = tuple(ips)

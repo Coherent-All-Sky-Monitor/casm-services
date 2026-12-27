@@ -6,6 +6,10 @@ before the low bytes, in base64. Code 0 is a missing value. ``linear`` codes hol
 ``(code - 32768)*step``. ``log`` codes are those of the waterfall strips: 1 is an
 exact zero, else ``10**((origin_db + (magnitude - 2)*step)/factor)``, with the top
 bit for negative values. ``frontend/src/lib/spectrumCodes.ts`` decodes them.
+
+Played SNAP spectra (``step_bytes``) take one byte per channel in the browser's
+memory: the same differences in coarser steps, with the few that need more than a
+byte listed apart. ``frontend/src/lib/snapSteps.ts`` decodes them.
 """
 from __future__ import annotations
 
@@ -18,6 +22,10 @@ from .visibility_strips import channel_residuals, lanes, log_codes
 
 STEP_DB = .01
 PHASE_STEP = math.radians(.1)
+# Of a played spectrum: a third of the noise between two saved reads.
+PLAYBACK_STEP_DB = .05
+# A difference that does not fit in one byte.
+ESCAPE = 0xFF
 LINEAR_ZERO = 0x8000
 
 
@@ -38,6 +46,18 @@ def text(codes):
 def db_text(db):
     """Rows of dB values; the scale is ``dict(kind='linear', step=STEP_DB)``."""
     return text(linear_codes(db, STEP_DB))
+
+
+def step_bytes(db):
+    """``(escapes, body)`` of rows of dB values in ``PLAYBACK_STEP_DB`` steps.
+
+    The body is one byte per channel, row after row: the zigzag difference from the
+    previous channel's code, or ``ESCAPE`` for the next value of the 16-bit
+    ``escapes`` that precede the bytes (every row starts with one).
+    """
+    residuals = channel_residuals(linear_codes(db, PLAYBACK_STEP_DB), 16)
+    escapes = residuals[residuals >= ESCAPE]
+    return len(escapes), escapes.astype('<u2').tobytes() + np.minimum(residuals, ESCAPE).astype(np.uint8).tobytes()
 
 
 def quantity_text(values, quantity, auto):

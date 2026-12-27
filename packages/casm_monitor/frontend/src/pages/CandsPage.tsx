@@ -4,11 +4,13 @@ import Panel from "../components/Panel";
 import Segmented from "../components/Segmented";
 import { CandidateAnnotations } from "../components/CandidateAnnotations";
 import { candidateRefreshMs } from "../lib/candidateAnnotations";
+import { readCache } from "../lib/readCache";
 import { ProductImage } from "../components/Workspace";
 import { useUrlParam } from "../lib/useUrlParam";
 import { formatUtcStamp } from "../lib/statusSentence";
 import { eventsSentence, nowSentence, statsSentence } from "../lib/candsText";
 import {
+  candEventsUrl,
   candStatsPlotUrl,
   getCandEvents,
   getCandFrbs,
@@ -24,6 +26,7 @@ import {
 } from "../lib/mockCands";
 import type {
   CandEventRow,
+  CandEventsResponse,
   CandFrbRow,
   CandInjectionRow,
   CandInjectionsResponse,
@@ -45,6 +48,7 @@ const HOURS_OPTIONS = [
 export default function CandsPage() {
   const [searchParams] = useSearchParams();
   const useMock = searchParams.get("mock") === "1";
+  const reviewing = searchParams.get("mode") === "classify";
   const navigate = useNavigate();
   const mockSuffix = useMock ? "?mock=1" : "";
 
@@ -80,12 +84,15 @@ export default function CandsPage() {
     if (section !== "events") return;
     let cancelled = false;
     let busy = false;
-    setEvents([]);setEventsLoaded(false);setEventsError('');
+    const query={ tier: tier || undefined, view: cview as "candidates" | "all", include_plots:true },url=candEventsUrl(query);
+    const read=()=>useMock?api.events(query):readCache.read(url,()=>api.events(query));
+    // The list read ahead shows at once. A review queue starts from the newest list only.
+    const saved=useMock||reviewing?undefined:readCache.peek<CandEventsResponse>(url)?.data;
+    setEvents(saved?.events??[]);setEventsLoaded(!!saved);setEventsError('');
     function load() {
       if(busy||document.hidden)return;
       busy=true;
-      api
-        .events({ tier: tier || undefined, view: cview as "candidates" | "all", include_plots:true })
+      read()
         .then((r) => {if(!cancelled){setEvents(r.events);setEventsLoaded(true);setEventsError('');}})
         .catch(() => {if(!cancelled)setEventsError('Candidate refresh failed. Previously loaded events may be stale.');})
         .finally(()=>{busy=false;});
@@ -98,7 +105,7 @@ export default function CandsPage() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange',load);
     };
-  }, [api, section, tier, cview]);
+  }, [api, section, tier, cview, useMock]);
 
   // --- stats --------------------------------------------------------------
   const [stats, setStats] = useState<CandStatsResponse | null>(null);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Component, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { api, Json, Notice, stamp } from '../components/Workspace';
 import {useCachedResource, useTabState} from '../components/CachedResource';
 import { FigureZoom } from '../components/FigureZoom';
@@ -6,6 +6,7 @@ import { SnapPlot, SnapTrend } from '../components/SnapPlot';
 import { dbOffset, snapRange, SNAP_REFERENCE_POWER } from '../components/snapPower';
 import { SnapHealth, snapReadCadence } from '../components/SnapHealth';
 import { SnapPlayback, PlaybackInput } from '../components/SnapPlayback';
+import {useSnapHistoryAhead} from '../components/SnapHistoryAhead';
 import { SpectrumClocks } from '../components/SpectrumClocks';
 import {PowerScale,linearPowerRange,powerLabel} from '../components/powerScale';
 import {PowerScaleControl} from '../components/PowerScaleControl';
@@ -44,6 +45,13 @@ function Expanded(props:{input:Input;frame:Json;reference:Json|null;days:number;
       {error?<Notice>{error}</Notice>:data?<><SnapPlot freq={[]} values={null} trend={data as SnapTrend} range={trendRange} powerReference={powerReference} powerScale={powerScale} selectedAt={input.board.ts} onSelect={onPick}/><p>{data.points.length} saved reads · {data.points.filter((p:Json)=>p.power_db===null).length} incomplete / zero-power samples</p></>:<><p>Reading saved history…</p><CasmLoadingFact/></>}
     </div>
   </FigureZoom>;
+}
+
+/** Keeps its content as it was while `held`: the page under the full-window
+ * History player is not drawn again for each of its changes. */
+class Held extends Component<{held:boolean;children:ReactNode}>{
+  shouldComponentUpdate(next:{held:boolean}){return !next.held;}
+  render(){return this.props.children;}
 }
 
 export default function SnapSpectraPage() {
@@ -85,13 +93,13 @@ export default function SnapSpectraPage() {
   const mapNotes:string[]=[provisional?.order_note,(frame?.reindexed??frame?.rewired)?.note,frame?.frequency_note].filter((v:unknown):v is string=>typeof v==='string'&&v.length>0);
   const wired=inputs.filter(i=>i.functional&&i.station);
   const isVisible=(i:Input)=>overrides[i.key]??(!!provisional||allAdcs||i.show_by_default===true||(scope==='wired'?i.functional:membershipKnown?i.beamforming===true:previousMembers.current.has(i.key)));
-  const visible=inputs.filter(isVisible);
+  const visible=inputs.filter(isVisible),visibleKeys=visible.map(i=>i.key).join();
   const rows=[...new Set(wired.map(i=>location(i).row).filter(Number.isFinite))].sort((a,b)=>b-a);
   const sharedRange=useMemo(()=>{
     const values:(number|null)[]=[];
     for(const input of visible){values.push(...(boardSpectrum(frame,input.board,input.adc)??[]));values.push(...(boardSpectrum(frame,referenceFor(input.ip),input.adc)??[]));}
     return powerScale==='linear'?linearPowerRange(values.map(dbToLinear)):snapRange(values,powerReference);
-  },[visible,powerReference,powerScale,compare.data,comparing]);
+  },[visibleKeys,frame,powerReference,powerScale,compare.data,comparing]);
   const pick=async(id:number,ts:number)=>{setError('');try{const snapshot=await snapshotForRead(id,ts);setSelected(snapshot);setMode('history');}catch(e){setError((e as Error).message);}};
   const inspectChange=(item:Json)=>setChangeEvidence(item);
   const toggleCompare=async()=>{
@@ -133,15 +141,18 @@ export default function SnapSpectraPage() {
     </article>;
   };
   const expandedInput=inputs.find(i=>i.key===expanded);
-  const openPlayback=()=>{
-    if(!visible.length)return;
+  // What the History button opens: the newest saved day, or the day shown, and the panels in their order.
+  const historyChoice=()=>{
     const savedTimes=(frame?.boards??[]).map((b:Json)=>b.ts).filter((t:unknown):t is number=>typeof t==='number'&&Number.isFinite(t));
     const day=mode==='history'&&selected?selected.day:snapDay(savedTimes.length?Math.max(...savedTimes):Date.now()/1000);
     const ordered=[...visible];
     if(view!=='snap')ordered.sort((a,b)=>location(b).row-location(a).row||location(a).col-location(b).col);
-    setPlayback({day,inputs:ordered.map(({key,ip,adc,snap,slot,station,antenna,beamforming,label})=>({key,ip,adc,snap,slot,station,antenna,beamforming,label}))});
+    return {day,inputs:ordered.map(({key,ip,adc,snap,slot,station,antenna,beamforming,label})=>({key,ip,adc,snap,slot,station,antenna,beamforming,label}))};
   };
-  return <div className="workspace-page snap-spectra-page">
+  const openPlayback=()=>{if(visible.length)setPlayback(historyChoice());};
+  const ahead=historyChoice();
+  useSnapHistoryAhead(ahead.day,ahead.inputs.map(i=>i.key),frame?.at,!frame||!!playback);
+  return <div className="workspace-page snap-spectra-page"><Held held={!!playback}>
     <div className="page-heading"><h2>SNAPs</h2><p className="muted">375–500 MHz · 4096 native channels · 30.52 kHz · {mode==='live'?'latest spectra':'saved spectra'}</p></div>
     <section className="snap-history-bar control-surface" aria-label="Spectrum history controls">
       <div className="field-row"><div className="choice-row" aria-label="Spectrum mode"><button className={mode==='live'&&!playback?'active':''} aria-pressed={mode==='live'&&!playback} onClick={()=>{setPlayback(null);setMode('live');}}>Live</button><button className={mode==='history'||playback?'active':''} aria-pressed={mode==='history'||!!playback} disabled={!visible.length} onClick={openPlayback}>History</button></div>
@@ -184,6 +195,6 @@ export default function SnapSpectraPage() {
     <details className="snap-membership-evidence"><summary>Beamforming & plot details</summary><p>{membership.data?.note}</p><p>{membership.data?.path}</p><p>Deployment event: {membership.data?.live_event_utc??'unknown'} · payload inspected: {membership.data?.inspected_at??'not available'}</p><p>{membership.data?.evidence}</p><p>Shared axes: 374.9–500.1 MHz · {powerLabel(powerScale,'native')}. Full data range, updated with the saved spectra and selection. Fixed dB reference: 10⁻¹⁰ native power, not dBm. Linear shows native power without this reference offset. Unavailable channels stay blank in both views. History uses saved reads only.</p></details>
     {expandedInput&&frame&&<Expanded input={expandedInput} frame={frame} reference={referenceFor(expandedInput.ip)} days={days} range={sharedRange} powerReference={powerReference} powerScale={powerScale} onPowerScale={setPowerScale} historical={mode==='history'} onPick={(id,ts)=>void pick(id,ts)} onClose={()=>setExpanded(null)}/>}
     {changeEvidence&&<ChangeEvidence item={changeEvidence} onClose={()=>setChangeEvidence(null)}/>}
-    {playback&&<SnapPlayback {...playback} powerScale={powerScale} onPowerScale={setPowerScale} onClose={()=>setPlayback(null)} onSelect={s=>{setSelected(s);setMode('history');}}/>}
+    </Held>{playback&&<SnapPlayback {...playback} powerScale={powerScale} onPowerScale={setPowerScale} onClose={()=>setPlayback(null)} onSelect={s=>{setSelected(s);setMode('history');}}/>}
   </div>;
 }
