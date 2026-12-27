@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `casm-track` restores the survey weights on exit after an upload that stopped part way. Before,
+  the streams that had been written kept the tracking weights and the others the survey weights.
+
 ## [1.0.0] - 2026-12-26
 
 ### Fixed

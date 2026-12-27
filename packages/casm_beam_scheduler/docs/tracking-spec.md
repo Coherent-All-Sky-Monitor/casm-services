@@ -131,8 +131,8 @@ reads `default_weights_dir`.
 Live upload requires both `output.upload: true` and `--live`. A live upload
 refuses an all-zero snapshot. Without `--allow-past`, a step more than two
 seconds late is restamped to five seconds ahead of the current time. A step
-more than one cadence late is skipped. After a live tracking upload, the
-scheduler attempts a survey-only restore on exit. A `zero` fill switches to
+more than one cadence late is skipped. After a live tracking upload, also one
+that stopped part way, the scheduler attempts a survey-only restore on exit. A `zero` fill switches to
 `grid` for that restore. Use `from_weights` to restore the supplied survey
 file exactly.
 

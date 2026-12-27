@@ -15,7 +15,8 @@ Production-safety guards (this writes to a LIVE FRB-search beamformer):
     step is late by more than one full cadence. The scheduler skips such
     steps because the next snapshot has a more accurate pointing.
   * deploy failures are caught and logged, not allowed to kill the run silently;
-  * on exit, tracked slots are restored to a *survey grid* (never to zeros).
+  * on exit, tracked slots are restored to a *survey grid* (never to zeros),
+    also when the only upload stopped after some of the streams.
 """
 
 from __future__ import annotations
@@ -250,7 +251,7 @@ def run_schedule(
         for back-to-back emission (e.g. pre-generating a whole run, or tests).
     restore_on_exit : bool
         On exit, re-upload a survey-grid snapshot so tracked slots return to the
-        grid. Skipped in dry-run and when nothing was actually uploaded.
+        grid. Skipped in dry-run and when no stream was written.
     allow_past : bool
         Upload a past UTC_START verbatim, skipping the re-stamp and the
         one-cadence lateness ceiling. Off by default.
@@ -276,6 +277,7 @@ def run_schedule(
 
     emitted = 0
     uploaded_live = 0
+    partial = 0
     failures = 0
     skipped_late = 0
     size_checked = False
@@ -325,6 +327,7 @@ def run_schedule(
                                 uploaded_live += 1
                     except (SystemExit, Exception) as e:  # noqa: BLE001
                         failures += 1
+                        partial += isinstance(e, weights_deploy.PartialUpload)
                         log(f"[scheduler] ERROR step {step.k}: upload failed: {e!r}")
 
             # Don't accumulate transient snapshots on disk for long runs.
@@ -335,8 +338,8 @@ def run_schedule(
                     pass
             emitted += 1
 
-        # Only restore if we actually pushed live weights (no point otherwise).
-        if restore_on_exit and not dry_run and uploaded_live > 0 and spec.tracking_indices:
+        # Only restore if at least one stream may hold tracking weights.
+        if restore_on_exit and not dry_run and uploaded_live + partial > 0 and spec.tracking_indices:
             try:
                 _restore_survey(spec, ctx, tmpdir, allow_past=allow_past, log=log)
             except (SystemExit, Exception) as e:  # noqa: BLE001

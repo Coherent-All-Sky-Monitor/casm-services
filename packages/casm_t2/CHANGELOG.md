@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The operations guide says that a `t2d` restart resets the dump counts, the spacing and the storm lockout.
 - The deployment guide describes a release build.
+- `weights_deploy.main` raises `PartialUpload` when an upload stops after it started, so a caller
+  can tell it from an upload that was refused.
 
 ### Fixed
 

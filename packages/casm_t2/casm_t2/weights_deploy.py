@@ -72,6 +72,10 @@ DEFAULT_BASENAME = {"cb": "direct.dada", "ib": "incoh.dada"}
 _ALLOWED_PIPE_RE = re.compile(r"^/tmp/(bfweights|incohweights)\.fifo\.[0-5]$")
 
 
+class PartialUpload(RuntimeError):
+    """An upload that stopped once it had started: the streams may hold different weights."""
+
+
 def _stream_host(stream):
     host = site_value("primary_host" if stream < 3 else "secondary_host")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
@@ -449,16 +453,19 @@ def main(argv=None):
         print(f"\nUploading {kind.upper()} to live pipeline (UTC_START={utc_start}):")
         for stream_id in (streams if use_cb else []):
             host = hosts[stream_id]
-            write_to_pipe(host, stream_id, cb_header, stream_payloads[stream_id],
-                          dry_run=args.dry_run)
+            try:
+                write_to_pipe(host, stream_id, cb_header, stream_payloads[stream_id],
+                              dry_run=args.dry_run)
+            except RuntimeError as exc:
+                raise PartialUpload(f"upload stopped at stream {stream_id}: {exc}") from exc
             if record:
                 try:
                     _record_uploaded_stream(stream_id, stream_payloads[stream_id], args.weights_h5,
                                             utc_start)
                 except Exception as exc:
-                    print(f"ERROR: stream {stream_id} was sent but its registry event failed: {exc}. "
-                          "Further transfers stopped; verify this partial upload before retrying.", file=sys.stderr)
-                    sys.exit(1)
+                    raise PartialUpload(
+                        f"stream {stream_id} was sent but its registry event failed: {exc}. "
+                        "Further transfers stopped; verify this partial upload before retrying.") from exc
 
         if w_ib is not None:
             print(f"\nUploading IB to live pipeline (UTC_START={utc_start}):")
