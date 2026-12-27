@@ -37,9 +37,18 @@ export type StripView={rev:Revision;panels:Map<number,StripPanel>};
 
 // One cache, loader and manifest table per tab: they outlive page visits.
 const listeners=new Set<()=>void>();
-let notifyTimer:ReturnType<typeof setTimeout>|undefined;
-/** Coalesced re-render of every user; strips arrive several per second. */
-function notify(){if(notifyTimer===undefined)notifyTimer=setTimeout(()=>{notifyTimer=undefined;listeners.forEach(f=>f());},40);}
+let notifyTimer:ReturnType<typeof setTimeout>|undefined,notifyAt=Infinity,notifiedAt=-Infinity;
+/** Coalesced re-render of every user, 40 ms after a change and at least `gap` ms
+ * after the last one. */
+function notify(gap=0){
+  const now=performance.now(),at=Math.max(now+40,notifiedAt+gap);
+  if(at>=notifyAt)return;
+  clearTimeout(notifyTimer);notifyAt=at;
+  notifyTimer=setTimeout(()=>{notifyAt=Infinity;notifiedAt=performance.now();listeners.forEach(f=>f());},at-now);
+}
+/** Strips the browser kept arrive tens per second, and redrawing a board costs
+ * more than decoding a strip: redraw at most this often for them (ms). */
+const STRIP_REDRAW_MS=250;
 const cache=new StripCache(STRIP_CACHE_BYTES);
 type Context={m:StripManifest;k:number;encoding:StripEncoding};
 type LimitJobs=Map<string,{kind:ScaleKind;segments:Segment[]}>;
@@ -112,7 +121,7 @@ export const tableRefused=(e:unknown)=>refused(e)||e instanceof PlaybackRequestE
 /** Whether the loader retries a failed strip on its timer and on a new table. */
 export const stripRetryable=(e:Error)=>!renewable(e)&&!refused(e);
 // Prefetch yields to foreground requests of whichever page is shown.
-const loader=new StripLoader(cache,loadStrip,notify,{concurrency:STRIP_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
+const loader=new StripLoader(cache,loadStrip,()=>notify(STRIP_REDRAW_MS),{concurrency:STRIP_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
   pacing:{idleMs:STRIP_PREFETCH_IDLE_MS,bytesPerMinute:STRIP_PREFETCH_BYTES_PER_MINUTE},retryable:stripRetryable,activity:foregroundActivity,
   estimate:url=>{const c=contexts.get(url);return c?c.m.pairs.length*c.m.freq_mhz.length*c.m.chunks[c.k].count*cellBytes(c.m,c.encoding):0;},
   groups,origins:tunnels?{of:url=>tunnels.originFor(url),live:()=>tunnels.live(),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
@@ -215,7 +224,7 @@ function runLimits(){
   const [key,job]=next.value;limitJobs.delete(key);
   limitMemo.set(key,{limits:windowLimits(job.kind,job.segments),valid:windowValid(job.segments)});
   while(limitMemo.size>LIMIT_MEMO)limitMemo.delete(limitMemo.keys().next().value!);
-  notify();
+  notify(limitJobs.size?STRIP_REDRAW_MS:0);
   if(limitJobs.size)limitTimer=setTimeout(runLimits,0);
 }
 function queueLimits(jobs:LimitJobs){

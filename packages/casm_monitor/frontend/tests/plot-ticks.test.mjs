@@ -53,3 +53,13 @@ test('a narrow panel over 24 h plus a cell gets distinct hour ticks, not its two
   for(const [w,span] of [[412,86400+137.44],[149,6*3600],[1054,86400]])
     assert.deepEqual(spacedTimeTicks(lo,lo+span,w,zone),timeTicks(lo,lo+span,w,zone));
 });
+
+test('drawing the same axis again makes no new time formatter',()=>{
+  const Real=Intl.DateTimeFormat;let made=0;
+  Intl.DateTimeFormat=function(...a){made++;return new Real(...a);};
+  try{
+    const first=timeTicks(1_798_000_000,1_798_086_400,600,'Pacific/Auckland');
+    for(let k=0;k<50;k++)assert.deepEqual(timeTicks(1_798_000_000,1_798_086_400,600,'Pacific/Auckland'),first);
+    assert.equal(made,1);
+  }finally{Intl.DateTimeFormat=Real;}
+});
