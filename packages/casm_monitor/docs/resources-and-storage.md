@@ -10,7 +10,7 @@ there. See [deployment](../deploy/systemd/README.md).
 | --- | --- |
 | `<store_root>/monitor.sqlite` | Collector state, events, job records and the shard manifest |
 | `<store_root>/shards/` | Visibility, Kafka and SNAP array shards |
-| `<store_root>/figures/` | Figure worker output |
+| `<store_root>/figures/` | Figure worker output; `transits/` holds at most three transits per source, about 32 MB |
 | `<workspace_root>/science/` | On-demand science figures, arrays and metadata |
 | `<workspace_root>/snap_views/` | Rendered views of saved SNAP data |
 | `<workspace_root>/t1_products/` | Search figure products |

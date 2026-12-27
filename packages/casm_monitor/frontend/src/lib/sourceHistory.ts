@@ -13,5 +13,17 @@ export function historyDays(data:Json|null,filter:string){
   }
   return days;
 }
-/** The plot a date shows. */
-export const headlinePlot=(rows:Json[]):Json|undefined=>rows.find(r=>r.headline_artifact)?.headline_artifact;
+/** The row whose fold stands for a date: a detection, with a figure if there is one. */
+export const leadRow=(rows:Json[]):Json|undefined=>{
+  const found=rows.filter(r=>r.status==='detection');
+  return found.find(r=>r.headline_artifact)??found.find(r=>r.fold)??found[0];
+};
+/** The figure of a date. A date without a detection has none: its fold shows only noise. */
+export const headlinePlot=(rows:Json[]):Json|undefined=>leadRow(rows)?.headline_artifact??undefined;
+/** Dates with a figure of the array as it is now, and all others, which the page shows as lines of a table. */
+export function splitDays(data:Json|null,filter:string){
+  const figures:[string,Json[]][]=[],lines:[string,Json[]][]=[];
+  for(const day of historyDays(data,filter))
+    (day[0]>=(data?.array_since??'')&&headlinePlot(day[1])?figures:lines).push(day);
+  return {figures,lines};
+}

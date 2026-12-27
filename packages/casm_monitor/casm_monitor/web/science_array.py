@@ -202,7 +202,7 @@ def webp_available():
     return _WEBP[0]
 
 
-def image_tile(values, stamps, quantity, *, power_scale=None):
+def image_tile(values, stamps, quantity, *, power_scale=None, min_width=0):
     from PIL import Image
     # Float32 previews stay float32 until scaling; every limit and colour is
     # computed from their exact float64 values, as a float64 copy would give.
@@ -210,6 +210,7 @@ def image_tile(values, stamps, quantity, *, power_scale=None):
     if a.dtype != np.float32:
         a = np.asarray(a, dtype=float)
     rows, time_start, time_end = time_raster(stamps)
+    rows = np.repeat(rows, max(1, -(-min_width // len(rows))))
     if a.ndim != 2 or a.shape[0] != len(stamps) or not a.shape[1]:
         raise HTTPException(409, 'Visibility image dimensions do not match timestamps')
     if power_scale == 'db':

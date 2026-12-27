@@ -1,6 +1,7 @@
 """Source history uses bounded native data and the canonical cross-power API."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
+import gzip
 import json
 
 import numpy as np
@@ -208,7 +209,6 @@ def test_calibration_catalog_ignores_trial_calibrations(tmp_path, settings):
 @pytest.fixture
 def snapshot_fixture(monkeypatch,tmp_path):
     import bf_weights_generator
-    st._CACHE.clear()
     calpath,layoutpath = tmp_path/'cal.h5',tmp_path/'layout.csv'
     calpath.write_text('cal fixture')
     layoutpath.write_text('layout fixture')
@@ -227,46 +227,69 @@ def snapshot_fixture(monkeypatch,tmp_path):
         return dict(time_unix=5000+np.arange(3)*DT_S,freq_mhz=np.array([480.,470.,460.])),mapping(),rows,1234
     monkeypatch.setattr(st,'native_inputs',native)
     monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(np.array([[1,2,3],[-1,-2,-3],[4,5,6]]),np.ones(3,bool)))
-    yield item,cal,calls,rows,calpath
-    st._CACHE.clear()
+    return item,cal,calls,rows,calpath
 
 
-def test_snapshot_current_cal_cache_and_signed_preview(snapshot_fixture, settings, store):
+def pictured(body):
+    """``(times, columns, values)`` of a stored ``.values`` file."""
+    raw = gzip.decompress(body)
+    size = int.from_bytes(raw[:4],'little')
+    meta = json.loads(raw[4:4+size])
+    return np.array(meta['times']),np.array(meta['columns']),np.frombuffer(raw[4+size:],'<f4').reshape(meta['shape'])
+
+
+def test_snapshot_current_cal_and_signed_picture_of_every_channel(snapshot_fixture, settings, store):
     item,cal,calls,rows,_ = snapshot_fixture
-    result = st.snapshot(settings,store,'sun','2026-09-24',item['id'])
+    result,files = st.snapshot(settings,store,'sun','2026-09-24',item['id'])
     json.dumps(jsonable_encoder(result),allow_nan=False)
     beam, = result['pols']
     assert beam['pol'] is None  # a layout of one polarization
-    assert beam['preview']['cross_power'][1] == [-1.,-2.,-3.]
+    times,columns,values = pictured(files['all.values'])
+    measured = np.isin(times,beam['light_curve']['time_unix'])
+    np.testing.assert_array_equal(values[measured],[[1,2,3],[-1,-2,-3],[4,5,6]])
     assert beam['light_curve']['cross_power'] == [2.,-2.,5.]
-    assert beam['light_curve']['time_unix'] == beam['preview']['time_unix']
     assert beam['light_curve']['channels'] == 3
     assert beam['light_curve']['freq_range_mhz'] == [460.,480.]
+    # The picture has a row per channel and the edges of the whole window. Three
+    # of its 105 integrations have data; the others stay empty.
+    assert np.isnan(values[~measured]).all() and measured.sum() == 3 and len(times) in (104,105)
+    assert beam['tile']['height'] == 3 and beam['tile']['width'] == len(columns) >= 800
+    assert abs(beam['tile']['time_start']-(5000-7200)) <= DT_S and abs(beam['tile']['time_end']-(5000+7200)) <= DT_S
     assert beam['tile']['min'] < 0 < beam['tile']['max']
+    folder,_,name = beam['tile']['src'].rpartition('/')
+    assert name in files and folder.rpartition('/')[2] == st.figure_key('sun','2026-09-24',st.calibration(settings),st.select_layout())
     assert beam['antenna_ids'] == [9,19]
     assert result['details']['stream'] == STREAM_FULL
     assert result['details']['background'] == 'No static or off-source subtraction'
     assert calls == [dict(preserve_missing=True)]
-    assert st.snapshot(settings,store,'sun','2026-09-24',item['id']) is result
-    assert len(calls) == 1
-    rows[0]['t1'] += DT_S
-    st.snapshot(settings,store,'sun','2026-09-24',item['id'])
-    assert len(calls) == 2
     with pytest.raises(HTTPException) as error:
         st.snapshot(settings,store,'sun','2026-09-24','b'*32)
-    assert error.value.status_code == 409 and len(calls) == 2
+    assert error.value.status_code == 409 and len(calls) == 1
 
 
 @pytest.mark.parametrize('source', list(st.SOURCES))
-def test_native_band_mean_flags_missing_and_source_identity(snapshot_fixture, monkeypatch, settings, store, source):
+def test_native_band_median_flags_missing_and_source_identity(snapshot_fixture, monkeypatch, settings, store, source):
     item,_,_,_,_ = snapshot_fixture
     power = np.array([[2.,900.,6.],[-2.,800.,-6.],[4.,700.,np.nan]])
     monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(power,np.array([True,False,True])))
-    result = st.snapshot(settings,store,source,'2026-09-24',item['id'])
+    result,_ = st.snapshot(settings,store,source,'2026-09-24',item['id'])
     assert result['source'] == source and result['name'] == st.SOURCES[source]
     assert result['pols'][0]['light_curve']['cross_power'] == [4.,-4.,None]
     assert result['pols'][0]['light_curve']['channels'] == 2
     json.dumps(jsonable_encoder(result),allow_nan=False)
+
+
+def test_interference_in_a_channel_does_not_move_the_curve(snapshot_fixture, monkeypatch, settings, store):
+    item,_,_,_,_ = snapshot_fixture
+    clean = np.array([[1.,2.,3.],[4.,5.,6.],[1.,2.,3.]])
+    hit = clean.copy()
+    hit[1,2] = 1e9
+    hit[2,0] = -1e9
+    curves = []
+    for power in (clean,hit):
+        monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(power,np.ones(3,bool)))
+        curves.append(st.snapshot(settings,store,'sun','2026-09-24',item['id'])[0]['pols'][0]['light_curve']['cross_power'])
+    assert curves[0] == curves[1] == [2.,5.,2.]
 
 
 def test_no_silent_antenna_subset(snapshot_fixture, settings, store):
@@ -285,7 +308,7 @@ def test_changed_cal_during_read_refused(snapshot_fixture, monkeypatch, settings
     monkeypatch.setattr(st,'beam_spectrum',beam)
     with pytest.raises(HTTPException) as error:
         st.snapshot(settings,store,'sun','2026-09-24',item['id'])
-    assert error.value.status_code == 409 and not st._CACHE
+    assert error.value.status_code == 409
 
 
 def test_stationary_phasing_is_fixed_not_tracking():
@@ -313,7 +336,6 @@ def test_four_hour_window_streams_small_chunks(monkeypatch,settings,store):
     rows=[dict(id=1,meta=dict(t=stamps.tolist()))]
     bounds=[]
     def native(reader,m,ants,t0,t1,*args,**kwargs):
-        assert st._LOCK.locked()
         times=stamps[(stamps>=t0)&(stamps<=t1)]
         assert 3<=len(times)<=26
         bounds.append((t0,t1))
@@ -321,7 +343,6 @@ def test_four_hour_window_streams_small_chunks(monkeypatch,settings,store):
     monkeypatch.setattr(st,'native_inputs',native)
     seen=[]
     def beam(data,m,cal,pointing):
-        assert st._LOCK.locked()  # a display cube is in memory
         seen.append(pointing)
         return np.ones((len(data['time_unix']),3)),np.ones(3,bool)
     monkeypatch.setattr(st,'beam_spectrum',beam)
@@ -336,7 +357,8 @@ def test_router_separates_beams_pdmp_and_validates_identity(monkeypatch,settings
     app.state.settings,app.state.reader = settings,store
     app.include_router(build_router(tmp_path))
     monkeypatch.setattr(st,'catalog',lambda s,r,name:dict(kind='visibility_beam',source=name))
-    monkeypatch.setattr(st,'snapshot',lambda s,r,source,day,cid:dict(source=source,date=day,calibration_id=cid))
+    monkeypatch.setattr(st,'saved_figure',lambda s,source,day,cid:json.dumps(dict(source=source,date=day,calibration_id=cid)).encode())
+    monkeypatch.setattr(st,'snapshot',lambda *a:pytest.fail('A visitor waits for a computation'))
     with TestClient(app) as client:
         assert client.get('/api/sources?q=cyg-a').json()['source'] == 'cyg_a'
         assert client.get('/api/sources?q=sun').json()['kind'] == 'visibility_beam'
@@ -364,7 +386,6 @@ def rebuilt_array(monkeypatch, tmp_path, settings):
     import h5py
     from casm_vis_analysis.sources import source_altaz, source_enu
 
-    st._CACHE.clear()
     rng = np.random.default_rng(3)
     # Packet index 66 and above is two lower in the visibility file.
     packets = {(1,0):0,(2,0):2,(3,0):70,(4,0):74,(1,1):1,(2,1):3,(3,1):71,(4,1):75}
@@ -413,10 +434,9 @@ def rebuilt_array(monkeypatch, tmp_path, settings):
     reader = SimpleNamespace(query=lambda *a:[dict(t0=PEAK-7300,t1=PEAK+7300)])
     provisional = tmp_path/'layout_2026-12-19.csv'
     provisional.write_text('antenna,antenna_id,packet_idx\n,9000,0\n')
-    yield SimpleNamespace(reader=reader,layout=layout,cals=cals,settings=replace(
+    return SimpleNamespace(reader=reader,layout=layout,cals=cals,settings=replace(
         settings,snap_layout_csv=layout,snap_provisional_inputs_csv=provisional,snap_provisional_boards_csv=provisional,
         snap_rewired_ts=REBUILT,snap_reindexed_ts=None,cal_readers_use_corr_input=False))
-    st._CACHE.clear()
 
 
 def test_rebuilt_array_lists_its_transits_and_sees_the_source_in_both_pols(rebuilt_array):
@@ -428,7 +448,7 @@ def test_rebuilt_array_lists_its_transits_and_sees_the_source_in_both_pols(rebui
         assert [t['date'] for t in found['transits']] == ['2026-12-24'] and found['state'] == 'ready'
         assert 'layout_note' not in found
     assert found['calibration']['name'] == 'cal_sun_pol0.h5 and _pol1.h5'
-    result = st.snapshot(r.settings,r.reader,'sun','2026-12-24','a'*32)
+    result,_ = st.snapshot(r.settings,r.reader,'sun','2026-12-24','a'*32)
     json.dumps(jsonable_encoder(result),allow_nan=False)
     assert [p['pol'] for p in result['pols']] == [1,2]
     for beam,flux in zip(result['pols'],(1.,.5)):
@@ -476,3 +496,85 @@ def test_a_new_solution_of_either_pol_gives_a_new_figure(rebuilt_array):
     with (r.cals/'cal_sun_pol1.h5').open('ab') as fh:
         fh.write(b'0')
     assert st.catalog(r.settings,r.reader,'sun')['transits'][0]['cache_key'] != before
+
+
+@pytest.fixture
+def transit_job(rebuilt_array, monkeypatch):
+    """The scheduled pass and the page of the rebuilt array."""
+    from casm_monitor.jobs import render_figures
+    r = rebuilt_array
+    app = FastAPI()
+    app.state.settings,app.state.reader = r.settings,r.reader
+    app.include_router(build_router(r.layout.parent))
+    r.reader.put_scalar = lambda *a,**k:None
+    seen,compute = [],st.snapshot
+    def snapshot(*args):
+        seen.append(args[2])
+        return compute(*args)
+    monkeypatch.setattr(st,'snapshot',snapshot)
+    with TestClient(app) as client:
+        yield SimpleNamespace(client=client,seen=seen,run=lambda:render_figures._render_transits(r.reader,r.settings),**vars(r))
+
+
+def test_each_transit_is_computed_once_before_anyone_asks(transit_job):
+    """The first visitor of a new transit waited 16 to 32 s for its computation."""
+    j = transit_job
+    url,cal = '/api/sources/transits/sun/2026-12-24',dict(calibration_id='a'*32)
+    row, = j.client.get('/api/sources?q=sun').json()['transits']
+    assert row['ready'] is False
+    early = j.client.get(url,params=cal)
+    assert early.status_code == 404 and 'not ready yet' in early.json()['detail'] and not j.seen
+    assert j.run()['n_rendered'] == 4 and sorted(j.seen) == sorted(st.SOURCES)
+    assert j.client.get('/api/sources?q=sun').json()['transits'][0]['ready'] is True
+    beams = j.client.get(url,params=cal).json()['pols']
+    assert [b['pol'] for b in beams] == [1,2] and j.client.get(url,params=dict(calibration_id='b'*32)).status_code == 409
+    for beam in beams:
+        picture = j.client.get(beam['tile']['src'])
+        assert picture.headers['content-type'].startswith('image/') and 'immutable' in picture.headers['cache-control']
+        values = j.client.get(beam['tile']['hover_url'])
+        _,_,values = pictured(gzip.compress(values.content))
+        assert values.shape == (105,3072) and np.isfinite(values).all()
+        np.testing.assert_allclose(np.median(values,axis=1),beam['light_curve']['cross_power'],rtol=1e-5)
+    assert j.run()['n_rendered'] == 0 and len(j.seen) == 4
+
+
+def test_a_transit_that_cannot_be_computed_gives_its_reason_and_stops_no_other(transit_job, monkeypatch):
+    j = transit_job
+    compute = st.snapshot
+    def snapshot(settings,reader,source,*args):
+        if source == 'cyg_a':
+            raise HTTPException(409,'Dated layout has missing antenna positions')
+        if source == 'cas_a':
+            raise ValueError('private detail')
+        return compute(settings,reader,source,*args)
+    monkeypatch.setattr(st,'snapshot',snapshot)
+    done = j.run()
+    assert done['n_rendered'] == 2 and set(done['failed']) == {'cyg_a 2026-12-24','cas_a 2026-12-24'}
+    def read(source):
+        return j.client.get(f'/api/sources/transits/{source}/2026-12-24',params=dict(calibration_id='a'*32))
+    assert (read('cyg_a').status_code,read('cyg_a').json()['detail']) == (409,'Dated layout has missing antenna positions')
+    assert read('cas_a').status_code == 500 and 'private' not in read('cas_a').text
+    assert read('sun').status_code == read('tau_a').status_code == 200
+    monkeypatch.setattr(st,'snapshot',compute)
+    assert j.run()['n_rendered'] == 2 and read('cyg_a').status_code == read('cas_a').status_code == 200
+
+
+def test_figures_of_an_old_calibration_are_replaced(transit_job):
+    j = transit_job
+    j.run()
+    root = st.figure_root(j.settings)
+    before = {p.name for p in root.iterdir()}
+    (root/('.new-'+'0'*64)).mkdir()  # left by a stopped job
+    with (j.cals/'cal_sun_pol1.h5').open('ab') as fh:
+        fh.write(b'0')
+    done = j.run()
+    after = {p.name for p in root.iterdir()}
+    assert done['n_rendered'] == 4 and done['n_removed'] == 5
+    assert len(before) == len(after) == 4 and not before & after
+
+
+@pytest.mark.parametrize('key,name',[('0'*64,'pol1.webp'),('..','pol1.webp'),('0'*64,'figure.json'),('0'*64,'pol3.webp')])
+def test_only_the_files_of_a_figure_are_served(settings, key, name):
+    with pytest.raises(HTTPException) as error:
+        st.saved_file(settings,key,name)
+    assert error.value.status_code == 404

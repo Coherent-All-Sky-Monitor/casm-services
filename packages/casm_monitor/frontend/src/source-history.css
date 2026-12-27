@@ -6,9 +6,7 @@
 .source-history-page .history-plot { display: block; width: 100%; height: auto; min-height: 160px; max-height: 550px; object-fit: contain; background: white; }
 .history-notes { margin-top: 12px; font-size: 12px; }
 .history-notes summary { cursor: pointer; color: var(--muted); }
-.history-notes figure { margin: 16px 0; }
-.history-notes figcaption { margin-top: 6px; overflow-wrap: anywhere; }
-.history-notes p { white-space: pre-wrap; }
+.history-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-status { font-size: 12px; font-weight: 600; color: var(--muted); }
 .history-status.detection { color: #7fc48f; }
 .history-status.contested { color: #e0b45c; }
@@ -24,21 +22,42 @@
 .source-history-page .source-selector button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 16px; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #aebed1; font-weight: 600; }
 .source-history-page .source-selector button[aria-pressed="true"] { background: #456a9a; color: #fff; border-color: #88a9d3; box-shadow: 0 2px 5px #0004; }
 .source-history-page .source-selector button:hover { border-color: #88a9d3; color: #fff; }
-.beam-light-curve { background: #fff; color: #17212d; border-top: 1px solid #dde1e7; padding: 12px 0 4px; }
-.beam-light-curve > p { margin: 0 16px 4px; font-size: 12px; }
-.beam-light-curve svg { display: block; width: 100%; height: auto; font-family: Arial,sans-serif; }
-.beam-light-curve text { fill: #27313c; font-size: 11px; }
-.beam-light-curve .curve-axis { stroke: #27313c; stroke-width: 1; }
-.beam-light-curve .curve-guide { stroke: #e5e7eb; stroke-width: 1; }
-.beam-light-curve .curve-trace { fill: none; stroke: #315f9c; stroke-width: 1.8; }
-.beam-light-curve .curve-point { fill: #315f9c; }
-.beam-light-curve .curve-transit { stroke: #555; stroke-dasharray: 4 3; }
-.beam-light-curve .curve-readout { min-height: 17px; color: #525e6d; font-size: 11px; text-align: center; }
+.transit-curves { background: #fff; color: #17212d; padding: 12px 0 6px; }
+.transit-curves svg { display: block; width: 100%; height: auto; font-family: Arial,sans-serif; }
+.transit-curves text { fill: #27313c; font-size: 11px; }
+.transit-curves .curve-axis { stroke: #27313c; stroke-width: 1; }
+.transit-curves .curve-guide { stroke: #e5e7eb; stroke-width: 1; }
+.transit-curves .curve-trace { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.transit-curves .curve-trace.chosen { stroke-width: 3; }
+.transit-curves .curve-pick { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.transit-curves .curve-point { stroke: #fff; stroke-width: 2; }
+.transit-curves .curve-transit { stroke: #555; stroke-dasharray: 4 3; }
+.transit-curves .curve-crosshair { stroke: #9aa3ad; }
+.transit-curves .curve-readout { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; min-height: 17px; margin: 6px 12px 0; color: #525e6d; font-size: 12px; font-variant-numeric: tabular-nums; }
+.transit-curves .curve-readout i, .transit-days i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+.transit-days { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.source-history-page .transit-days button { padding: 5px 10px; font-size: 12px; background: #fff; color: #17212d; border: 1px solid #aebed1; }
+.source-history-page .transit-days button[aria-pressed="true"] { background: #dbe6f5; border-color: #1b64be; font-weight: 600; }
+.figure-modal .transit-days { justify-content: center; margin: 8px 0 0; }
+.figure-modal .transit-days button { padding: 5px 10px; font-size: 12px; }
+.figure-modal .transit-days button[aria-pressed="true"] { outline: 2px solid #88a9d3; }
+.transit-picture { background: #fff; }
+.transit-picture > p { margin: 0; padding: 10px 14px 12px 70px; color: #27313c; font-size: 12px; font-weight: 600; }
+.transit-picture > p i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+.transit-entry .transit-picture .array-dynamic { grid-template-rows: 280px auto auto; }
+/* Fewer screen rows than channels: average them. The default, pixelated, drops channels. */
+.transit-picture .dynamic-raster > img { image-rendering: auto; }
+.history-earlier { margin-top: 28px; }
+.history-earlier h3 { font-size: 16px; font-weight: 500; margin: 0 0 10px; }
+.history-table { overflow-x: auto; border: 1px solid var(--hairline); border-radius: 6px; }
+.history-table table { width: 100%; min-width: 640px; margin: 0; border-collapse: collapse; font-size: 13px; }
+.history-table th, .history-table td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }
+.history-table thead th { color: var(--muted); font-weight: 500; }
+.history-table tbody th { font-weight: 500; white-space: nowrap; }
+.history-table tbody tr:last-child > * { border-bottom: 0; }
+.history-table button { padding: 4px 10px; font-size: 12px; }
+.history-table .history-notes td { padding: 0 12px 12px; }
 .history-cal { font-size: 12px; overflow-wrap: anywhere; }
-.transit-entry header small { color: var(--muted); font-size: 11px; }
-.transit-entry .dynamic-figure { padding-top: 12px; }
-.transit-entry .dynamic-figure .array-dynamic { grid-template-rows: 280px auto auto; }
-.transit-entry .dynamic-figure .array-dynamic > img { height: 280px; }
 .dynamic-marker { grid-row: 1; grid-column: 3; position: relative; pointer-events: none; }
 .dynamic-marker > span { position: absolute; height: 100%; border-left: 1px dashed #222; }
 .dynamic-marker small { position: absolute; top: -14px; left: 4px; font-size: 9px; color: #333; background: #fff; }

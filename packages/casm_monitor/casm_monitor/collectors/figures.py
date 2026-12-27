@@ -17,8 +17,8 @@ vis_figures.py``'s docstrings).
 This collector is cheap and does no I/O beyond a couple of SQLite queries:
 
 * every :data:`CADENCE_S` (60 s) it submits a ``render_figures`` job for all
-  of :data:`SCHEDULED_TARGETS` (observation, vis, snaps and the M5 candidates
-  funnel chart), but only
+  of :data:`SCHEDULED_TARGETS` (transits, observation, vis, snaps and the M5
+  candidates funnel chart), but only
   every :data:`SUBMIT_INTERVAL_S` (30 min), refusing (via
   ``Store.submit_job_atomic``'s ``refuse_if_pending``) while one is already
   queued or running;
@@ -44,7 +44,8 @@ log = logging.getLogger("casm_monitor.collect.figures")
 RENDER_FIGURES_KIND = "render_figures"
 # Imaging retired from monitor jobs on 2026-10-10. Keep acquisition independent
 # of these renders; historical queued imaging targets are skipped by the runner.
-SCHEDULED_TARGETS = ["observation", "vis", "snaps", "cands"]
+# Transits first: they take seconds, and the page waits for a new one.
+SCHEDULED_TARGETS = ["transits", "observation", "vis", "snaps", "cands"]
 SUBMIT_INTERVAL_S = 1800.0  # 30 min
 LAST_SUBMIT_STREAM = "figures"
 LAST_SUBMIT_KEY = "last_submit_ts"

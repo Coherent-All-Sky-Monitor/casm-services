@@ -1,6 +1,7 @@
 """Pulsar history: one ledger section per pulsar, folds only, and no silent loss of a row."""
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -98,6 +99,14 @@ def test_fold_facts_belong_to_the_unchanged_row(wiki, monkeypatch):
     monkeypatch.setattr(sh, 'FOLD_FACTS', {hashlib.sha256(line.encode()).hexdigest()[:16]: ('40.7', 599, 'tracking', 15)})
     rows = {r['date']: r['fold'] for r in sh.attempt_rows(wiki)}
     assert rows == {'2026-12-26': None, '2026-11-18': dict(snr='40.7', minutes=599, beam='tracking', antennas=15)}
+
+
+@pytest.mark.parametrize('rebuilt,since', [(None, None), (1766016000., '2025-12-18')])
+def test_reply_names_the_first_date_of_the_array_as_it_is_now(wiki, rebuilt, since):
+    app = FastAPI()
+    app.include_router(sh.build_router(wiki))
+    app.state.settings = SimpleNamespace(snap_rewired_ts=rebuilt)
+    assert TestClient(app).get('/api/sources?q=B0329').json()['array_since'] == since
 
 
 def test_routes_serve_each_pulsar_and_refuse_other_names(wiki, anywhere):

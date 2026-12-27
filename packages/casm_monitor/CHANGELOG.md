@@ -26,10 +26,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   download ahead while the open page is at rest. At 1 MB/s and 0.3 s round trip the first click
   shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
   Source history after 0.1 s instead of 3 s.
-- `Crab` in the Source history search opens the pulsar. `Tau A` opens the nebula.
 - `GET /api/sources/transits/{source}/{day}` gives one beam per polarization in `pols`. The figure
   fields that stood beside `source` and `date` are in its entries.
 - Source history shows folds and visibility sources only. Ledger rows about single pulses are left out.
+- Source history shows only the plots that answer a question. The Sun, Cyg A, Cas A and Tau A have one
+  chart per polarization with a line per day, and under it the time-frequency picture of the
+  chosen day, on the same time axis and with all 3072 channels instead of 128 averages. The large folds are of the array as it is now. Earlier dates and
+  non-detections are lines of a table; the notes name the folder of the other saved figures.
+  The search box is gone: every source has a button.
+- Each transit of the Sun, Cyg A, Cas A and Tau A is computed once in the background, by the
+  scheduled figures job, and stored: the first visitor no longer waits 16 to 32 s, also after a
+  restart. Until then the page says that it is not ready yet. `GET /api/sources` gives `ready` for
+  each transit; `GET /api/sources/transits/{source}/{day}` gives the address of each picture and of
+  its values, and no `preview`.
+- The transit curves are the median over the channels, before the mean, so narrow interference
+  makes no jumps. `GET /api/sources` gives `array_since`, the first date of the array as it is now.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
   signal level and position stand in a card beside it for the antenna pointed at. A click shows one

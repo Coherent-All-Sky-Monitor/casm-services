@@ -185,7 +185,7 @@ KINDS: dict[str, JobKind] = {
         address_space_limit_bytes=16 * 1024 * 1024 * 1024,
         description=(
             "render the Vis + SNAPs + Observation figure PNGs and Candidates funnel charts and their "
-            "manifests; params {\"targets\": [\"vis\", \"snaps\", "
+            "manifests, and compute new source transits; params {\"targets\": [\"transits\", \"vis\", \"snaps\", "
             '"observation", "cands"], "reason": "scheduled"|"manual"|"board_read"}'
         ),
     ),
