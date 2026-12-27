@@ -350,6 +350,7 @@ the monitor, weights and injection routing need no restart or change.
 ## Failure isolation
 
 One bad candidate must never stop a polling loop. The plotter wraps each
-card; a failure renames it `.failed` and the loop moves on. The web app
+card; a failure renames it `.failed` and the loop moves on. A plotter that is
+restarted in the middle of a card keeps an event that is already complete. The web app
 renders every page even when charting or astropy breaks: panels degrade
 to absent rather than to a 500.

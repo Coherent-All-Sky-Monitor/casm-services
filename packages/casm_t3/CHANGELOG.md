@@ -10,6 +10,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The operations guide covers `t3-weights-watch`, release builds on both nodes and the order of an upgrade.
 
+### Fixed
+
+- `t3-dump-plotter` keeps a complete event when it stops before its card is marked done. The
+  next start ships the event again and deletes the rest of its dump. Before, it rendered the
+  event again from the dump files that were left, so the archive lost samples.
+- `t3-dump-plotter` reads only the dump files in the window its card asked for. Before, a card
+  that was taken late also read, and then deleted, the dump of the next trigger.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

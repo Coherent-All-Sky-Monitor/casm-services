@@ -10,7 +10,10 @@ import logging
 import shutil
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -387,6 +390,7 @@ def test_reprocessing_a_card_does_not_keep_a_stale_mask(tmp_path, monkeypatch):
     ee.stub_figure(monkeypatch)
     env.process()
     assert (env.event_dir / NAMES["mask"]).is_file()
+    (env.event_dir / NAMES["manifest"]).unlink()              # stopped before the event was complete
     shutil.rmtree(env.records)
     env.records.mkdir()
     env.process()
@@ -394,6 +398,94 @@ def test_reprocessing_a_card_does_not_keep_a_stale_mask(tmp_path, monkeypatch):
     manifest = json.loads((env.event_dir / NAMES["manifest"]).read_text())
     assert NAMES["mask"] not in manifest["files"]
     assert t3_event.load_event(env.event_dir).complete
+
+
+# --- a plotter stopped in the middle of a card ---------------------------------------------
+
+class Stopped(BaseException):
+    """The process ends here: no handler of the plotter catches it."""
+
+
+def _stop_at(monkeypatch, step: str) -> None:
+    """End the plotter at ``step``, a moment between reading the dump and marking the card."""
+    def stop(*a, **k):
+        raise Stopped(step)
+
+    if step == "before the manifest":
+        monkeypatch.setattr(t3_event, "write_manifest", stop)
+    elif step == "before shipping":
+        monkeypatch.setattr(dump_plotter, "ship_artifacts", stop)
+    elif step == "before the mark":
+        monkeypatch.setattr(dump_plotter, "_mark", stop)
+    else:                                                    # after n dump files are gone
+        real, left = Path.unlink, [int(step.split()[1])]
+
+        def unlink(self, *a, **k):
+            if self.suffix == ".dada":
+                if not left[0]:
+                    raise Stopped(step)
+                left[0] -= 1
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def _run_plotter(env, monkeypatch) -> None:
+    """main() for one pass over the spool."""
+    def one_pass(_seconds):
+        raise Stopped("idle")
+    # Its own clock only: subprocess also sleeps while it waits for git.
+    monkeypatch.setattr(dump_plotter, "time", SimpleNamespace(sleep=one_pass, monotonic=time.monotonic))
+    monkeypatch.setattr(dump_plotter.logsetup, "setup", lambda *a, **k: None)
+    monkeypatch.setattr(sys, "argv", [
+        "t3-dump-plotter", "--spool", str(env.card_path.parent), "--plots-dir", env.args.plots_dir,
+        "--archive-host", env.args.archive_host, "--archive-dir", env.args.archive_dir,
+        "--events-root", env.args.events_root, "--mask-records", env.args.mask_records,
+        "--dump-timeout", "0", "--delete-dumps"])
+    with pytest.raises(Stopped):
+        dump_plotter.main()
+
+
+@pytest.mark.parametrize("events", ["EVENTS", ""])
+@pytest.mark.parametrize("step", ["before the manifest", "before shipping", "after 0 dump files",
+                                  "after 1 dump files", "before the mark"])
+def test_a_stopped_plotter_never_damages_the_event(tmp_path, monkeypatch, step, events):
+    env = ee.make_env(tmp_path, monkeypatch,
+                      events_root=str(tmp_path / events) if events else "")
+    ee.stub_figure(monkeypatch)
+    bundle = env.event_dir if events else env.plots
+    with monkeypatch.context() as stopped:
+        _stop_at(stopped, step)
+        _run_plotter(env, stopped)
+    assert env.card_path.is_file()                            # the next start takes the card again
+    # the next trigger of this stream dumped into the same folder while the plotter was down
+    later = se.SAMPLE0 + 100 * se.FILE_SAMP
+    other = se.write_dump_file(env.dump_dir / "later.dada", later * se.BYTES_PER_SAMPLE,
+                               np.ones((se.NBEAM, se.NCHAN, se.FILE_SAMP), np.float32))
+
+    _run_plotter(env, monkeypatch)
+
+    summary = json.loads((bundle / NAMES["json"]).read_text())
+    assert summary["dump"]["nsamp"] == se.dump_samples()
+    if events:
+        event = t3_event.load_event(bundle, verify=True)
+        assert event.complete and fil_reader.read_fil(event.fil)[0].shape[1] == se.dump_samples()
+    assert env.card_path.with_suffix(".json.done").is_file() and not env.card_path.exists()
+    assert (env.dest / NAMES["manifest"]).read_bytes() == (bundle / NAMES["manifest"]).read_bytes()
+    assert list(env.dump_dir.glob("*.dada")) == [other]
+
+
+def test_only_dumps_in_the_card_window_are_waited_for(tmp_path):
+    mine = se.write_dump(tmp_path)
+    later = se.SAMPLE0 + 100 * se.FILE_SAMP
+    se.write_dump_file(tmp_path / "later.dada", later * se.BYTES_PER_SAMPLE,
+                       np.ones((se.NBEAM, se.NCHAN, se.FILE_SAMP), np.float32))
+    unreadable = tmp_path / "zz.dada"
+    unreadable.write_bytes(b"")
+    card = se.card(tmp_path)
+    wait = dict(after_mtime=0, timeout_s=1, settle_s=0)
+    assert set(dump_plotter.wait_for_dump(tmp_path, card=card, **wait)) == {*mine, unreadable}
+    del card["dump_utc_stop"]                                # an old card selects by age alone
+    assert len(dump_plotter.wait_for_dump(tmp_path, card=card, **wait)) == 4
 
 
 # --- shipping ------------------------------------------------------------------------------
@@ -461,7 +553,6 @@ def test_records_are_named_as_the_writer_names_them(tmp_path):
 def test_a_file_the_hella_writer_produced_is_found_and_read(tmp_path):
     """Read a 2-gulp, 64-beam record file written by the C++ writer."""
     import gzip
-    from types import SimpleNamespace
     d = tmp_path / "2026-09-02-00:40:49"
     d.mkdir()
     src = site_path("t3_test_data") / "hmask_b000_g0000100_p2872845.hmr.gz"
