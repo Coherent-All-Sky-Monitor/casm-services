@@ -8,6 +8,9 @@
   tests. `make test PKG=casm_t2` runs one package's tests;
   `PYTEST_ADDOPTS="-n 4" make test PKG=casm_t2` spreads them over 4 processes,
   as CI does.
+- A bug fix comes with a test that fails without the fix.
+- Name every dependency a package imports. `make check-install PKG=casm_t2` installs
+  one package alone and imports all of it, as CI does.
 - Add a bullet under `## [Unreleased]` in the `CHANGELOG.md` of each package
   you touch. `make changelog-check` and CI fail without it.
 - Only the maintainer pushes, opens and merges pull requests. Hand over the

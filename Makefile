@@ -9,7 +9,7 @@ TAG :=
 BRANCH := main
 RUN := uv run --no-sync
 
-.PHONY: check lint test changelog-check release publish publish-tag
+.PHONY: check lint test check-install changelog-check release publish publish-tag
 
 # lint, then every package's tests. CI runs the same targets, one job each.
 check:
@@ -34,6 +34,10 @@ lint:
 # Exit code 5 means the package has no tests.
 test:
 	cd packages/$(PKG) && $(RUN) python -m pytest -q || [ $$? -eq 5 ]
+
+# make check-install PKG=casm_t2 installs one package alone and imports all of it.
+check-install:
+	python3 tools/check_install.py $(PKG)
 
 changelog-check:
 	$(RUN) python tools/changelog_check.py $(BASE)
