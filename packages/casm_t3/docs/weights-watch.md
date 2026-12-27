@@ -32,6 +32,10 @@ counts. It records one `applied` event per stream, linked to its upload by
 stream's pointing from that time. IB loads and defaults reloads add no
 `applied` event.
 
+When you upgrade from a version without `applied` events, restart t2d first and
+`t3-weights-watch` last. An older t2d reads these rows as uploads and can name the
+wrong product for a few minutes after a load.
+
 List the last switches:
 
 ```bash

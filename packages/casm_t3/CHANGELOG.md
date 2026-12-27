@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The operations guide covers `t3-weights-watch`, release builds on both nodes and the order of an upgrade.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

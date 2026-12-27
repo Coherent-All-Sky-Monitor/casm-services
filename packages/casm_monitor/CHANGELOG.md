@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The deployment guide describes a release build with the frontend in it.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

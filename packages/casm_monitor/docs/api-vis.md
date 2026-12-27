@@ -2,13 +2,12 @@
 
 ## Workspace visibility views
 
-The observation-preview branch fixes singleton-baseline Sun fringe stopping:
+Singleton-baseline Sun fringe stopping has a fix:
 the canonical delay routine squeezes one baseline to `(T,)`; the previous
 `atleast_2d` produced `(1,T)` and could broadcast time into the baseline axis.
 `sun_delays` now returns `(T, n_baselines)` explicitly. Unmocked canonical
 transform/render tests cover a single baseline and cross-day phase comparison.
-This correction is not deployed to the locked production checkout. Re-render
-affected singleton Sun-reference products before scientific interpretation.
+Re-render singleton Sun-reference products made before this fix.
 The dark workspace contract is [api-science.md](api-science.md).
 
 These routes serve visibility data and figures. See [playback](visibility-playback.md) for the current viewer.
@@ -214,8 +213,9 @@ and weights keep `layout_csv`. Removing the block returns every consumer to
   observation). Backfill starts at `max(now - backfill_hours, boundary)`.
 - `cal.readers_use_corr_input` (default `false`) says the calibration readers
   (casm_vis_analysis `read_selected`, bf_weights_generator `run_recipe`) read
-  packet_idx 64 and above at its file index. They take packet_idx as the file
-  index today, which reads those inputs two off after the rebuild. Until the
+  packet_idx 64 and above at its file index. The pinned versions use
+  the layout's `vis_index` column. Without that column they take packet_idx as the
+  file index, which reads those inputs two off after the rebuild. Until the
   flag is true, data at or after `snap.rewired` are refused by calibration
   builds, calibration diagnostics, the calibration and source transit views,
   the solar figure and `ref=cal` on the legacy routes ("No calibration for the

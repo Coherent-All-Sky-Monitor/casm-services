@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The operations guide says that a `t2d` restart resets the dump counts, the spacing and the storm lockout.
+- The deployment guide describes a release build.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

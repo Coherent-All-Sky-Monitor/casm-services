@@ -39,9 +39,21 @@ link to their service-specific configuration. [site.example.toml](site.example.t
 
 ## Deploy a release
 
-Each package has a release tag of the form `<package>/vX.Y.Z`. Use the chosen
-release checkout and its environment when filling in the user units and their
-configuration paths. The deployment guides describe the unit setup and checks
+Each package has a release tag of the form `<package>/vX.Y.Z`. The services run
+from a build, not from a checkout: one virtual environment with regular
+(non-editable) installs of the packages from one casm-services commit and its
+pinned casm-software. To deploy a change, make a new build in a new folder, point
+the units at it and restart them. Keep the old build as the way back, and never
+edit a build that runs.
+
+Put a `RELEASE.json` at the root of the environment that names the commit. Trigger
+cards and event files record it as `t2d_commit` and `t3_commit`:
+
+```json
+{"sources": {"casm-services": "<full commit id>", "casm-software": "<full commit id>"}}
+```
+
+The deployment guides describe the unit setup and checks
 for [T2 and T3](packages/casm_t2/deploy/systemd/README.md),
 [Monitor](packages/casm_monitor/deploy/systemd/README.md) and
 [SEFD](packages/sefd_bot/systemd/README.md). The alerts package ships a

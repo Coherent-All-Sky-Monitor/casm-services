@@ -1,7 +1,8 @@
 # Monitor systemd user units
 
-Build the frontend from the monitor release checkout and prepare its Python
-environment. Replace `<venv>` and `<config_dir>` with absolute paths in each
+Prepare a [release build](../../../../README.md#deploy-a-release). Build the frontend
+before you make the package wheel: the built pages are not in the repository, and
+an install without them serves no page. Replace `<venv>` and `<config_dir>` with absolute paths in each
 selected template. Copy the configured files to `~/.config/systemd/user/`
 without the `.example` suffix.
 

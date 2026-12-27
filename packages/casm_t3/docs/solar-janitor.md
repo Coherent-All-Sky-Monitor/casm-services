@@ -1,9 +1,5 @@
 # Solar raw-part archive and retention
 
-Status, October 27 2026: implemented for review on branch `solar-janitor-fixes`;
-no unit is running. Plan for the October 28-31 run (11 CB beams and the IB):
-`/path/to/solar-campaign/2026-10-28/plan/plan.json`.
-
 Two loops share one state directory per observation:
 
 - `sweep` (the janitor) deletes raw parts outside every keep window and, with

@@ -19,12 +19,15 @@ per node or they die at logout.
 | t3-dump-plotter-primary | the primary node | plot local dumps; `--mask-records <dir>` applies hella's flags (below) |
 | t3-dump-plotter-secondary | the secondary node | plot local dumps, stage artifacts; same flag |
 | t3-collect | the primary node | pull the secondary node artifacts and events (the secondary node cannot ssh back); post candidates to Slack, clickable candidate ID -> casm_monitor `<candidate_web_base>/cands/<name>` (`--web-base`) |
+| t3-weights-watch | the primary node | record beamformer weight loads on both nodes in the weights registry ([weights watch](weights-watch.md)) |
 | t3-web | the primary node | Legacy candidate viewer. Use the Candidates tab in casm_monitor. |
 | t3-janitor | the primary node | disk quota sweep of the dump trees across both nodes |
 | t3-mask-janitor (timer, hourly) | the primary node | `t3-janitor --targets hella_masks --once`: age and quota sweep of hella's mask records on both nodes |
 
-Both nodes run the same venv. The second node has no internet: install
-there from wheels copied across, and keep the venvs in sync.
+Both nodes run the same [release build](../../../README.md#deploy-a-release) at the
+same path. The second node has no internet: copy the finished build across, to the
+path it was made for, and compare the two folders. The second node needs its own
+site.toml, with `primary_host` in it.
 
 ## Applications
 
@@ -291,9 +294,9 @@ table: architecture.md, "Event folder and hella's flags"). Check after the first
 events: `hella_mask.coverage` is 1.0, `hella_mask.gulps` is 1 to 3, and the log
 has no `mask lookup failed`.
 
-Deploy order. (1) casm_io `hella-mask` must be the checkout the services import
-(the plotter imports `casm_io.candidates.hella_mask` and `t3_event` at start, so
-an older casm_io fails every restart). (2) The records root must exist on both
+Set up on a new host. (1) Install a release build: the plotter imports
+`casm_io.candidates.hella_mask` and `t3_event` at start, so it needs `casm_io`
+1.1.0 or later. (2) The records root must exist on both
 nodes before hella writes (`mkdir -p` on the primary node and the secondary node) and before the
 plotters get the flag. (3) Restart the hella observation with `MASK_RECORD_DIR`
 set, then both `t3-dump-plotter` units (the unit files in `deploy/systemd/`
