@@ -850,7 +850,7 @@ async def run(cfg: dict, once: bool, force: dict | None = None) -> None:  # noqa
             await asyncio.sleep(cadence_s)
             continue
 
-        rule = inject_watch.MatchRule.from_config(beam, dm, fwhm_ms, icfg)
+        rule = inject_watch.MatchRule.from_config(beam, dm, fwhm_ms, icfg, est_snr)
         now = datetime.now(timezone.utc)
         obs = obs_utc_start_at(conn, now)
         watch = inject_watch.RecoveryWatch(

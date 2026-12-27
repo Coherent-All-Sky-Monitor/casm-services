@@ -246,6 +246,7 @@ injection:
     width_below_factor: 8.0   # kernel FWHM >= injected FWHM / 8, or one sample
     width_above_factor: 4.0   # kernel FWHM <= max(4 * injected FWHM, 16 ms)
     width_upper_floor_ms: 16.0
+    any_width_snr_factor: 1.5 # from 1.5 * the estimated S/N on, any kernel width matches
   # Replay: recorded background with the synthetic pulse re-added, posted to
   # the injection channel. The window is anchored on the median lead (recovered
   # stamp minus inject_utc) of recent recovered shots, because the lead moves

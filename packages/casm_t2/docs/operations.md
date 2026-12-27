@@ -224,6 +224,7 @@ recovered the shot. The ledger's matched search cluster establishes recovery.
         width_below_factor: 8.0
         width_above_factor: 4.0
         width_upper_floor_ms: 16.0
+        any_width_snr_factor: 1.5
       replay:
         post: always            # always | daily | on_miss | never
         dump_anchor: recent_lead
