@@ -315,6 +315,11 @@ flat in `--plots-dir`, without the fil). Per card:
    and so is `mask.npz` for a raw Slack figure. Otherwise the dump stays and the
    log names what is missing. A failed summary or
    manifest write raises, so nothing ships and the card is renamed `.failed`.
+8. The card is renamed `.done` last. When the plotter stops between the manifest and
+   this step, the next start finds the event complete (every file matches the
+   manifest). It ships the event again, deletes the dump files that hold the
+   event's samples, and renders nothing. Without a complete manifest it renders
+   the card again from the dump, which is still whole.
 
 Reasons a figure has no hella flags (the label and `hella_mask.reason`):
 

@@ -15,12 +15,15 @@ which the dump header's OBS_OFFSET gives. Without usable records the main
 figure is the raw beam labelled "hella RFI flags unavailable (reason)".
 
 Processed cards are renamed to .done (or .failed) in place, which doubles
-as the restart bookkeeping.
+as the restart bookkeeping. A card still waiting beside a complete event
+belongs to a worker that stopped in between: the event is shipped again and
+kept as it is, never rendered from what is left of the dump.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import shutil
@@ -331,18 +334,85 @@ def _mirror(files: list[Path], dest_dir: Path) -> None:
                          dest_dir, exc)
 
 
+def complete_event(bundle_dir: Path, candname: str) -> dict | None:
+    """The summary of an event whose files all match its manifest, else None."""
+    try:
+        manifest = json.loads((bundle_dir / f"{candname}.manifest.json").read_text())
+        for name, info in manifest["files"].items():
+            with open(bundle_dir / name, "rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != info["sha256"]:
+                    return None
+        return json.loads((bundle_dir / f"{candname}.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def files_of_event(dump_dir: Path, summary: dict) -> list[Path]:
+    """The dump files in dump_dir that hold samples of an archived event.
+
+    Matched by the sample index in each header, because the directory can also
+    hold the next event's dump. An event that recorded no sample index has none.
+    """
+    first, nsamp = summary["dump"]["sample0"], summary["dump"]["nsamp"]
+    if first is None:
+        return []
+    found = []
+    for path in sorted(dump_dir.glob("*.dada")):
+        try:
+            header = dump_reader.read_header(path)
+        except (OSError, ValueError) as exc:
+            logger.warning("could not read the header of %s: %s", path, exc)
+            continue
+        if (header.raw.get("UTC_START") == summary["provenance"]["obs_utc_start"]
+                and header.sample0 is not None and first <= header.sample0 < first + nsamp):
+            found.append(path)
+    return found
+
+
+def _ship_event(bundle_dir: Path, candname: str, args: argparse.Namespace) -> None:
+    """Copy the figures, the summary and, last, the manifest to the plots dir and the archive."""
+    names = t3_event.product_names(candname)
+    manifest = bundle_dir / names["manifest"]
+    shipped = [bundle_dir / names[role] for role in ("png", "raw_png", "json")
+               if (bundle_dir / names[role]).is_file()]
+    plots_dir = Path(args.plots_dir)
+    if bundle_dir != plots_dir:
+        _mirror([*shipped, manifest], plots_dir)
+    ship_artifacts(shipped, candname, args.archive_host, args.archive_dir, final=[manifest])
+    # The collector posts for both correlators once the manifest arrives.
+
+
+def _delete_dump(files: list[Path]) -> None:
+    for f in files:
+        try:
+            size_gb = f.stat().st_size / 1e9
+            f.unlink()
+            logger.info("deleted dump %s (%.1f GB) after plotting", f.name, size_gb)
+        except OSError as exc:
+            logger.warning("could not delete %s: %s", f, exc)
+
+
 def process_card(card_path: Path, args: argparse.Namespace) -> None:
     card = json.loads(card_path.read_text())
     candname = card["candname"]
     dump_dir = Path(card["dump_dir"])
     logger.info("processing %s (beam %d, snr %.1f)", candname, card["beam"], card["snr"])
 
+    plots_dir = Path(args.plots_dir)
+    archived_in = Path(args.events_root) / candname if args.events_root else plots_dir
+    summary = complete_event(archived_in, candname)
+    if summary is not None:
+        logger.info("%s is already complete in %s, finishing its card", candname, archived_in)
+        _ship_event(archived_in, candname, args)
+        if summary["data_available"] is False:
+            _delete_dump(files_of_event(dump_dir, summary))
+        return
+
     files = wait_for_dump(dump_dir, after_mtime=card_path.stat().st_mtime - 10,
                           timeout_s=args.dump_timeout)
     if not files:
         raise RuntimeError(f"no dump appeared in {dump_dir} within {args.dump_timeout}s")
 
-    plots_dir = Path(args.plots_dir)
     events_root = Path(args.events_root) if args.events_root else None
     event_dir = fil_path = None
     if events_root is not None:
@@ -408,27 +478,14 @@ def process_card(card_path: Path, args: argparse.Namespace) -> None:
         dump=event_archive.dump_span(r.header, r.nsamp, LOCAL_HOSTNAME),
         provenance=provenance, hella_mask=mask_block, kind="candidate")
     # Summary, then the manifest last: t3-collect posts only once it exists.
-    summary_json = t3_event.write_summary(bundle_dir, candname, summary)
-    manifest = t3_event.write_manifest(bundle_dir, candname)
-
-    shipped = [bundle_dir / names["png"], summary_json]
-    if r.raw_png is not None:
-        shipped.insert(1, r.raw_png)
-    if bundle_dir != plots_dir:
-        _mirror([*shipped, manifest], plots_dir)
-    ship_artifacts(shipped, candname, args.archive_host, args.archive_dir, final=[manifest])
-    # The collector posts for both correlators once the manifest arrives.
+    t3_event.write_summary(bundle_dir, candname, summary)
+    t3_event.write_manifest(bundle_dir, candname)
+    _ship_event(bundle_dir, candname, args)
 
     if delete_after and missing:
         logger.warning("keeping the dump of %s: %s not written", candname, ", ".join(missing))
     if will_delete:
-        for f in files:
-            try:
-                size_gb = f.stat().st_size / 1e9
-                f.unlink()
-                logger.info("deleted dump %s (%.1f GB) after plotting", f.name, size_gb)
-            except OSError as exc:
-                logger.warning("could not delete %s: %s", f, exc)
+        _delete_dump(files)
 
 
 def _mark(card_path: Path, suffix: str) -> None:
