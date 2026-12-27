@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The operations guide says that a `t2d` restart resets the dump counts, the spacing and the storm lockout.
 - The deployment guide describes a release build.
 
+### Fixed
+
+- `t2d` knows an injection up to 600 s before its ledger time, not 60 s. With a slow sample clock the
+  data stamps fall behind UTC, and past 60 s `t2d` asked for a dump of each bright injection.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
