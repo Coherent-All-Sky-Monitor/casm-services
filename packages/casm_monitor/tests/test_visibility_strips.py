@@ -67,7 +67,7 @@ def decode(body):
     if meta['code'] == 'f32':
         return meta, data.reshape(4, -1).T.copy().view('<f4').reshape(meta['shape'])
     if meta['code'] == 'bin8':
-        return meta, (np.cumsum(data.reshape(meta['shape']).astype(np.int64), axis=1) & 0xFF).astype(np.uint32)
+        return meta, (np.cumsum(data.reshape(meta['shape']).astype(np.int64), axis=1) & meta.get('levels', 0xFF)).astype(np.uint32)
     lanes = data.reshape(2, -1).astype(np.int64)
     codes = ((lanes[0] << 8) | lanes[1]).reshape(meta['shape'])
     if meta['code'] == 'log16':
@@ -186,7 +186,7 @@ def test_format3_is_the_default_with_coarser_steps_and_format2_still_served(nati
     """A new format number: new URLs and ETags, so cached format 2 strips never mix in."""
     client, playback, _, _, _ = native
     m = table(client)
-    assert strips.FORMATS == (1, 2, 3) and all('&format=3' in c['url'] for c in m['chunks'])
+    assert strips.FORMATS == (1, 2, 3, 4) and all('&format=3' in c['url'] for c in m['chunks'])
     for encoding in ('amp', 'power', 'real', 'imag'):
         two, three = strips.LOG_CODES[2][encoding], strips.LOG_CODES[3][encoding]
         assert two[:2] == three[:2] and three[2] >= two[2] and three[3] >= two[3]
@@ -200,6 +200,100 @@ def test_format3_is_the_default_with_coarser_steps_and_format2_still_served(nati
     p3, p2 = decode(get(client, c['url'], 'phase').content), decode(get(client, as_format(c['url'], 2), 'phase').content)
     assert p3[0]['code'] == p2[0]['code'] == 'bin8'
     np.testing.assert_array_equal(p3[1], p2[1])
+
+
+def test_sketch_holds_every_fourth_integration_of_every_channel(native):
+    """The picture drawn first: rows and channels of the full strips, in coarser fixed steps."""
+    client, _, _, z, times = native
+    m = table(client)
+    sketch = m['sketch']
+    buckets = [math.floor(t / movie.GRID_S) for t in times]
+    expected = [t for b in sorted(set(buckets)) for t in [t for t, k in zip(times.tolist(), buckets) if k == b][::4]]
+    assert sketch['step'] == strips.SKETCH_STEP == 4 and sketch['times'] == expected
+    assert len(sketch['chunks']) == len(set(buckets)) and sum(c['count'] for c in sketch['chunks']) == len(expected)
+    for c in sketch['chunks']:
+        stamps = sketch['times'][c['first']:c['first'] + c['count']]
+        rows = [times.tolist().index(t) for t in stamps]
+        assert '&step=4' in c['url'] and '&format=4' in c['url']
+        for encoding, quantity in (('amp', np.abs), ('real', np.real), ('imag', np.imag)):
+            meta, codes = fetch(client, c, encoding)
+            assert meta['version'] == 4 and meta['times'] == stamps and meta['shape'] == [3, NCHAN, len(rows)]
+            for k, target in enumerate((2, 8, 18)):
+                exact = quantity(target_values(z, rows, target).T).astype(np.float32).astype(float)
+                got, seen = code_values(meta, codes[k], k), np.isfinite(exact) & (exact != 0)
+                np.testing.assert_array_equal(np.isnan(got), ~np.isfinite(exact))
+                error = np.abs(meta['db_factor'] * np.log10(np.abs(got[seen]) / np.abs(exact[seen])))
+                assert error.max(initial=0) <= meta['steps'][k] / 2 + 1e-9
+        meta, codes = fetch(client, c, 'phase')
+        n, levels = meta['bins'], meta['levels']
+        assert levels == 63 and codes.max() <= levels
+        for k, target in enumerate((2, 8, 18)):
+            bins = colour_indices(phase(target_values(z, rows, target)).T.astype(np.float32), -np.pi, np.pi, False, n)
+            drawn = np.where(codes[k] == levels, n, (2 * codes[k] + 1) * n // (2 * levels))
+            np.testing.assert_array_equal(drawn == n, bins == n)
+            assert np.abs(drawn.astype(int) - bins.astype(int)).max() <= 5
+    # Zero phase stays the palette's middle bin in both codings.
+    assert [(2 * (255 * L // 510) + 1) * 510 // (2 * L) for L in strips.PHASE_LEVELS.values()] == [255] * 3
+
+
+def test_only_the_newest_sketch_strip_changes_with_time(native):
+    client, _, _, _, times = native
+    urls = {end: [c['url'] for c in table(client, end=times[end])['sketch']['chunks']] for end in (-1, -2, -9)}
+    assert urls[-1][:-1] == urls[-9][:len(urls[-1]) - 1]
+    # Between sampled integrations the newest strip keeps its address too.
+    newest = [t for t in times if math.floor(t / movie.GRID_S) == math.floor(times[-1] / movie.GRID_S)]
+    assert (urls[-1] == urls[-2]) == bool((len(newest) - 1) % 4)
+
+
+def test_sketch_addresses_are_checked(native):
+    client, _, _, _, _ = native
+    m = table(client)
+    full, sketch = m['chunks'][0]['url'], m['sketch']['chunks'][0]['url']
+    assert get(client, sketch.replace('format=4', 'format=3'), 'amp').status_code == 400
+    assert get(client, full.replace('format=3', 'format=4'), 'amp').status_code == 400
+    assert get(client, sketch.replace('step=4', 'step=2'), 'amp').status_code == 400
+    assert get(client, sketch, 'hover', pair=0, view='amp').status_code == 400
+    # Another first integration is another sample: refused, never drawn at the wrong time.
+    t1 = m['sketch']['times'][m['sketch']['chunks'][0]['count'] - 1]
+    assert get(client, sketch.replace(f't1={t1!r}', f't1={t1 + DT_S!r}'), 'amp').status_code == 409
+
+
+def test_sketches_with_a_source_reference_match_the_full_strips(native):
+    client, _, _, z, times = native
+    m = table(client, reference='sun')
+    c = m['sketch']['chunks'][0]
+    rows = [times.tolist().index(t) for t in m['sketch']['times'][:c['count']]]
+    stopped = sun_stopped(z, times, m['freq_mhz'], rows)
+    meta, codes = fetch(client, c, 'real')
+    got, exact = code_values(meta, codes[0], 0), np.real(stopped[:, 0]).T
+    seen = np.abs(exact) > 1e-3
+    assert np.abs(20 * np.log10(np.abs(got[seen] / exact[seen]))).max() <= .5 + 1e-3
+
+
+def test_ready_sketches_are_held_before_a_visit(native):
+    _, playback, manifests, _, times = native
+    view = dict(inputs=[dict(packet_idx=i, slot='A', adc=k) for k, i in enumerate((2, 8, 18))], default_inputs=[2, 8, 18],
+                reference_input=8, t1=times[-1])
+    ready = strips.ReadySketches(manifests, playback, lambda: gzip.compress(json.dumps(view).encode(), mtime=0))
+    ready.prepare()
+    m = manifests.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24., end=times[-1],
+                           fmin=390.625, fmax=484.375)
+    held = {(strips.strip_spec(c['url']).key, f'strip4-{e}', False) for c in m['sketch']['chunks'] for e in ('amp', 'phase')}
+    assert held <= set(playback.encoded) and len(ready.specs) == 3 * len(m['sketch']['chunks'])
+    playback.encoded.clear(); playback.encoded_bytes = 0
+    ready.prepare()  # dropped replies are made again without new data
+    assert held <= set(playback.encoded)
+
+    def nothing_saved():
+        raise strips.HTTPException(404, 'no visibilities')
+    strips.ReadySketches(manifests, playback, nothing_saved).prepare()
+
+
+def test_page_sets_follow_the_page():
+    inputs = [dict(packet_idx=p, slot='BA'[p // 40], adc=p % 40) for p in range(80)]
+    assert strips.page_sets(inputs, {5, 3, 41}) == [[3, 5, 41]]
+    assert strips.page_sets(inputs, set(range(80))) == [list(range(40, 72)), list(range(72, 80)), list(range(32)), list(range(32, 40))]
+    assert strips.page_sets(inputs, set()) == []
 
 
 def test_strip_replies_match_runs_only(native):

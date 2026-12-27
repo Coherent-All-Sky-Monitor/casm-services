@@ -16,6 +16,10 @@ Strip bytes are fixed, never data dependent (``format`` in the URL):
   twilight_shifted colour bin halved to one byte, drawn as bin ``2*code + 1``
   so zero phase (bin 255) and +pi stay exact. Codes are sent as their
   difference from the previous channel.
+* Format 4: a sketch, the picture the page draws first. One strip holds every
+  ``SKETCH_STEP``-th saved integration of a whole bucket, every pair and native
+  channel, in coarser steps than format 3: about a sixth of its bytes. The page
+  draws the format 3 strips over it as they arrive.
 * Format 1 (exact fallback, ``STRIP_FORMAT = 1``): the tile's float32 values,
   and phase bins as uint16.
 * ``hover``: one pair's float32 values exactly as the tile's hover companion
@@ -50,6 +54,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Annotated
+from urllib.parse import parse_qsl, urlsplit
 
 import anyio
 import numpy as np
@@ -63,16 +68,17 @@ from .science_array import colour_indices, colour_table, phase, scale_image, MIS
 from .vis import VisStore
 from . import delay_model as delay_models, night_mean
 from .visibility_cache import manifest_identity
-from .visibility_playback import (CHUNK_SIZE, FORMAT, GRID_S, ChunkSpec, chunk_validator, overlapping,
+from .visibility_playback import (CHUNK_SIZE, FORMAT, GRID_S, MAX_INPUTS, ChunkSpec, chunk_validator, overlapping,
                                   parse_chunk, fringe_positions, row_axes)
 
 # Strip byte format written into every table URL: 3 compact codes, coarse steps;
 # 2 compact codes, fine steps; 1 float32 (exact fallback).
 # Rules the browser applies that the header does not state, so a change to any
 # of them needs a new format number (URLs are immutable in browser caches):
-# * format 2 and 3 phase: code = twilight_shifted bin >> 1, drawn as bin 2*code + 1;
-#   0xFF missing; residuals modulo 2**8 from the previous channel.
-# * format 2 and 3 log codes: value = sign * 10**((origin_db + (m - 2)*step)/db_factor),
+# * phase in formats 2 to 4, with L levels (255, format 4: 63) of n colour bins:
+#   code = bin*L // n, drawn as bin (2*code + 1)*n // (2*L); L missing; residuals
+#   modulo L + 1 from the previous channel.
+# * log codes in formats 2 to 4: value = sign * 10**((origin_db + (m - 2)*step)/db_factor),
 #   m = code & 0x7FFF when signed (bit 15 negative), else the code; 0 missing,
 #   1 zero; zigzag residuals modulo 2**16 from the previous channel, two byte
 #   lanes, most significant first.
@@ -81,14 +87,17 @@ from .visibility_playback import (CHUNK_SIZE, FORMAT, GRID_S, ChunkSpec, chunk_v
 # * ``finite`` counts cells with a finite complex visibility, whatever the encoding.
 # Hover arithmetic (hover_values) is versioned by HOVER_VERSION instead.
 STRIP_FORMAT = 3
-FORMATS = (1, 2, 3)
+SKETCH_FORMAT = 4
+SKETCH_STEP = 4  # integrations per one drawn in a sketch
+FORMATS = (1, 2, 3, SKETCH_FORMAT)
 # Version 3: tables name format 3 strips, which pages built for formats 1 and 2
 # cannot decode; such a page is told to reload.
 TABLE_VERSION = 3
 STRIP_ROWS = 8  # integrations per strip; divides the 32-integration bucket
 PARTS = CHUNK_SIZE // STRIP_ROWS
 PHASE_MISSING = 0xFFFF  # format 1 phase bins
-PHASE_MISSING8 = 0xFF  # format 2 phase bins
+PHASE_LEVELS = {2: 255, 3: 255, SKETCH_FORMAT: 63}  # one byte phase codes; the code after the last is missing
+PHASE_MISSING8 = 0xFF  # format 2 and 3 phase bins
 ENCODINGS = ('amp', 'power', 'real', 'imag', 'phase', 'hover')
 HOVER_VIEWS = ('amp', 'real', 'imag', 'phase', 'db', 'linear')
 PALETTES = ('magma', 'RdBu_r', 'twilight_shifted')
@@ -119,6 +128,8 @@ STRIP_THREADS = 4
 STRIP_READS = 2
 # Strips one joined reply may hold (/array/strip-group).
 GROUP_STRIPS = 16
+# Seconds of one turn of ReadySketches: it shares a thread with the other prepared replies.
+SKETCH_TURN_S = 2.
 
 # Log codes (formats 2 and 3): 0 missing (non-finite), 1 exact zero, else 2 +
 # round((dB - CODE_ORIGIN_DB) / step) with dB = factor*log10|x|; signed encodings
@@ -126,7 +137,8 @@ GROUP_STRIPS = 16
 # Steps come from the measured tables in docs/visibility-playback.md. Format 3:
 # cross |V| 0.5 dB (approved); cross real and imaginary 0.15 dB, the coarsest
 # step that keeps every colour within two palette levels; autocorrelation steps
-# at most one colour bin of the narrowest measured panel range.
+# at most one colour bin of the narrowest measured panel range. Format 4 is on
+# screen for seconds: twice the cross steps, five times the power step.
 CODE_ORIGIN_DB = -40.
 CODE_MISSING, CODE_ZERO = 0, 1
 LOG_CODES = {  # format: encoding: (dB factor, signed, dB step for cross pairs, dB step for autocorrelation pairs)
@@ -138,6 +150,10 @@ LOG_CODES = {  # format: encoding: (dB factor, signed, dB step for cross pairs, 
         'power': (10, True, 0.01, 0.01),
         'real': (20, True, 0.15, 0.05),
         'imag': (20, True, 0.15, 0.05)},
+    SKETCH_FORMAT: {'amp': (20, False, 1., 0.1),
+                    'power': (10, True, 0.05, 0.05),
+                    'real': (20, True, 1., 0.5),
+                    'imag': (20, True, 1., 0.5)},
 }
 
 
@@ -190,7 +206,7 @@ def log_codes(values, factor, signed, step, origin=CODE_ORIGIN_DB):
 
 
 def channel_residuals(codes, bits):
-    """Difference from the previous channel (axis 1) modulo 2**bits; zigzag order for 16 bits."""
+    """Difference from the previous channel (axis 1) modulo 2**bits (at most 8, or 16); zigzag order for 16 bits."""
     d = np.diff(codes.astype(np.int32), axis=1, prepend=0) & ((1 << bits) - 1)
     if bits == 16:
         d = np.where(d > 0x7FFF, d - 0x10000, d)
@@ -294,10 +310,13 @@ def pack_strip(spec, z, stamps, *, encoding, fmt=STRIP_FORMAT, pair=None, view=N
             bins[bins == n] = PHASE_MISSING
             meta.update(code='bin16', bins=n, layout='pair,channel,time', shape=list(bins.shape))
             return frame(meta, lanes(bins, 2))
-        # Halved bins, drawn as 2*code + 1: within one of the palette's 510 levels; zero phase exact.
-        codes = np.where(bins == n, PHASE_MISSING8, bins >> 1).astype(np.uint8)
+        # 255 levels halve the palette's 510 bins, drawn as 2*code + 1; zero phase stays exact.
+        levels = PHASE_LEVELS[fmt]
+        codes = np.where(bins == n, levels, bins.astype(np.int32) * levels // n).astype(np.uint8)
         meta.update(code='bin8', bins=n, layout='pair,channel,time', shape=list(codes.shape), predictor='channel')
-        return frame(meta, channel_residuals(codes, 8).tobytes())
+        if levels != PHASE_MISSING8:
+            meta['levels'] = levels
+        return frame(meta, channel_residuals(codes, levels.bit_length()).tobytes())
     # complex64 in, float32 out, as the tile's preview values.
     values = np.moveaxis({'amp': np.abs, 'power': np.real, 'real': np.real, 'imag': np.imag}[encoding](z), 0, -1)
     if fmt == 1:
@@ -315,6 +334,8 @@ def check_strip(spec, encoding, fmt, pair, view):
     """Reply-cache name of a valid strip request; 400 before any read otherwise."""
     if spec.resolution != 'full':
         raise HTTPException(400, 'Page strips use native resolution')
+    if (fmt == SKETCH_FORMAT) != (spec.step > 1) or spec.step not in (1, SKETCH_STEP) or spec.step > 1 and encoding == 'hover':
+        raise HTTPException(400, 'Sampled strips are sketches only')
     if encoding not in ENCODINGS:
         raise HTTPException(400, 'Choose amp/power/real/imag/phase/hover strip encoding')
     if encoding == 'power' and spec.mode != 'auto':
@@ -491,15 +512,12 @@ class StripManifests:
         # Source identity shared by every antenna set: a fringe-stopped reference depends on the whole dated layout.
         layout = sorted([i, *map(float, p)] for i, p in positions.items()) if reference != 'raw' else None
         identities = {}
-        chunks, begin = [], None
-        parts = np.asarray([math.floor(t / GRID_S) * PARTS + strip_part(t) for t in times.tolist()])
-        edges = np.flatnonzero(np.r_[True, parts[1:] != parts[:-1]])
-        for start, count in zip(edges.tolist(), np.diff(np.r_[edges, len(times)]).tolist()):
-            if start + count <= first:
-                continue  # wholly before the window
-            begin = start if begin is None else begin
-            t0, t1 = float(times[start]), float(times[start + count - 1])
-            spec = replace(base, bucket=math.floor(t0 / GRID_S), t0=t0, t1=t1)
+
+        def chunk(start, count, step=1, fmt=STRIP_FORMAT):
+            # Address of the saved integrations start, start + step, ... below start + count.
+            stamps = times[start:start + count:step].tolist()
+            t0, t1 = stamps[0], stamps[-1]
+            spec = replace(base, bucket=math.floor(t0 / GRID_S), t0=t0, t1=t1, step=step)
             near = overlapping(rows, t0, t1)
             for r in near:
                 if id(r) not in identities:
@@ -507,14 +525,30 @@ class StripManifests:
             ids = [identities[id(r)] for r in near]
             spec = replace(spec, v=chunk_validator(spec, near, fringe_positions(spec, positions), ids, night_ids, fit_ids))
             params = [p for k, p in enumerate(spec.params) if k != 4]  # all but the input set
-            parts = [FORMAT, params, times[start:start + count].tolist(), layout, ids]
+            identity = [FORMAT, params, stamps, layout, ids]
             if template:
-                parts += [night_ids, spec.estimator]  # the window itself is in params
+                identity += [night_ids, spec.estimator]  # the window itself is in params
             if fit:
-                parts += [fit_ids]  # model, window and digest are in params
-            source = hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()[:24]
-            chunks.append(dict(first=start - begin, count=count, url=f'{self.path}?{spec.query()}&format={STRIP_FORMAT}',
-                               v=spec.v, source=source))
+                identity += [fit_ids]  # model, window and digest are in params
+            source = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()[:24]
+            return stamps, dict(count=len(stamps), url=f'{self.path}?{spec.query()}&format={fmt}', v=spec.v, source=source)
+
+        chunks, begin = [], None
+        parts = np.asarray([math.floor(t / GRID_S) * PARTS + strip_part(t) for t in times.tolist()])
+        edges = np.flatnonzero(np.r_[True, parts[1:] != parts[:-1]])
+        for start, count in zip(edges.tolist(), np.diff(np.r_[edges, len(times)]).tolist()):
+            if start + count <= first:
+                continue  # wholly before the window
+            begin = start if begin is None else begin
+            chunks.append(dict(first=start - begin, **chunk(start, count)[1]))
+        sketch = dict(step=SKETCH_STEP, times=[], chunks=[])
+        buckets = np.floor(times / GRID_S)
+        edges = np.flatnonzero(np.r_[True, buckets[1:] != buckets[:-1]])
+        for start, count in zip(edges.tolist(), np.diff(np.r_[edges, len(times)]).tolist()):
+            if start + count > begin:
+                stamps, entry = chunk(start, count, SKETCH_STEP, SKETCH_FORMAT)
+                sketch['chunks'].append(dict(first=len(sketch['times']), **entry))
+                sketch['times'] += stamps
         palettes, scales = self.colours()
         identity = ([m['id'], hours, STRIP_FORMAT] + ([list(template['window']), template['digest'], template['estimator']]
                                                       if template else [])
@@ -538,7 +572,7 @@ class StripManifests:
                     times=times[begin:].tolist(), first=first - begin, end=stop, window_start=window_start,
                     hours=hours, integration_s=DT_S, freq_mhz=m['freq_mhz'],
                     channel_width_mhz=m['channel_width_mhz'], chunks=chunks, strip_rows=STRIP_ROWS,
-                    palettes=palettes, scales=scales, missing_rgb=list(MISSING_RGB),
+                    palettes=palettes, scales=scales, missing_rgb=list(MISSING_RGB), sketch=sketch,
                     codes=dict(phase_missing=PHASE_MISSING, phase_missing8=PHASE_MISSING8), **extra)
 
 
@@ -559,6 +593,7 @@ class StripQuery:
     delay_model: str | None = None
     delay_window: str | None = None
     delay_digest: str | None = None
+    step: int = 1
 
     def spec(self, bucket, t0, t1, v):
         if bucket is None or t0 is None or t1 is None or self.format not in FORMATS:
@@ -566,7 +601,15 @@ class StripQuery:
         return parse_chunk(bucket=bucket, t0=t0, t1=t1, inputs=self.inputs, mode=self.mode, reference_input=self.reference_input,
                            reference=self.reference, resolution=self.resolution, fmin=self.fmin, fmax=self.fmax, v=v,
                            night=self.night, night_estimator=self.night_estimator, delay_model=self.delay_model,
-                           delay_window=self.delay_window, delay_digest=self.delay_digest)
+                           delay_window=self.delay_window, delay_digest=self.delay_digest, step=self.step)
+
+
+def strip_spec(url):
+    """The chunk a table's strip URL names."""
+    q = dict(parse_qsl(urlsplit(url).query))
+    q.pop('format')
+    q.update({k: int(q[k]) for k in ('bucket', 'step', 'reference_input') if k in q}, **{k: float(q[k]) for k in ('t0', 't1', 'fmin', 'fmax')})
+    return parse_chunk(**{'reference_input': None, **q})
 
 
 def group_specs(query, parts):
@@ -584,9 +627,67 @@ def group_specs(query, parts):
     return specs
 
 
-def register_routes(router, playback):
+def page_sets(inputs, chosen, limit=MAX_INPUTS):
+    """The input sets the page asks strips for: all of ``chosen`` up to
+    ``limit``, else one per board (slot) by ADC, larger boards in parts
+    (frontend provisionalInputs.ts, boardBlocks)."""
+    if len(chosen) <= limit:
+        return [sorted(chosen)] if chosen else []
+    boards = {}
+    for a in sorted(inputs, key=lambda a: (a.get('slot') or '?', a.get('adc') or 0, a['packet_idx'])):
+        if a['packet_idx'] in chosen:
+            boards.setdefault(a.get('slot') or '?', []).append(a['packet_idx'])
+    return [sorted(b[k:k + limit]) for b in boards.values() for k in range(0, len(b), limit)]
+
+
+class ReadySketches:
+    """Makes the tables and sketches of the default waterfalls of every board as
+    data arrives: cross amplitude, then cross phase, then autocorrelation power.
+    ``opening()`` gives the gzipped snapshot the Visibilities page opens with.
+    One call works for about ``SKETCH_TURN_S``; replies still held cost nothing,
+    dropped ones are made again."""
+    WANTED = (('cross', 'amp'), ('cross', 'phase'), ('auto', 'power'))
+
+    def __init__(self, manifests, playback, opening):
+        self.manifests, self.playback, self.opening = manifests, playback, opening
+        self.body, self.specs = None, []
+
+    def list_specs(self, view):
+        sets = page_sets(view['inputs'], set(view['default_inputs']))
+        tables = {}
+        for mode in ('cross', 'auto'):
+            for k, inputs in enumerate(sets):
+                selection = dict(inputs=inputs, mode=mode, reference_input=view['reference_input'], reference='raw', hours=24.,
+                                 end=view['t1'], fmin=390.625, fmax=484.375)
+                self.manifests.reply(**selection)
+                tables[mode, k] = self.manifests.manifest(**selection)
+        # Newest first within a board, as the page asks for them.
+        return [(strip_spec(c['url']), encoding) for mode, encoding in self.WANTED for k in range(len(sets))
+                for c in reversed(tables[mode, k]['sketch']['chunks'])]
+
+    def prepare(self):
+        try:
+            body = self.opening()
+        except HTTPException as exc:
+            if exc.status_code == 404:  # no visibilities saved yet
+                return
+            raise
+        if body != self.body:
+            self.specs = self.list_specs(json.loads(gzip.decompress(body)))
+            self.body = body
+        stop = time.monotonic() + SKETCH_TURN_S
+        for spec, encoding in self.specs:
+            if time.monotonic() > stop:
+                break
+            self.playback.wire(spec, check_strip(spec, encoding, SKETCH_FORMAT, None, ''), False,
+                               packer=partial(pack_strip, encoding=encoding, fmt=SKETCH_FORMAT), zipper=strip_gzip)
+
+
+def register_routes(router, playback, opening=None):
     path = f'{router.prefix}/array/strip'
     manifests = StripManifests(playback, path)
+    if opening is not None:
+        router.prepare_sketches = ReadySketches(manifests, playback, opening).prepare
     threads = anyio.CapacityLimiter(STRIP_THREADS)
     reads = threading.BoundedSemaphore(STRIP_READS)
 

@@ -643,7 +643,7 @@ def build_router(settings, reader):
     from .visibility_playback import register_routes as register_playback
     router.playback_store = register_playback(router, settings, reader)
     from .visibility_strips import register_routes as register_strips
-    register_strips(router, router.playback_store)
+    register_strips(router, router.playback_store, router.opening_view)
     from .sky_events import register_routes as register_sky
     register_sky(router)
 

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
-import {binPixels,colourBins,decodeHover,hoverUrl,hoverValue,hoverView,type HoverStrip,type Raster,type Strip} from '../../lib/visibilityStrips';
+import {binPixels,colourBins,decodeHover,hoverSource,hoverUrl,hoverValue,hoverView,type HoverSource,type HoverStrip,type Raster} from '../../lib/visibilityStrips';
 import {readWithStall,responseError} from '../../lib/playbackBuffer';
 import {DynamicReadout,type Pointer} from './DynamicHover';
 import {rasterCell} from './dynamicHoverModel';
@@ -31,7 +31,7 @@ export function StripCanvas({panel,style,raster}:{panel:StripPanel;style:CSSProp
   const {rev}=panel,r=raster??rev.raster,width=r.columns.length,height=rev.m.freq_mhz.length;
   useEffect(()=>{
     const canvas=ref.current;if(!canvas)return;
-    const ids=panel.sources.map(s=>s?`${s.strip.url}#${s.pair}`:undefined);
+    const ids=panel.drawn.map(s=>s?`${s.strip.url}#${s.pair}`:undefined);
     const base=`${width}x${height}|${r.signature}|${rev.kind}|${panel.limits?.join(',')??'-'}`;
     const before=painted.current;
     if(before?.base===base&&before.ids.length===ids.length&&before.ids.every((id,k)=>id===ids[k]))return;
@@ -40,7 +40,7 @@ export function StripCanvas({panel,style,raster}:{panel:StripPanel;style:CSSProp
       const draw=(c0:number,c1:number)=>{
         if(c1<=c0)return;
         // Without limits every loaded cell still shows the loading shade.
-        const bins=colourBins(r,rev.m,panel.limits?panel.sources:[],rev.kind,panel.limits??[0,1],panel.bins,c0,c1);
+        const bins=colourBins(r,rev.m,panel.limits?panel.drawn:[],rev.kind,panel.limits??[0,1],panel.bins,c0,c1);
         const image=new ImageData(c1-c0,height);
         binPixels(bins,panel.colours,new Uint32Array(image.data.buffer));
         context.putImageData(image,c0,0);
@@ -56,7 +56,7 @@ export function StripCanvas({panel,style,raster}:{panel:StripPanel;style:CSSProp
 
 const hovers=new Map<string,HoverStrip>(),hoverReads=new Map<string,Promise<HoverStrip>>();
 let hoverBytes=0;
-function loadHover(strip:Strip,pair:number,view:string){
+function loadHover(strip:HoverSource,pair:number,view:string){
   const url=hoverUrl(strip,pair,view),held=hovers.get(url);
   if(held){hovers.delete(url);hovers.set(url,held);return Promise.resolve(held);}
   const pending=hoverReads.get(url);if(pending)return pending;
@@ -76,7 +76,7 @@ export function StripReadout({panel,zone,label,pointer,t0,t1,note,elevation}:{pa
   const {rev}=panel,width=rev.raster.columns.length,channels=rev.m.freq_mhz.length;
   const cell=pointer?rasterCell(pointer.x,pointer.y,width,channels):null;
   const sample=cell?rev.raster.columns[cell.column]:-1,row=sample>=0?rev.raster.first+sample:-1;
-  const k=row>=0?rev.raster.chunkOf[row]:-1,source=k>=0?panel.sources[k]:undefined;
+  const k=row>=0?rev.raster.chunkOf[row]:-1,source=k>=0?panel.sources[k]??hoverSource(rev.m,k,rev.encoding,panel.antenna):undefined;
   const view=hoverView(rev.kind,panel.quantity);
   const key=source?hoverUrl(source.strip,source.pair,view):'';
   const [result,setResult]=useState<{key:string;values?:HoverStrip;error?:string}|null>(null);

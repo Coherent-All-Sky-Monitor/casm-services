@@ -1037,16 +1037,25 @@ OPENING_VIEW = dict(resolution='full', statistic='latest', mode='auto', referenc
                     hours=24., fmin=390.625, fmax=484.375, images='none', spectra='real', matrix='none')
 
 
+# What a click on Cross-correlations asks for next.
+CROSS_VIEW = dict(OPENING_VIEW, mode='cross', spectra='none')
+
+
 def register_routes(router,settings,reader):
+    def opening_view():
+        """The gzipped snapshot the Visibilities page opens with."""
+        return snapshot(settings, reader, **OPENING_VIEW)
+
     def prepare():
-        """Compute the opening view of the newest integration before anyone asks for it."""
+        """Compute the opening views of the newest integration before anyone asks for them."""
         try:
-            snapshot(settings, reader, **OPENING_VIEW)
+            opening_view()
+            snapshot(settings, reader, **CROSS_VIEW)
         except HTTPException as exc:
             if exc.status_code != 404:  # 404: no visibilities saved yet
                 raise
 
-    router.prepare_opening_view = prepare
+    router.opening_view, router.prepare_opening_view = opening_view, prepare
     @router.get('/array/hover')
     def array_hover(id: str):
         return hover_store.response(id)

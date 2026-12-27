@@ -55,6 +55,14 @@ export const STRIP_SPLIT_MIN_PARTS=4;
  * so this keeps the split at 4 MB/s and drops it from 8 MB/s up, where it made
  * the whole view 20-120% later. */
 export const STRIP_SPLIT_MAX_RATE=4e6;
+/** A view first loads its sketch (every channel of every fourth integration, a
+ * sixth of the bytes) when at least this many full strips are missing: a
+ * refresh misses one or two. */
+export const SKETCH_MIN_PARTS=8;
+/** Downloads at once for views that are not open yet (sketches of the next
+ * clicks, boards further down): few, because their bytes wait in the SSH tunnel
+ * ahead of the reply to a click. */
+export const STRIP_QUIET_CONCURRENCY=3;
 /** Prefetch starts only after this long without foreground downloads or reads. */
 export const STRIP_PREFETCH_IDLE_MS=10_000;
 /** Prefetch wire bytes per rolling minute; one strip in flight can exceed it once. */
@@ -99,11 +107,13 @@ export const STRIP_EXTRA_TUNNELS=true;
 /** Foreground strip downloads per live extra port, and over all origins. */
 export const STRIP_EXTRA_CONCURRENCY=3;
 export const STRIP_TOTAL_CONCURRENCY=10;
-/** Extra-port probes: reply deadline, re-probe of a live port and first retry of
+/** Extra-port probes: reply deadline (a busy tunnel holds a reply for seconds) and
+ * first retry after none came, re-probe of a live port and first retry of
  * a closed one, longest retry wait (a probe of a closed port is one browser
  * console error), and the shortest gap between probes from online, shown-tab or
  * window-focus events, which probe only once some port has been live (ms). */
-export const STRIP_PROBE_TIMEOUT_MS=1500;
+export const STRIP_PROBE_TIMEOUT_MS=15_000;
+export const STRIP_PROBE_SILENT_MS=5_000;
 export const STRIP_PROBE_INTERVAL_MS=60_000;
 export const STRIP_PROBE_MAX_INTERVAL_MS=15*60_000;
 export const STRIP_PROBE_EVENT_MS=30_000;

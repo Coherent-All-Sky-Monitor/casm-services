@@ -117,6 +117,7 @@ class ChunkSpec:
     delay: str | None = None  # delay model subtracted (delay_model.MODELS); fringe-stopped crosses only
     fit: tuple | None = None  # (start, end) of the delay model fit window, Unix s, with ``delay`` only
     fit_digest: str | None = None  # identity of the fit window's shards, with ``delay`` only
+    step: int = 1  # every step-th saved integration from t0 on; t1 is the last one taken
 
     @property
     def stream(self):
@@ -128,17 +129,18 @@ class ChunkSpec:
 
     @property
     def params(self):
-        # The night window, delay model and their identities are appended only when set, so other chunks keep their validators.
+        # The night window, delay model, their identities and the step are appended only when set, so other chunks keep their validators.
         base = (self.resolution, self.bucket, self.t0, self.t1, list(self.inputs), self.mode,
                 self.reference_input, self.reference, self.fmin, self.fmax)
         return (base + ((list(self.night), self.estimator) if self.night else ())
-                + (('delay', self.delay, list(self.fit), self.fit_digest) if self.delay else ()))
+                + (('delay', self.delay, list(self.fit), self.fit_digest) if self.delay else ())
+                + (('step', self.step) if self.step > 1 else ()))
 
     @property
     def key(self):
         return (self.resolution, self.bucket, self.t0, self.t1, self.inputs, self.mode,
                 self.reference_input, self.reference, self.fmin, self.fmax, self.v, self.night, self.estimator,
-                self.delay, self.fit, self.fit_digest)
+                self.delay, self.fit, self.fit_digest, self.step)
 
     def query(self):
         """Canonical order and shortest round-trip floats: equal content, equal URL."""
@@ -152,17 +154,20 @@ class ChunkSpec:
         if self.delay:
             items += [('delay_model', self.delay), ('delay_window', night_mean.window_query(self.fit)),
                       ('delay_digest', self.fit_digest)]
+        if self.step > 1:
+            items.append(('step', self.step))
         items.append(('v', self.v))
         return urlencode(items, safe=',')
 
 
 def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, resolution, fmin, fmax, v, night=None,
-                night_estimator=None, delay_model=None, delay_window=None, delay_digest=None):
+                night_estimator=None, delay_model=None, delay_window=None, delay_digest=None, step=1):
     """Validate a user-supplied chunk address with the manifest's bounds.
     ``night`` (``start,end``) with ``night_estimator`` (``mean`` or ``median``)
     asks for the night template subtracted (native crosses only). ``delay_model``
     (``linear`` or ``phasor``) with its fit window and the window's shard digest
-    asks for the delay model subtracted (fringe-stopped native crosses only)."""
+    asks for the delay model subtracted (fringe-stopped native crosses only).
+    ``step`` takes every step-th saved integration (native only)."""
     try:
         ids = tuple(int(s) for s in inputs.split(',')) if 0 < len(inputs) <= 160 else ()
     except ValueError:
@@ -172,6 +177,7 @@ def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, res
             or mode == 'cross' and (reference_input is None or not 0 <= reference_input < 256)
             or not np.isfinite([t0, t1, fmin, fmax]).all() or not 0 < fmin < fmax < 1000
             or not t0 <= t1 or bucket_of(t0) != bucket or bucket_of(t1) != bucket
+            or not 1 <= step <= CHUNK_SIZE or step > 1 and resolution != 'full'
             or not re.fullmatch(r'[0-9a-f]{24}', v or '')):
         raise HTTPException(400, 'Invalid playback chunk address')
     window = estimator = None
@@ -195,7 +201,7 @@ def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, res
         digest = delay_models.parse_digest(delay_digest)
     return ChunkSpec(resolution, int(bucket), float(t0), float(t1), ids, mode,
                      int(reference_input) if mode == 'cross' else None, reference, float(fmin), float(fmax), v, window,
-                     estimator, model, fit, digest)
+                     estimator, model, fit, digest, step)
 
 
 def overlapping(rows, t0, t1):
@@ -816,6 +822,11 @@ class PlaybackStore:
             raise HTTPException(422, f'{night_mean.UNAVAILABLE}: {night_mean.OTHER_CHANNELS}')
         if spec.delay and self.held_axes(spec.stream, *spec.fit, fit_rows, fit_ids, spec.resolution)[:3] != axes[:3]:
             raise HTTPException(422, f'{delay_models.UNAVAILABLE}: {delay_models.OTHER_CHANNELS}')
+        if spec.step > 1:
+            if (len(times) - 1) % spec.step:
+                raise HTTPException(409, CHANGED)
+            times = times[::spec.step]
+            rows = [r for r in rows if np.any((times >= r['t0']) & (times <= r['t1']))]
         return rows, positions, times, night_rows, night_ids, fit_rows, fit_ids
 
     def night_templates(self, spec, pairs, night_rows, night_ids):
@@ -901,11 +912,16 @@ class PlaybackStore:
         rows, positions, stamps, night_rows, night_ids, fit_rows, fit_ids = self.chunk_source(spec)
         store = VisStore(self.settings, self.reader)
         pairs = [tuple(sorted(pair)) for pair in spec.pairs]
+        # The full strips read the same integrations again: sampled reads leave the row cache to them.
+        row_cache = self.rows if spec.step == 1 else ReadThrough(self.rows)
         try:
             z, t, f, _ = store.series(spec.stream, spec.t0, spec.t1, pairs, allow_full_fallback=False, rows=rows,
-                                      row_cache=self.rows, cache_start=self.row_window(spec.stream))
+                                      row_cache=row_cache, cache_start=self.row_window(spec.stream))
         except Exception as exc:
             raise HTTPException(410, 'Saved visibility shard unavailable; reopen history') from exc
+        if spec.step > 1:  # a shard can hold integrations between the sampled ones
+            taken = np.isin(t, stamps)
+            z, t = z[taken], t[taken]
         if len(t) != len(stamps) or not np.array_equal(t, stamps):
             raise HTTPException(409, 'Saved timestamps changed; reopen history')
         mask = (f >= spec.fmin) & (f <= spec.fmax)

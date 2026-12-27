@@ -81,10 +81,11 @@ export type BlockSight={near:boolean;visible:boolean;seen:boolean};
 /** What a block may load: nothing before it first comes near; near, its reads
  * run (visible blocks first, priority 0); out of range again it is parked: its
  * drawn view stays, it reads nothing and holds no connection. `ahead`: its turn
- * to load before it comes near (nextBlock); `begun` stays true from then on. */
-export function blockLoad(s:BlockSight,ahead=false,begun=ahead){
-  const on=s.seen||s.near||begun,reads=s.near||ahead;
-  return {on,parked:on&&!reads,priority:s.visible?0:s.near?1:2};
+ * to load before it comes near (nextBlock); `sketch`: out of range it reads
+ * its sketch only (`sketchOnly`); `begun` stays true from either on. */
+export function blockLoad(s:BlockSight,ahead=false,begun=ahead,sketch=false){
+  const on=s.seen||s.near||begun||sketch,reads=s.near||ahead;
+  return {on,parked:on&&!reads&&!sketch,sketchOnly:on&&!reads&&sketch,priority:s.visible?0:s.near?1:2};
 }
 
 /** The board to load in the background, one at a time from the top: none until
@@ -92,6 +93,13 @@ export function blockLoad(s:BlockSight,ahead=false,begun=ahead){
 export function nextBlock(reports:readonly ({held:boolean;error:string;near:boolean}|undefined)[]){
   if(reports.some(r=>!r||r.near&&!r.held&&!r.error))return -1;
   return reports.findIndex(r=>!r!.held&&!r!.error);
+}
+
+/** Whether boards out of range may read their sketches: every board in range has
+ * its picture (or an error). */
+export function sketchBlocks(reports:readonly ({pictured:boolean;error:string;near:boolean}|undefined)[]){
+  const near=reports.filter(r=>r?.near);
+  return near.length>0&&near.every(r=>r!.pictured||!!r!.error);
 }
 
 /** History blocks buffered at once: near blocks in priority order (visible

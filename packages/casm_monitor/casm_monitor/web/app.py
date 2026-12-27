@@ -167,6 +167,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
                 Step('search', 240, lambda: t1_router.prepare(activity_only=False)),
                 Step('SNAP', 15, snap_workspace.prepare),
                 Step('calibration', 900, calibration_router.prepare),
+                Step('waterfall', 5, science_router.prepare_sketches),
             ])
             ready.start()
         yield

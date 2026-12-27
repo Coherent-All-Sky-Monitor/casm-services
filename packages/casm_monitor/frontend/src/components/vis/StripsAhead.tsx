@@ -1,8 +1,11 @@
 import {useStripWaterfalls,type StripCandidate} from './useStripWaterfalls';
 
-/** Draws nothing. While the page shows spectra, the strips of the waterfalls
- * that Dynamic spectrum would open with download already (STRIP_AHEAD). */
-export function StripsAhead({candidate,inputs,paused}:{candidate:StripCandidate;inputs:number[];paused:boolean}){
-  useStripWaterfalls(candidate,inputs,false,undefined,paused,{aside:true,priority:2});
+/** A view that is not open yet: the candidate it would draw, the inputs of one
+ * of its boards, and whether only their sketch is read. */
+export type AheadView={key:string;candidate:StripCandidate;inputs:number[];sketchOnly:boolean};
+
+/** Draws nothing. The waterfalls of a view a click away download already (STRIP_AHEAD). */
+export function StripsAhead({candidate,inputs,sketchOnly,paused}:AheadView&{paused:boolean}){
+  useStripWaterfalls(candidate,inputs,false,undefined,paused,{aside:true,priority:2,sketchOnly});
   return null;
 }

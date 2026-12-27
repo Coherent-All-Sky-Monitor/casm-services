@@ -26,9 +26,9 @@ import {DELAY_AMP_LINE,baselineFlag,baselineOf,delayBlocked,delayChosen,delayLin
 import {crossAxisLabel,crossLabel,nightNote,optionsSummary,processingOf,resultsHeading,titleProcessing,zoomTitle,type Processing,referenceAutoFooter,referenceAutoLabel,altitudeLine} from '../components/vis/processingTitles';
 import {skyShown,useSkyEvents} from '../components/vis/skyEvents';
 import {barReasons} from '../components/vis/processingBar';
-import {antennaTag,boardBlocks,boards,nextBlock,PAGE_LIMIT,pageLine,pageOf,polFilter,polsOf,rebuiltLines,type PolChoice} from '../components/vis/provisionalInputs';
+import {antennaTag,boardBlocks,boards,nextBlock,PAGE_LIMIT,sketchBlocks,pageLine,pageOf,polFilter,polsOf,rebuiltLines,type PolChoice} from '../components/vis/provisionalInputs';
 import {StripBoardBlock,type BlockReport} from '../components/vis/StripBoardBlock';
-import {StripsAhead} from '../components/vis/StripsAhead';
+import {StripsAhead,type AheadView} from '../components/vis/StripsAhead';
 
 /** `night`: cross waterfalls with the night template subtracted, with its statistic and requested window;
  * `delayModel`: with that delay model removed after fringe-stopping. */
@@ -92,14 +92,27 @@ export default function ArrayVisibilityPage() {
     return stripWaterfalls&&prepared?.view==='dynamic'&&ids.length>PAGE_LIMIT?boardBlocks(ids,preparedInputs):null;
   },[selected,preparedData,prepared?.view,pol]);
   const stripInputs=useMemo(()=>blocks?[]:pageOf(stripInputsOf(selected,preparedData),preparedInputs,board).shown,[blocks,selected,preparedData,board]);
-  // What Dynamic spectrum would open with, while the page shows spectra.
-  const aheadView=useMemo(()=>{
-    if(!STRIP_AHEAD||!stripWaterfalls||playback||prepared?.view!=='spectrum'||prepared.data.mode!==mode)return null;
+  // A click on Cross-correlations opens their Dynamic spectrum: its light snapshot, read ahead.
+  const crossUrl=arraySnapshotUrl({mode:'cross',quantity,view:'dynamic',reference,referenceInput,hours,band,powerScale,statistic});
+  const crossAhead=STRIP_AHEAD&&stripWaterfalls&&LIGHT_SNAPSHOT&&!playback&&mode==='auto'&&prepared?.data.mode==='auto';
+  useSpectrumPrefetch(crossAhead?[crossUrl]:[],SPECTRUM_PREFETCH_MS,false);
+  const crossData=crossAhead?readCache.peek<Snapshot>(crossUrl)?.data:undefined;
+  // The waterfalls a click away: every board of the crosses as sketches, and
+  // while the page shows spectra the first board of its own Dynamic spectrum.
+  const aheadViews=useMemo(()=>{
+    const views:AheadView[]=[];
+    if(!STRIP_AHEAD||!stripWaterfalls||playback||!prepared||prepared.data.mode!==mode)return views;
     const ids=polFilter(stripInputsOf(selected,preparedData),preparedInputs,polsOf(preparedInputs).length?pol:'both');
-    const night=nightOn(nightChoice.night,mode,'dynamic',stripWaterfalls),model=delayOf(delayChoice,mode,'dynamic',stripWaterfalls,reference,quantity);
-    return {inputs:ids.length>PAGE_LIMIT?boardBlocks(ids,preparedInputs)[0]?.inputs??[]:ids,
-      candidate:{...prepared,view:'dynamic',night,...(night?{nightEstimator:nightChoice.estimator,nightWindow:nightChoice.window}:{}),...(model?{delayModel:model}:{})}};
-  },[prepared,selected,pol,playback,mode,nightChoice,delayChoice,reference,quantity]);
+    const sets=ids.length>PAGE_LIMIT?boardBlocks(ids,preparedInputs).map(b=>b.inputs):ids.length?[ids]:[];
+    const add=(data:Snapshot,boards:number[][])=>{
+      const night=nightOn(nightChoice.night,data.mode,'dynamic',stripWaterfalls),model=delayOf(delayChoice,data.mode,'dynamic',stripWaterfalls,reference,quantity);
+      const candidate={...prepared,data,view:'dynamic',night,...(night?{nightEstimator:nightChoice.estimator,nightWindow:nightChoice.window}:{}),...(model?{delayModel:model}:{})};
+      boards.forEach((inputs,k)=>views.push({key:`${data.mode}/${inputs.join()}`,candidate,inputs,sketchOnly:k>0}));
+    };
+    if(crossData)add(crossData,sets);
+    if(prepared.view==='spectrum')add(prepared.data,mode==='cross'?sets:sets.slice(0,1));
+    return views;
+  },[prepared,crossData,selected,pol,playback,mode,nightChoice,delayChoice,reference,quantity]);
   // Panels in or near the viewport load first.
   const results=useRef<HTMLElement>(null);
   const onScreen=useCallback(()=>panelsOnScreen(results.current),[]);
@@ -111,11 +124,11 @@ export default function ArrayVisibilityPage() {
   const onReport=useCallback((key:string,r:BlockReport<NonNullable<typeof pageStrips.shown>>|null)=>{
     const old=reports.current.get(key);
     if(r)reports.current.set(key,r);else reports.current.delete(key);
-    if(!old!==!r||old&&r&&(old.shown!==r.shown||old.status!==r.status||old.error!==r.error||old.busy!==r.busy||old.held!==r.held||old.complete!==r.complete||old.parked!==r.parked||old.near!==r.near))setReported(n=>n+1);
+    if(!old!==!r||old&&r&&(old.shown!==r.shown||old.status!==r.status||old.error!==r.error||old.busy!==r.busy||old.pictured!==r.pictured||old.held!==r.held||old.complete!==r.complete||old.parked!==r.parked||old.near!==r.near))setReported(n=>n+1);
   },[]);
   const blockReports=blocks?blocks.map(b=>reports.current.get(b.key)):[];
   const loadingBlock=blocks?.findIndex((_,j)=>blockReports[j]?.status)??-1;
-  const nextBoard=STRIP_AHEAD&&!hiddenStrips&&!reading?nextBlock(blockReports):-1;
+  const nextBoard=STRIP_AHEAD&&!hiddenStrips&&!reading?nextBlock(blockReports):-1,sketchBoards=STRIP_AHEAD&&!hiddenStrips&&sketchBlocks(blockReports);
   const strips=!blocks?pageStrips:{shown:blockReports.find(r=>r?.shown)?.shown??null,error:blockReports.find(r=>r?.error)?.error??'',busy:blockReports.some(r=>r?.busy&&r.near),
     status:loadingBlock<0?'':`${blockReports[loadingBlock]!.status} (${blocks[loadingBlock].label}) · ${blockReports.filter(r=>r?.complete).length} of ${blocks.length} boards drawn`,
     retry:()=>{pageStrips.retry();blockReports.forEach(r=>r?.retry());},extra:pageStrips.extra};
@@ -266,7 +279,7 @@ export default function ArrayVisibilityPage() {
           night={display.night} nightEstimator={display.nightEstimator} nightWindow={display.nightWindow} delayModel={display.delayModel}
           onSelect={(a,b,p,source,q,proc)=>setPairFocus({a,b,p,data:source,quantity:q,processing:proc,template:proc.night?matrixNight:null,fit:proc.delay?matrixDelay:null})}
           onBusy={setMatrixBusy} onNight={setMatrixNight} onDelay={setMatrixDelay} onProcessing={setMatrixProc} onError={setMatrixError}/>
-        :boardPage?<div className="compact-station-grid compact-snap-grid board-blocks">{blocks!.map((b,j)=><StripBoardBlock key={b.key} block={b} ahead={j===nextBoard} inputs={inputs} candidate={prepared}
+        :boardPage?<div className="compact-station-grid compact-snap-grid board-blocks">{blocks!.map((b,j)=><StripBoardBlock key={b.key} block={b} ahead={j===nextBoard} sketch={sketchBoards} inputs={inputs} candidate={prepared}
           reading={reading} paused={hiddenStrips} draw={(a,v)=>draw(a,false,v)} onReport={onReport}/>)}</div>
         :<>
           {shownArrangement==='compact'?<StationPanels inputs={inputs} selected={drawn} draw={draw}/>
@@ -280,7 +293,7 @@ export default function ArrayVisibilityPage() {
             </div></div>}
         </>}
     </section>}
-    {aheadView&&<StripsAhead candidate={aheadView.candidate} inputs={aheadView.inputs} paused={view==='spectrum'&&!own}/>}
+    {aheadViews.map(v=><StripsAhead {...v} key={v.key} paused={view==='spectrum'&&!own}/>)}
     {playback&&data&&<VisibilityPlayback inputs={inputs} initial={{mode:data.mode,view:display.view,quantity:display.quantity,reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:page.paged&&display.view==='matrix'?page.shown:chosen,end:data.t1}} onClose={()=>setPlayback(false)}/>}
     {focus!==null&&focused&&data&&<FigureZoom title={zoomTitle(focused.station,data.mode==='cross'&&panelFor(focused)?.is_auto?referenceAutoLabel(plainLabel,processing):label,display.view)} onClose={()=>setFocus(null)}
       controls={data.mode==='auto'&&display.quantity==='amp'?<PowerScaleControl value={display.powerScale} onChange={setPowerScale}/>:undefined}

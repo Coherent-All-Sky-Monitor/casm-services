@@ -8,7 +8,9 @@
  *   throughput, so separate connections add bandwidth.
  * An origin is used only after its identity reply equals the one from the
  * page's own origin: a refused port, a foreign service, a timeout or another
- * server leaves it unused, without an error shown. Strips are spread over the
+ * server leaves it unused, without an error shown. No reply in time says little
+ * on a busy tunnel, where a probe waits behind the downloads: an origin in use
+ * then stays in use, and one not in use is asked again soon. Strips are spread over the
  * page's origin and the live ones by rendezvous hashing of their path and
  * query, so a strip keeps its origin (and its HTTP cache entry) while the set
  * of live origins is unchanged. */
@@ -24,8 +26,8 @@ export type TunnelOptions={
   names?:string[];
   /** Probe reads: quiet, never page foreground work. */
   fetch:(url:string,init:RequestInit)=>Promise<Response>;
-  /** Probe reply deadline (ms). */
-  timeoutMs:number;
+  /** Probe reply deadline (ms), and the first wait after a probe without a reply. */
+  timeoutMs:number;silentMs:number;
   /** Re-probe of a live port, and the first wait after a probe that failed (ms). */
   intervalMs:number;
   /** The wait after failed probes doubles up to this (ms): each probe of a closed port is one browser console error. */
@@ -36,7 +38,9 @@ export type TunnelOptions={
   eventMs:number;
   now?:()=>number;schedule?:(run:()=>void,ms:number)=>()=>void;
 };
-type Port={port:number;label:string;origin:string;live:boolean;misses:number;faults:number;due:number};
+type Port={port:number;label:string;origin:string;live:boolean;misses:number;faults:number;due:number;probing:boolean;again:boolean};
+/** One identity read: the server's id; 'silent': no reply in time; null: refused, foreign or not JSON. */
+type Identity={id:string}|'silent'|null;
 
 export const loopbackPage=(p:{hostname:string})=>p.hostname==='127.0.0.1'||p.hostname==='localhost';
 
@@ -58,11 +62,11 @@ export function rendezvous(key:string,labels:string[]){
 
 export class StripTunnels {
   readonly ports:Port[];
-  private running=false;private probing=false;private again=false;private lastEvent=-Infinity;private everLive=false;
+  private running=false;private lastEvent=-Infinity;private everLive=false;private own:Promise<Identity>|null=null;
   private cancel:(()=>void)|null=null;private listeners=new Set<(retired:string[])=>void>();
   constructor(private o:TunnelOptions){
     const {protocol,hostname,port}=o.page;
-    const entry=(label:string,host:string,p:number):Port=>({port:p,label,origin:`${protocol}//${host}:${p}`,live:false,misses:0,faults:0,due:-Infinity});
+    const entry=(label:string,host:string,p:number):Port=>({port:p,label,origin:`${protocol}//${host}:${p}`,live:false,misses:0,faults:0,due:-Infinity,probing:false,again:false});
     this.ports=[...(port?o.names??[]:[]).filter(n=>n!==hostname).map(n=>entry(n,n,Number(port))),
       ...o.ports.filter(p=>String(p)!==port).map(p=>entry(String(p),hostname,p))];
   }
@@ -88,11 +92,12 @@ export class StripTunnels {
   subscribe(listener:(retired:string[])=>void){this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};}
   /** Probe the ports that are due, then keep probing on their schedules. */
   start(){if(!this.running){this.running=true;this.run();}}
-  /** Stop probing and send every strip to the page's origin. Live ports are
-   * dropped and probed at the next start before any strip uses them. */
+  /** Stop probing and send every strip to the page's origin. The next start
+   * probes every port that was live; strips use the page's other name meanwhile,
+   * a tunnel only after its probe. */
   stop(){
     this.running=false;this.cancel?.();this.cancel=null;
-    for(const p of this.ports)if(p.live){p.live=false;p.faults=0;p.due=-Infinity;}
+    for(const p of this.ports)if(p.live){p.live=this.named(p.origin);p.faults=0;p.due=-Infinity;}
   }
   /** Online, a shown tab or a focused window: every port is due now (probed now
    * while running), once some port has been live in this tab. */
@@ -113,7 +118,8 @@ export class StripTunnels {
     else{p.due=this.now();this.run();}
     return true;
   }
-  ok(origin:string){const p=this.ports.find(x=>x.origin===origin);if(p)p.faults=0;}
+  /** A strip arrived from `origin`: as good as a probe. */
+  ok(origin:string){const p=this.ports.find(x=>x.origin===origin);if(p){p.faults=0;if(p.live)p.due=this.now()+this.o.intervalMs;}}
   /** A strip failed on extra port `origin`: whether to try it on the page's
    * origin now. A readable HTTP error status came from the server through a
    * working port: retryable ones (408, 429, 5xx) go to the page's origin and
@@ -136,45 +142,49 @@ export class StripTunnels {
   }
   private run(){
     if(!this.running)return;
-    if(this.probing){this.again=true;return;}
-    const now=this.now(),due=this.ports.filter(p=>p.due<=now);
-    if(!due.length){this.arm();return;}
-    this.probing=true;
-    void this.round(due).finally(()=>{this.probing=false;if(this.again){this.again=false;this.run();}else this.arm();});
+    const now=this.now();
+    for(const p of this.ports)if(p.due<=now){
+      if(p.probing)p.again=true;
+      else void this.probe(p);
+    }
+    this.arm();
   }
   /** Wake at the earliest due probe. */
   private arm(){
     this.cancel?.();this.cancel=null;
-    if(!this.running||this.probing)return;
-    const next=Math.min(...this.ports.map(p=>p.due));
+    if(!this.running)return;
+    const next=Math.min(...this.ports.filter(p=>!p.probing).map(p=>p.due));
     if(Number.isFinite(next))this.cancel=this.schedule(()=>{this.cancel=null;this.run();},Math.max(0,next-this.now()));
   }
-  /** One identity read: its id, or null for any failure (refused, foreign, timeout, not JSON). */
-  private async identity(url:string):Promise<string|null>{
-    const controller=new AbortController(),cancel=this.schedule(()=>controller.abort(),this.o.timeoutMs);
+  private async identity(url:string):Promise<Identity>{
+    let late=false;
+    const controller=new AbortController(),cancel=this.schedule(()=>{late=true;controller.abort();},this.o.timeoutMs);
     try{
       const r=await this.o.fetch(url,{signal:controller.signal,cache:'no-store',credentials:'omit'});
       if(!r.ok)return null;
       const body=await r.json();
-      return typeof body?.instance==='string'&&body.instance?body.instance:null;
-    }catch{return null;}
+      return typeof body?.instance==='string'&&body.instance?{id:body.instance}:null;
+    }catch{return late?'silent':null;}
     finally{cancel();}
   }
-  private async round(due:Port[]){
-    const ids=await Promise.all(due.map(p=>this.identity(p.origin+IDENTITY_PATH)));
-    // The page's own id is read only when some port answered: no request otherwise.
-    const own=ids.some(Boolean)?await this.identity(IDENTITY_PATH):null;
-    const now=this.now(),retired:Port[]=[];
-    let added=false;
-    due.forEach((p,k)=>{
-      if(own&&ids[k]===own){
-        if(!p.live){p.live=true;added=true;this.everLive=true;}
-        p.faults=0;p.misses=0;p.due=now+this.o.intervalMs;
-      }else{
-        if(p.live)retired.push(p);
-        p.misses++;p.due=now+Math.min(this.o.maxIntervalMs,this.o.intervalMs*2**(p.misses-1));
-      }
-    });
-    if(retired.length||added)this.change(retired,added);
+  /** Ask one port. The page's own id is read only when some port answered, once
+   * for the ports that answer together: no request otherwise. */
+  private async probe(p:Port){
+    p.probing=true;p.again=false;
+    const theirs=await this.identity(p.origin+IDENTITY_PATH);
+    let own:Identity=null;
+    if(theirs&&theirs!=='silent')own=await (this.own??=this.identity(IDENTITY_PATH).finally(()=>{this.own=null;}));
+    p.probing=false;
+    const now=this.now(),silent=theirs==='silent'||own==='silent',wasLive=p.live;
+    if(theirs&&own&&!silent&&(theirs as {id:string}).id===(own as {id:string}).id){
+      p.live=true;this.everLive=true;p.faults=0;p.misses=0;p.due=now+this.o.intervalMs;
+      if(!wasLive)this.change([],true);
+    }else if(silent&&wasLive)p.due=now+this.o.intervalMs;
+    else{
+      p.misses++;const due=now+Math.min(this.o.maxIntervalMs,(silent?this.o.silentMs:this.o.intervalMs)*2**(p.misses-1));
+      if(wasLive)this.change([p]);
+      p.due=due;
+    }
+    if(p.again){p.again=false;p.due=now;this.run();}else this.arm();
   }
 }

@@ -1,11 +1,15 @@
-import {coverage,manifestRaster,positionKey,segmentsOf,type Raster,type ScaleKind,type Segment,type Source,type StripCache,type StripEncoding,type StripManifest} from '../../lib/visibilityStrips';
-import {STRIP_FIRST_MARGIN} from './stripSettings';
+import {coverage,manifestRaster,positionKey,segmentsOf,sketchOf,type Raster,type ScaleKind,type Segment,type Source,type StripCache,type StripEncoding,type StripManifest} from '../../lib/visibilityStrips';
+import {SKETCH_MIN_PARTS,STRIP_FIRST_MARGIN} from './stripSettings';
 
 /** What the page asks to draw. `identity` covers everything but the window end,
  * so a refresh keeps it and a control or selection change does not. */
 export type StripTarget={identity:string;encoding:StripEncoding;kind:ScaleKind;inputs:number[]};
-/** A target resolved against one manifest and the strips held now. */
-export type Revision=StripTarget&{mk:string;m:StripManifest;raster:Raster;sources:Map<number,Source[]>;missing:number[][];complete:boolean;covered:number};
+/** A target resolved against one manifest and the strips held now. `sources`:
+ * the full strips. `drawn`: the same, with the sketch where a full strip is not
+ * there yet. `sketch`: the sketch strips of an incomplete view; `pictured`: every
+ * integration of every antenna has something to draw. */
+export type Revision=StripTarget&{mk:string;m:StripManifest;raster:Raster;sources:Map<number,Source[]>;missing:number[][];complete:boolean;covered:number;
+  drawn:Map<number,Source[]>;sketch?:{table:StripManifest;sources:Map<number,Source[]>;missing:number[][]};pictured:boolean};
 /** Colour limits and the count of cells with a value over the whole window
  * (`valid`, null until every strip is held and counted). */
 export type LimitState={limits:[number,number]|null;final:boolean;valid:number|null;job?:{key:string;kind:ScaleKind;segments:Segment[]}};
@@ -23,9 +27,33 @@ function rasterOf(m:StripManifest){
 
 export function revision(target:StripTarget,m:StripManifest,cache:StripCache):Revision{
   const {sources,missing}=coverage(m,target.encoding,target.inputs,cache);
-  const covered=missing.filter(x=>!x.length).length;
-  return {...target,mk:`${m.id}|${target.encoding}|${target.kind}|${target.inputs.join(',')}`,m,raster:rasterOf(m),
-    sources,missing,complete:covered===m.chunks.length,covered};
+  const covered=missing.filter(x=>!x.length).length,complete=covered===m.chunks.length;
+  const out:Revision={...target,mk:`${m.id}|${target.encoding}|${target.kind}|${target.inputs.join(',')}`,m,raster:rasterOf(m),
+    sources,missing,complete,covered,drawn:sources,pictured:complete};
+  const s=complete?undefined:sketchOf(m);
+  if(!s)return out;
+  const held=coverage(s.table,target.encoding,target.inputs,cache),drawn=new Map<number,Source[]>();
+  for(const [a,full] of sources){
+    const own=held.sources.get(a)!;
+    drawn.set(a,full.map((x,k)=>{const y=own[s.chunkOf[k]];return x??(y&&{...y,rows:s.rows[k]});}));
+  }
+  return {...out,drawn,sketch:{table:s.table,...held},pictured:[...drawn.values()].every(list=>list.every(Boolean))};
+}
+
+/** The sketch strips to download, newest first: those that show something of a
+ * full strip which is neither here nor in the browser's store (`stored`). None
+ * when under SKETCH_MIN_PARTS of these are missing: they arrive as soon. */
+export function sketchPlan(rev:Revision,stored:(url:string)=>boolean){
+  const urls:string[]=[],contexts=new Map<string,{m:StripManifest;k:number;encoding:StripEncoding}>(),s=rev.sketch&&sketchOf(rev.m);
+  if(!s)return {urls,contexts};
+  const absent=rev.missing.flatMap((x,k)=>x.length&&!stored(`${rev.m.chunks[k].url}&encoding=${rev.encoding}`)?[k]:[]);
+  if(absent.length<SKETCH_MIN_PARTS)return {urls,contexts};
+  for(const p of [...new Set(absent.map(k=>s.chunkOf[k]))].sort((a,b)=>b-a)){
+    if(!rev.sketch!.missing[p].length)continue;
+    const url=`${s.table.chunks[p].url}&encoding=${rev.encoding}`;
+    urls.push(url);contexts.set(url,{m:s.table,k:p,encoding:rev.encoding});
+  }
+  return {urls,contexts};
 }
 
 /** Antennas missing where others are already held: fetched as their own subset
@@ -191,8 +219,8 @@ export function newestChunks(m:StripManifest,span:number){
 }
 
 /** Final limits once every chunk is held; until then provisional limits from the
- * newest `span`, fixed for this manifest so colours do not shift while older
- * strips arrive. Unknown limits come back with the job that computes them.
+ * sketch of the whole window, or without one from the newest `span`, fixed for
+ * this manifest so colours do not shift while older strips arrive. Unknown limits come back with the job that computes them.
  * Phase limits are fixed; its job only counts cells with a value. */
 export function panelLimits(rev:Revision,antenna:number,memo:Map<string,WindowStats>,span:number):LimitState{
   const src=rev.sources.get(antenna)!,kind=rev.kind,phase=kind==='phase';
@@ -203,6 +231,13 @@ export function panelLimits(rev:Revision,antenna:number,memo:Map<string,WindowSt
     job={key,kind,segments};
   }
   if(phase)return {limits:[-Math.PI,Math.PI],final:true,valid:null,job};
+  const sketch=rev.sketch?.sources.get(antenna);
+  if(sketch?.every(Boolean)){
+    const segments=segmentsOf(rev.sketch!.table,sketch),key=limitKey(kind,segments),known=memo.get(key);
+    if(known)return {limits:known.limits,final:false,valid:null,job};
+    job??={key,kind,segments};
+    return {limits:null,final:false,valid:null,job};
+  }
   const newest=newestChunks(rev.m,span);
   if(newest.every(k=>src[k])){
     const segments=segmentsOf(rev.m,src.map((s,k)=>newest.includes(k)?s:undefined)),key=limitKey(kind,segments),known=memo.get(key);
@@ -221,11 +256,13 @@ export const noSamples=(fromStrips:boolean,valid:number|null|undefined,validFrac
 /** Whether to show `target` now. Same manifest: always (progress). Ready
  * (held and limits known): always. A refresh of the same view, or a held view
  * still computing limits, keeps the current picture; anything else that must
- * download fills in progressively. */
+ * download fills in progressively. A refresh also replaces a picture that is
+ * still filling in once it is `drawable`: all of it drawn, with limits. */
 export function shouldCommit(shown:Pick<Revision,'mk'|'identity'|'complete'>|null,target:Pick<Revision,'mk'|'identity'|'complete'>|null,ready:boolean,
-  held=false){
+  held=false,drawable=false){
   if(!target)return false;
   if(!shown||shown.mk===target.mk||ready)return true;
+  if(drawable&&!shown.complete&&shown.identity===target.identity)return true;
   // A refresh, or a `held` change (the night statistic), keeps the drawn view until the new one is final.
   if(shown.identity===target.identity||held||target.complete)return false;
   return true;
