@@ -238,11 +238,10 @@ and weights keep `layout_csv`. Removing the block returns every consumer to
   11.4 h). The budget counts the requested inputs, also for older
   integrations that hold fewer.
   The latest-spectrum read (`statistic=latest`, `images=none`) reads two
-  integrations and is not shortened. Playback manifests and strips take at most 32 inputs. Above that the
-  page draws Dynamic spectrum and History as one block per board, each with its own strip table or
-  manifest read as it scrolls into view; All pairs shows one board at a time
-  ([details](visibility-playback.md#all-boards-on-one-page)). Strips are `format=3` by default and the
-  strip table `version` is 3 ([format table](visibility-playback.md#page-waterfall-strips)).
+  integrations and is not shortened. Strip tables take at most 32 inputs. Above that the
+  page draws Dynamic spectrum and History as one block per board, each with its own strip table; All pairs shows one board at a time
+  ([details](visibility-playback.md#all-boards-on-one-page)). Strips are `format=3` by default, the picture drawn
+  first is `format=4`, and the strip table `version` is 4 ([format table](visibility-playback.md#page-waterfall-strips)).
 
 ## `GET /api/vis/times?t0=<iso>&t1=<iso>`
 

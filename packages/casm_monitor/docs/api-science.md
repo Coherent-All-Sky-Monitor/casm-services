@@ -10,7 +10,7 @@ generation or deployment occur through these endpoints.
 Live remains the default. **History** opens the paused viewer directly for saved autos,
 reference-cross spectra and moving dynamic spectra, including the upper
 triangle. See [visibility playback](visibility-playback.md) for controls,
-fixed scales, scientific conventions and the bounded numeric-chunk API.
+fixed scales, scientific conventions and the strip and chunk APIs.
 
 `/vis` opens **Visibilities**: large white figures grouped by station row,
 north to south and west to east, beside a clickable layout map. The default
@@ -287,7 +287,7 @@ not Jy; a logarithmic magnitude scale is labelled as such, not as dB.
 Hovering Live/history dynamic spectra and their enlarged or all-pairs views
 shows the actual preview-cell time, MHz and value/units, before colour clipping.
 Gaps remain missing. Live previews fetch their numerical companion lazily;
-movies use already-buffered data. See [hover API/budgets](visibility-playback.md#numeric-hover).
+History reads the exact values of the pointed pair and part. See [hover API/budgets](visibility-playback.md#numeric-hover).
 Axes use rounded intermediate ticks rather than endpoints alone. Dynamic
 frequency/time tick density follows the rendered image size, including zoom;
 the default band uses 10 MHz frequency ticks in overview panels and 5 MHz in

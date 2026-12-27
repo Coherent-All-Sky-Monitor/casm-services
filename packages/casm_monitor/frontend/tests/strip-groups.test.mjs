@@ -67,7 +67,7 @@ function rig({size=3,concurrency=2,extra=0}={}){
   });
   const cache=new lib.StripCache(1e9);
   const loader=new lib.StripLoader(cache,(u,signal,background,origin)=>run(single,{url:u,background,origin},signal).then(()=>strip(u)),()=>{},
-    {concurrency,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>new Set(),
+    {concurrency,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>new Set(),
       groups:{size:u=>u.startsWith('s')?0:size,same:(a,b)=>a[0]===b[0],
         load:(urls,signal,background,origin,arrived)=>run(joined,{urls,background,origin,bring:u=>arrived(u,strip(u))},signal)},
       origins:extra?{of:()=>'',live:()=>['X'],limit:()=>extra,total:concurrency+extra,fault:o=>{faults.push(o);return true;},ok:()=>{}}:undefined});

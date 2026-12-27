@@ -8,6 +8,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Visibilities waterfalls draw first from every 4th integration, at every frequency channel, and
+  the other integrations fill in. The picture a click would show next (cross-correlations, phase)
+  downloads ahead of the click. At 1 MB/s and 0.3 s round trip |V| of the crosses draws 0.8 s after
+  the click instead of 18 s.
+- History draws from the same parts as the live page instead of loading the whole period first: it
+  opens in 0.5 to 3 s on that link instead of 5 minutes, and steps, seeks, phase and other boards
+  draw in 0.1 to 1 s. It asks `/api/science/array/history-strips`; the older playback endpoints stay
+  for API clients.
+- History goes on loading in a hidden browser tab, and after its window is closed or left for
+  another page, until all of it is here or for 10 minutes. A hidden tab used to stop its downloads.
+- The page asks for as many waterfall parts at once as the link carries (3 to 10), so a click does
+  not wait behind parts queued in the SSH tunnel. Strip tables are version 4, without the colours.
 - The Overview dynamic spectrum shows every native channel and is drawn in the browser from
   the same strips as Visibilities. The server no longer renders an image for each open page.
   Periods over 24 hours, or older than the native cache, still show the 8-channel average.
@@ -40,6 +52,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- History, All pairs: a whole 12-input board (78 pairs) is drawn. The server refused more than 66.
+- A busy SSH tunnel no longer makes the page drop its second loopback name: the check waits 15 s
+  for the reply instead of 1.5 s.
 - The store size on the status strip is estimated from the newest shards of each stream. Before,
   the collector walked every file of the store, hit its 120 s limit and stored no size.
 

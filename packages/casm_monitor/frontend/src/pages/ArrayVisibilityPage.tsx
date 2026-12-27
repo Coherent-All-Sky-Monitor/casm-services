@@ -7,7 +7,7 @@ import "../array-vis-compact.css";
 import { FigureZoom } from "../components/FigureZoom";
 import { PairMatrix, PairTile } from "../components/vis/PairMatrix";
 import { SnapPanels, StationPanels } from "../components/vis/StationPanels";
-import { VisibilityPlayback } from "../components/vis/VisibilityPlayback";
+import { HistoryAhead, VisibilityPlayback, type MovieOptions } from "../components/vis/VisibilityPlayback";
 import {PowerScale,powerLabel} from '../components/powerScale';
 import {PowerScaleControl} from '../components/PowerScaleControl';
 import {useDelayedBusy,usePreparedView} from '../components/RefreshState';
@@ -46,7 +46,7 @@ export default function ArrayVisibilityPage() {
   const [reference,setReference]=useSelection('reference',D.reference),[referenceInput,setReferenceInput]=useSelection('referenceInput',D.referenceInput),[hours,setHours]=useSelection('hours',D.hours);
   const [arrangement,setArrangement]=useSelection('arrangement',D.arrangement);
   const [powerScale,setPowerScale]=useSelection<PowerScale>('powerScale',D.powerScale);
-  const [playback,setPlayback]=useState(false);
+  const [playback,setPlayback]=useState(false),[askHistory,setAskHistory]=useState(false),[settled,setSettled]=useState(false);
   const [zone,setZone]=useSelection('zone',D.zone),[statistic,setStatistic]=useSelection<"latest"|"mean">('statistic',D.statistic),[log,setLog]=useSelection('log',D.log);
   const [fmin,setFmin]=useSelection('fmin',D.fmin),[fmax,setFmax]=useSelection('fmax',D.fmax),[band,setBand]=useSelection('band',D.band);
   const [validationError,setError]=useState("");
@@ -116,8 +116,8 @@ export default function ArrayVisibilityPage() {
   // Panels in or near the viewport load first.
   const results=useRef<HTMLElement>(null);
   const onScreen=useCallback(()=>panelsOnScreen(results.current),[]);
-  // While another view's snapshot loads, the drawn waterfalls stay but their strip reads stop.
-  const hiddenStrips=PAUSE_HIDDEN_STRIPS&&view!=='dynamic';
+  // While another view's snapshot loads or History is open, the drawn waterfalls stay but their strip reads stop.
+  const hiddenStrips=playback||PAUSE_HIDDEN_STRIPS&&view!=='dynamic';
   const pageStrips=useStripWaterfalls(stripWaterfalls&&!blocks?prepared:null,stripInputs,reading,onScreen,hiddenStrips);
   // Board blocks report their views; the page re-renders when one changes.
   const reports=useRef(new Map<string,BlockReport<NonNullable<typeof pageStrips.shown>>>()),[,setReported]=useState(0);
@@ -190,6 +190,12 @@ export default function ArrayVisibilityPage() {
   // Jump without smooth scrolling: boards passed on the way do not start loading.
   const jump=(id:string)=>document.getElementById(id)?.scrollIntoView({block:'start'});
   const shownArrangement=provisional?'snap':arrangement;
+  // What History opens with. Its first picture is read ahead for the boards it
+  // opens on: once this page has drawn everything on screen, or with the pointer on its button.
+  const history:MovieOptions|null=data?{mode:data.mode,view:display.view,quantity:display.quantity,reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:page.paged&&display.view==='matrix'?page.shown:chosen,end:data.t1}:null;
+  const historySets=display.view!=='matrix'&&chosen.length>PAGE_LIMIT?boardBlocks(chosen,inputs).slice(0,2).map(b=>b.inputs):history?.selected.length?[history.selected]:[];
+  const still=!!data&&!busy&&blockReports.every(r=>!r?.near||r.complete||!!r.error);
+  useEffect(()=>{if(STRIP_AHEAD&&still)setSettled(true);},[still]);
   const rows=[...new Set(inputs.filter(a=>chosen.includes(a.packet_idx)).map(a=>location(a).row))].sort((a,b)=>b-a);
   const toggle=(p:number)=>setSelected(chosen.includes(p)?chosen.filter(i=>i!==p):[...chosen,p]);
   const focused=inputs.find(a=>a.packet_idx===focus);
@@ -239,7 +245,7 @@ export default function ArrayVisibilityPage() {
         :delayChosen(delayChoice,mode,view,stripWaterfalls,reference)&&quantity==='amp'&&<p className="array-delay-line" role="note">{DELAY_AMP_LINE}</p>}
       {skyOn&&data&&sky.error&&<p className="sky-notice" role="note">Source elevation unavailable ({sky.error}); the plots are unchanged.</p>}</>}/>;
   return <div className="workspace-page array-page"><div className="page-heading array-page-heading"><div><p className="eyebrow">ARRAY SNAPSHOT</p><h2>Visibilities</h2><p className="muted">{chosen.length} {provisional?'inputs':'antennas'} selected · Rolling visibilities · {shownArrangement==='snap'&&view!=='matrix'?'SNAP / ADC order':'station order'}.</p></div></div>
-    <div className="vis-history-mode"><button aria-pressed={!playback} onClick={()=>setPlayback(false)}>Live</button><button aria-pressed={playback} disabled={!data||!chosen.length} onClick={()=>setPlayback(true)}>History</button><p>Live · rolling snapshot</p></div>
+    <div className="vis-history-mode"><button aria-pressed={!playback} onClick={()=>setPlayback(false)}>Live</button><button aria-pressed={playback} disabled={!data||!chosen.length} onPointerEnter={()=>setAskHistory(true)} onPointerLeave={()=>setAskHistory(false)} onFocus={()=>setAskHistory(true)} onBlur={()=>setAskHistory(false)} onClick={()=>setPlayback(true)}>History</button><p>Live · rolling snapshot</p></div>
     {error&&<Notice>{error}</Notice>}
     {nightNotice&&<Notice>{nightNotice}</Notice>}
     {data?.window_note&&<Notice>{data.window_note}</Notice>}
@@ -294,7 +300,8 @@ export default function ArrayVisibilityPage() {
         </>}
     </section>}
     {aheadViews.map(v=><StripsAhead {...v} key={v.id} paused={view==='spectrum'&&!own} onPicture={setFirstAhead}/>)}
-    {playback&&data&&<VisibilityPlayback inputs={inputs} initial={{mode:data.mode,view:display.view,quantity:display.quantity,reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:page.paged&&display.view==='matrix'?page.shown:chosen,end:data.t1}} onClose={()=>setPlayback(false)}/>}
+    {playback&&history&&<VisibilityPlayback inputs={inputs} initial={history} onClose={()=>setPlayback(false)}/>}
+    {!playback&&history&&(settled||askHistory)&&<HistoryAhead options={history} sets={historySets} asked={askHistory}/>}
     {focus!==null&&focused&&data&&<FigureZoom title={zoomTitle(focused.station,data.mode==='cross'&&panelFor(focused)?.is_auto?referenceAutoLabel(plainLabel,processing):label,display.view)} onClose={()=>setFocus(null)}
       controls={data.mode==='auto'&&display.quantity==='amp'?<PowerScaleControl value={display.powerScale} onChange={setPowerScale}/>:undefined}
       actions={<><p>Pinned snapshot. Cross panels use V(target, reference).</p>

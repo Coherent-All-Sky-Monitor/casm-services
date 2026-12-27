@@ -102,19 +102,6 @@ export function sketchBlocks(reports:readonly ({pictured:boolean;error:string;ne
   return near.length>0&&near.every(r=>r!.pictured||!!r!.error);
 }
 
-/** History blocks buffered at once: near blocks in priority order (visible
- * first, then page order) while their movies fit `budget` bytes together; the
- * first near block always, so one oversized board streams as before. A block
- * whose size is unknown (no manifest yet) waits. */
-export function admitBlocks(blocks:readonly {key:string;priority:number;bytes:number|null}[],budget:number){
-  const out=new Set<string>();let used=0;
-  for(const b of [...blocks].filter(b=>b.priority<2&&b.bytes!==null).sort((a,b)=>a.priority-b.priority)){
-    if(out.size&&used+b.bytes!>budget)continue;
-    out.add(b.key);used+=b.bytes!;
-  }
-  return out;
-}
-
 type Rebuilt={provisional?:{date?:string|null;note?:string|null;order_note?:string|null}|null;selection_note?:string;positions_note?:string;
   not_correlated?:{label?:string|null;packet_idx:number;note:string}[];rewired?:{ts:number;note?:string|null}|null;
   reindexed?:{ts:number;note?:string|null}|null;frequency_note?:string|null};

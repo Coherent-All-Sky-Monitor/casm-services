@@ -49,7 +49,7 @@ test('the loader runs no more strips at once than the link carries',async()=>{
   let limit=2;const started=[],pending=new Map();
   const flow={asked:()=>{},arrived:()=>{},ended:()=>{},limit:()=>limit};
   const loader=new lib.StripLoader(new lib.StripCache(1e9),url=>new Promise(resolve=>{started.push(url);pending.set(url,()=>resolve({url,bytes:1,wire:1}));}),()=>{},
-    {concurrency:6,flow,prefetch:false,hidden:()=>false,estimate:()=>1,keep:()=>new Set()});
+    {concurrency:6,flow,prefetch:false,paused:()=>false,estimate:()=>1,keep:()=>new Set()});
   loader.plan(['a','b','c','d','e','f'],[]);
   assert.deepEqual(started,['a','b']);
   limit=4;pending.get('a')();await new Promise(r=>setTimeout(r,5));

@@ -159,7 +159,7 @@ def main():
             assert limits(plot)==zoomed,(label,'back')
             click(dialog.get_by_role('button',name='Inspect',exact=True))
             frame()
-            background=[path for path in report['requests'][before:] if label.endswith('history') and path in ('/api/science/array/playback-chunk','/api/snap-workspace/spectra-playback-frames')]
+            background=[path for path in report['requests'][before:] if label.endswith('history') and path in ('/api/science/array/strip','/api/science/array/strip-group','/api/science/array/history-strips','/api/snap-workspace/spectra-playback-frames')]
             unexpected=[path for path in report['requests'][before:] if path not in background]
             assert not unexpected,(label,'zoom fetched data',unexpected)
             if background:report.setdefault('continued_prefetch',[]).append(dict(plot=label,requests=len(background)))

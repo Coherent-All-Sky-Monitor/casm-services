@@ -1,5 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {CHUNK_RETRY_DELAYS,CHUNK_STALL_MS,MANIFEST_RETRY_DELAYS,MANIFEST_STALL_MS,RENEWAL_DELAYS} from './visibilityPlaybackModel';
+import {HiddenTab} from '../../lib/hiddenTab';
+import {carried} from './carriedHistory';
 import {PlaybackRequestError,readWithStall,responseError,withRetries} from '../../lib/playbackBuffer';
 import {foregroundActivity,quietFetch} from '../../lib/foregroundActivity';
 import {readCache} from '../../lib/readCache';
@@ -15,7 +17,7 @@ import {userInput} from '../../lib/userInput';
 import {firstGroup,panelLimits,partialAntennas,plan,revision,shouldCommit,sketchPlan,slowLink,SplitSession,stripError,
   type Revision,type SplitState,type StripTarget,type WindowStats} from './stripWaterfallModel';
 import {columnOrder,matrixColumns,matrixCommit,matrixFitOf,matrixLimitMessage,matrixPlan,type MatrixCandidate} from './stripMatrixModel';
-import {MATRIX_CACHE_BYTES,MATRIX_CAP_RATE,MATRIX_CONCURRENCY,MATRIX_FILL,MATRIX_STRIP_BYTES,PROVISIONAL_S,STRIP_CACHE_BYTES,STRIP_CONCURRENCY,STRIP_EARLY_INPUT_MS,STRIP_EARLY_PREFETCH,STRIP_EARLY_REFRESH_MS,STRIP_EARLY_VIEWS,STRIP_EXTRA_CONCURRENCY,
+import {MATRIX_CACHE_BYTES,MATRIX_CAP_RATE,MATRIX_CONCURRENCY,MATRIX_FILL,MATRIX_STRIP_BYTES,PROVISIONAL_S,STRIP_AWAY_MS,STRIP_CACHE_BYTES,STRIP_CONCURRENCY,STRIP_EARLY_INPUT_MS,STRIP_EARLY_PREFETCH,STRIP_EARLY_REFRESH_MS,STRIP_EARLY_VIEWS,STRIP_EXTRA_CONCURRENCY,
   STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_GROUP_CELLS,STRIP_GROUP_MAX,STRIP_STORE,STRIP_STORE_ANTENNAS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_FLOW,STRIP_LINGER_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,STRIP_QUIET_CONCURRENCY,
   STRIP_PREFETCH_IDLE_MS,STRIP_PROBE_EVENT_MS,STRIP_PROBE_INTERVAL_MS,STRIP_PROBE_MAX_INTERVAL_MS,STRIP_PROBE_SILENT_MS,STRIP_PROBE_TIMEOUT_MS,STRIP_SCREEN_FIRST,STRIP_SPLIT_MAX_RATE,
   STRIP_SPLIT_MIN_PARTS,STRIP_TOTAL_CONCURRENCY} from './stripSettings';
@@ -39,10 +41,16 @@ export type StripView={rev:Revision;panels:Map<number,StripPanel>};
 
 // One cache, loader and manifest table per tab: they outlive page visits.
 const listeners=new Set<()=>void>();
-let notifyTimer:ReturnType<typeof setTimeout>|undefined,notifyAt=Infinity,notifiedAt=-Infinity;
+let notifyTimer:ReturnType<typeof setTimeout>|undefined,notifyAt=Infinity,notifiedAt=-Infinity,asked=false;
 /** Coalesced re-render of every user, 40 ms after a change and at least `gap` ms
  * after the last one. */
 function notify(gap=0){
+  // Browsers run the timers of a hidden tab only once a second to once a minute:
+  // there each finished download asks for the next ones itself.
+  if(hidden()){
+    if(!asked){asked=true;queueMicrotask(()=>{asked=false;listeners.forEach(f=>f());});}
+    return;
+  }
   const now=performance.now(),at=Math.max(now+40,notifiedAt+gap);
   if(at>=notifyAt)return;
   clearTimeout(notifyTimer);notifyAt=at;
@@ -56,6 +64,7 @@ type Context={m:StripManifest;k:number;encoding:StripEncoding};
 type LimitJobs=Map<string,{kind:ScaleKind;segments:Segment[]}>;
 let contexts=new Map<string,Context>(),keep=new Set<string>();
 const hidden=()=>typeof document!=='undefined'&&document.hidden;
+const away=new HiddenTab(STRIP_AWAY_MS);away.set(hidden());
 const cellBytes=(m:StripManifest,e:StripEncoding)=>(e==='phase'?1:2)*(m.format>=2?1:2);
 
 /** The other loopback name of the page's port (STRIP_LOOPBACK_NAMES) and extra
@@ -125,7 +134,7 @@ export const tableRefused=(e:unknown)=>refused(e)||e instanceof PlaybackRequestE
 export const stripRetryable=(e:Error)=>!renewable(e)&&!refused(e);
 const flow=new LinkFlow(STRIP_FLOW);
 // Prefetch yields to foreground requests of whichever page is shown.
-const loader=new StripLoader(cache,loadStrip,()=>notify(STRIP_REDRAW_MS),{concurrency:STRIP_CONCURRENCY,quiet:STRIP_QUIET_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
+const loader=new StripLoader(cache,loadStrip,()=>notify(STRIP_REDRAW_MS),{concurrency:STRIP_CONCURRENCY,quiet:STRIP_QUIET_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,paused:()=>away.rests,unseen:hidden,elsewhere:()=>!pages,keep:()=>keep,
   pacing:{idleMs:STRIP_PREFETCH_IDLE_MS,bytesPerMinute:STRIP_PREFETCH_BYTES_PER_MINUTE},retryable:stripRetryable,activity:foregroundActivity,
   estimate:url=>{const c=contexts.get(url);return c?c.m.pairs.length*c.m.freq_mhz.length*c.m.chunks[c.k].count*cellBytes(c.m,c.encoding):0;},
   flow,groups,origins:tunnels?{of:url=>tunnels.originFor(url),live:()=>tunnels.live(),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
@@ -163,7 +172,7 @@ async function readTable(url:string,signal:AbortSignal){
 // rows: at most 2 x 48 with the page's own few (the shown matrix keeps its tables).
 const tables=new StripTables(readTable,notify,{limit:128,errorMs:30_000,kept:tableRefused});
 function retryNow(){tables.clearErrors(true);loader.retryFailures();tunnels?.trigger();notify();}
-if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(!hidden())retryNow();else loader.pump();});
+if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{away.set(hidden());if(!hidden())retryNow();else loader.pump();});
 if(typeof window!=='undefined'){window.addEventListener('online',retryNow);window.addEventListener('focus',()=>tunnels?.trigger());}
 
 /** Limits and value counts computed one antenna per task, so painting and input stay responsive. */
@@ -180,16 +189,18 @@ let users=0,pages=0;
  * (applyWants). `large`: All pairs is drawing from strips (MATRIX_CACHE_BYTES).
  * `foreground`: the full strips, `sketch`: the view's sketch, `next`: the sketch
  * of the quantity a click would show. `priority`: 0 a view on screen, 1 near it,
- * 2 not open yet (downloadOrder). `bound`: the cache bound this user needs. */
+ * 2 not open yet, (downloadOrder). `bound`: the cache bound this user needs. */
 type Want={foreground:string[];sketch:string[];next:string[];background:string[];keep:Set<string>;contexts:Map<string,Context>;busy:boolean;jobs:LimitJobs;large:boolean;
   priority:number;bound:number};
+/** Priority of a view that is not open yet but comes before the others of these. */
+export const AHEAD_FIRST=1.5;
 /** Download turns by priority. Every picture on or near the screen comes
  * before any full strip, then the picture of the next click; what is not open
  * yet waits for all of that (from turn QUIET_TURN on: `quietFrom`). */
 const TURNS={sketch:[0,1,5],next:[2,6,6],foreground:[3,4,7]},QUIET_TURN=5;
 export function downloadOrder(wants:Iterable<Pick<Want,'foreground'|'sketch'|'next'|'priority'>>){
   const turns:string[][]=Array.from({length:8},()=>[]);
-  for(const w of wants)for(const part of ['sketch','next','foreground'] as const)turns[TURNS[part][Math.min(2,w.priority)]].push(...w[part]);
+  for(const w of wantOrder(wants))for(const part of ['sketch','next','foreground'] as const)turns[TURNS[part][Math.min(2,Math.ceil(w.priority))]].push(...w[part]);
   return {urls:turns.flat(),quietFrom:turns.slice(0,QUIET_TURN).flat().length};
 }
 const wants=new Map<object,Want>();
@@ -229,13 +240,14 @@ function join(render:()=>void,aside=false){
  * order of unmounting leaves the same cache bound and keep set. */
 function leave(token:object,render:()=>void,aside=false){
   listeners.delete(render);if(!aside)pages--;
-  if(--users===0){wants.clear();stopWork();return;}
+  // A History window left behind reads on (CarriedHistory), so its downloads must not be cut.
+  if(--users===0&&!carried.list.length){wants.clear();stopWork();return;}
   // The view a click opens may want the same strips (Dynamic spectrum after
   // StripsAhead) a few renders later: dropping them now would cut their downloads.
   const own=wants.get(token);
   if(!own)return;
   wants.set(token,{...own,priority:2,busy:false,background:[],jobs:new Map(),large:false});
-  setTimeout(()=>{if(wants.delete(token)&&users>0)applyWants();},STRIP_LINGER_MS);
+  setTimeout(()=>{if(!wants.delete(token))return;if(users>0)applyWants();else stopWork();},STRIP_LINGER_MS);
 }
 function runLimits(){
   limitTimer=undefined;
@@ -251,11 +263,21 @@ function queueLimits(jobs:LimitJobs){
   if(limitJobs.size&&limitTimer===undefined)limitTimer=setTimeout(runLimits,0);
 }
 
+/** Strip reads of a view with its own plan (the History window): the tab's
+ * cache, tables and loader, in the same download order as the page's waterfalls.
+ * The view re-renders when strips or tables arrive. */
+export function useStripReads(aside=false){
+  const [,setTick]=useState(0),token=useRef({});
+  useEffect(()=>{const f=()=>setTick(n=>n+1);join(f,aside);return()=>leave(token.current,f,aside);},[]);
+  return {cache,tables,loader,renewable,stored:(url:string)=>!!store?.has(url),
+    want(w:Pick<Want,'foreground'|'sketch'|'next'|'background'|'keep'|'contexts'|'busy'|'priority'|'bound'>){wants.set(token.current,{...w,jobs:new Map(),large:false});applyWants();}};
+}
+
 /** The tab's strip cache, merged keep set, loader and its limit (tests). */
 export const stripInternals={cache,keep:()=>keep,loader,flow};
 
 const palettes=new Map<string,Uint32Array>();
-function colours(m:StripManifest,name:string){
+export function colours(m:StripManifest,name:string){
   let words=palettes.get(name);
   if(!words){words=colourWords(m.palettes[name],m.missing_rgb);palettes.set(name,words);}
   return words;
@@ -324,7 +346,7 @@ function panelsOf(rev:Revision,quantity:string,previous:Map<number,StripPanel>|u
 export type StripOptions={parked?:boolean;priority?:number;cacheBytes?:number;aside?:boolean;sketchOnly?:boolean};
 
 /** The quantity whose sketch follows the drawn one's: the likely next click. */
-const NEXT_QUANTITY:Record<string,string>={amp:'phase',phase:'amp',real:'imag',imag:'real'};
+export const NEXT_QUANTITY:Record<string,string>={amp:'phase',phase:'amp',real:'imag',imag:'real'};
 
 /** Live page waterfalls from immutable strips. Returns the view to draw (with the
  * page candidate it belongs to), progress text, errors and a retry action. */
@@ -363,7 +385,7 @@ export function useStripWaterfalls<T extends StripCandidate>(candidate:T|null,se
   const stored=(url:string)=>!!store?.has(url);
   const sketch=rev&&!paused?sketchPlan(rev,stored):none;
   // Its table is this one, unless a delay model applies to one quantity only.
-  const nextCandidate=m&&!paused&&!aside&&candidate!.data.mode==='cross'&&!candidate!.delayModel?{...candidate!,quantity:NEXT_QUANTITY[candidate!.quantity]}:null;
+  const nextCandidate=m&&!paused&&!sketchOnly&&candidate!.data.mode==='cross'&&!candidate!.delayModel?{...candidate!,quantity:NEXT_QUANTITY[candidate!.quantity]}:null;
   const nextRev=nextCandidate?revision(targetOf(nextCandidate,inputs),m!,cache):null;
   const next=nextRev?sketchPlan(nextRev,stored):none;
   // Recorded once fixed: all-antenna strips, or the first group once its table is read.

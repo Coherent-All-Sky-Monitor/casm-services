@@ -18,37 +18,6 @@ export class PlaybackCache<T> {
   }
 }
 
-/** Request slots shared by several loaders (the History boards): at most
- * `size` at once. A free slot goes to the waiting request with the lowest
- * priority value when the slot frees (a board on screen first), then the oldest. */
-export class SlotPool {
-  private active=0;private order=0;
-  private queue:{priority:()=>number;order:number;grant:()=>void}[]=[];
-  constructor(public readonly size:number){}
-  get running(){return this.active;}
-  get waiting(){return this.queue.length;}
-  /** Resolves with a release function once a slot is free; an abort while waiting rejects. */
-  acquire(priority:()=>number,signal?:AbortSignal):Promise<()=>void>{
-    return new Promise((resolve,reject)=>{
-      const cancel=()=>{const i=this.queue.indexOf(entry);if(i>=0)this.queue.splice(i,1);reject(signal?.reason??new DOMException('Cancelled','AbortError'));};
-      const entry={priority,order:this.order++,grant:()=>{
-        signal?.removeEventListener('abort',cancel);this.active++;
-        let done=false;resolve(()=>{if(done)return;done=true;this.active--;this.next();});
-      }};
-      if(signal?.aborted){reject(signal.reason??new DOMException('Cancelled','AbortError'));return;}
-      signal?.addEventListener('abort',cancel,{once:true});
-      this.queue.push(entry);this.next();
-    });
-  }
-  private next(){
-    while(this.active<this.size&&this.queue.length){
-      let best=0,rank=this.queue[0].priority();
-      for(let i=1;i<this.queue.length;i++){const r=this.queue[i].priority();if(r<rank){best=i;rank=r;}}
-      this.queue.splice(best,1)[0].grant();
-    }
-  }
-}
-
 /** HTTP status 0 means no response: network failure or a stalled transfer. */
 export class PlaybackRequestError extends Error {
   constructor(message:string,public status=0){super(message);this.name='PlaybackRequestError';}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
-const {PlaybackCache,PlaybackLoader,SlotPool}=await import(tsModule(new URL('../src/lib/playbackBuffer.ts',import.meta.url)));
+const {PlaybackCache,PlaybackLoader}=await import(tsModule(new URL('../src/lib/playbackBuffer.ts',import.meta.url)));
 const {duration,nextRead,spectrumAvailability}=await import(tsModule(new URL('../src/lib/dataAvailability.ts',import.meta.url)));
 const tick=()=>new Promise(r=>setTimeout(r,0));
 test('full preload survives replay and reopening without repeated loads',async()=>{
@@ -55,30 +55,6 @@ test('History boards share one cache: a board buffering evicts no chunk another 
  a.stop();c.plan(['c0','c1']);await tick();await tick();
  assert.deepEqual([...cache.entries.keys()].sort(),['b0','b1','c0','c1']);
  b.stop();c.stop();
-});
-
-test('History boards share CHUNK_CONCURRENCY slots: never more at once, a board on screen gets the next free slot, a cancelled wait leaves the queue',async()=>{
- const pool=new SlotPool(2),order=[];let running=0,most=0;
- const job=async(name,rank,signal)=>{
-  const release=await pool.acquire(()=>rank(),signal);
-  running++;most=Math.max(most,running);order.push(name);await tick();running--;release();
- };
- let nearRank=1;
- const near=['n1','n2','n3','n4'].map(n=>job(n,()=>nearRank));
- const controller=new AbortController();
- const cancelled=job('x',()=>0,controller.signal).catch(e=>e.name);
- controller.abort();
- const shown=['v1','v2'].map(n=>job(n,()=>0));
- await Promise.all([...near,...shown]);
- assert.equal(await cancelled,'AbortError');
- assert.equal(most,2);assert.equal(pool.running,0);assert.equal(pool.waiting,0);
- assert.deepEqual(order,['n1','n2','v1','v2','n3','n4']);
- // Priorities are read when a slot frees: a board scrolled on screen moves ahead.
- order.length=0;
- const later=['a1','a2','a3'].map(n=>job(n,()=>1));
- let rank=2;const moved=job('m',()=>rank);rank=0;
- await Promise.all([...later,moved]);
- assert.deepEqual(order,['a1','a2','m','a3']);
 });
 
 test('outage labels distinguish missing history, failed attempts and the next schedule',()=>{

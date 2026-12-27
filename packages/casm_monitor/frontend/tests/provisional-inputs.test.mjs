@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
-const {admitBlocks,antennaTag,blockLoad,boardBlocks,boards,mapLine,nextBlock,pageLine,pageOf,polFilter,polsOf,rebuiltLines,sketchBlocks,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
+const {antennaTag,blockLoad,boardBlocks,boards,mapLine,nextBlock,pageLine,pageOf,polFilter,polsOf,rebuiltLines,sketchBlocks,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
 
 // Six boards of the rebuilt array on the F-engine ids of 2026-12-19; names by
 // the rough ADC-order map (ADC 2k and 2k+1 are element k+1, P1 and P2).
@@ -111,19 +111,6 @@ test('boards out of range read their sketches once every board in range has its 
   assert.equal(sketchBlocks([near,drawn,far]),false);
   assert.equal(sketchBlocks([drawn,drawn,far]),true);
   assert.equal(sketchBlocks([drawn,{...near,error:'refused'},far]),true);
-});
-
-test('History over more than 32 inputs: near boards buffered while they fit, on-screen ones first, the first always',()=>{
-  const MiB=1024**2,budget=768*MiB,cross=371e6;
-  const blocks=[{key:'A',priority:1,bytes:cross},{key:'B',priority:0,bytes:cross},{key:'C',priority:1,bytes:cross},{key:'D',priority:2,bytes:cross},
-    {key:'E',priority:0,bytes:null}];
-  // B on screen first, then A; C would pass the budget; D is far; E has no manifest yet.
-  assert.deepEqual([...admitBlocks(blocks,budget)],['B','A']);
-  // Auto power (half the bytes): three near boards fit.
-  assert.deepEqual([...admitBlocks(blocks.map(b=>({...b,bytes:b.bytes&&b.bytes/2})),budget)],['B','A','C']);
-  // One board over the budget alone still loads (it streams).
-  assert.deepEqual([...admitBlocks([{key:'A',priority:0,bytes:2*budget},{key:'B',priority:1,bytes:1}],budget)],['A']);
-  assert.deepEqual([...admitBlocks([{key:'A',priority:2,bytes:1}],budget)],[]);
 });
 
 test('operator lines name the map date, the selection, positions and the origin of monitor data',()=>{

@@ -113,7 +113,8 @@ Green identifies beamforming inputs, blue other wired inputs; dashed map
 borders identify hidden panels. Manual selections survive refresh, while the
 Beamforming preset follows membership updates. Unknown membership stays unknown.
 Live dynamic spectra and the All pairs cells are coloured in the browser from immutable strips of fixed
-log codes (uint16; phase uint8 bins; format 3 steps by default, format 2 decodes too) or, with the server's `STRIP_FORMAT = 1`,
+log codes (uint16; phase uint8 bins; format 3 steps by default, format 2 decodes too),
+first from a sketch of every 4th integration (format 4, `SKETCH_MIN_PARTS`), or, with the server's `STRIP_FORMAT = 1`,
 float32 (`src/lib/visibilityStrips.ts`: decode, code tables, percentiles,
 `time_raster`, colour bins, coverage by `source`, cache, paced loader with
 retries, table reads; `components/vis/useStripWaterfalls.ts`: tables,
@@ -131,7 +132,8 @@ from a complete strip view; `earlyStripPrefetch.ts`: the early download;
 probes and rendezvous assignment;
 `src/lib/linkRate.ts`: the page link's rate from resource timing;
 `src/lib/stripFamilies.ts`: the per-view record of which strip URLs were
-downloaded; `src/lib/userInput.ts`: the tab's last pointer or key input;
+downloaded; `src/lib/linkFlow.ts`: how many downloads run at once;
+`src/lib/hiddenTab.ts`: how long a hidden tab goes on; `src/lib/userInput.ts`: the tab's last pointer or key input;
 `StripBoardBlock.tsx` and `useBlockSight.ts`: the all-boards page). Above 32
 inputs Dynamic spectrum draws every board as its own block in SNAP order
 (`boardBlocks`, `blockLoad` in `provisionalInputs.ts`), each with its own strip
@@ -141,10 +143,13 @@ table: first the blocks within one screen of the viewport
 nothing. While the page shows spectra, `StripsAhead.tsx` downloads the first
 block's strips. Blocks share the strip downloads, a block on screen first; the board
 buttons jump to a block; the strip cache holds 640 MiB on that page
-(`BOARD_CACHE_BYTES`). History above 32 inputs opens one manifest per board the
-same way and buffers the boards near the view that fit its 768 MiB together
-(`admitBlocks`), their chunk downloads sharing five slots (`SlotPool`). All
-pairs keeps one board at a time. Page
+(`BOARD_CACHE_BYTES`). The History window draws the same strips over a saved
+period, one table per board from `/api/science/array/history-strips`
+(`historyStrips.ts`: positions, download plan, limits, window means;
+`useHistoryStrips.ts`: one board at one time; `VisibilityPlayback.tsx`: the window
+and what it reads ahead; `carriedHistory.ts`, `CarriedHistory.tsx`: the downloads of a
+window that was closed or left for another page). All pairs
+keeps one board at a time. Page
 panels draw one canvas column per device pixel (zoom included), sampled as
 nearest-neighbour scaling would; the zoom viewer draws the full raster. A
 view's first load on a slow link fetches the panels on screen first: their
@@ -167,7 +172,8 @@ while the tab had input within 30 min. Prefetch yields to every page's requests:
 (resource timing) and every finished image or script; prefetch reads use
 `quietFetch`. Strips persist across reloads in the page's own store (joined
 requests) or the browser's HTTP cache (single, immutable replies). A hidden
-tab starts no strip download; failed strips are tried again after 5, 15, 30 and
+tab goes on with what the page wants for at most 10 minutes (`STRIP_AWAY_MS`) and
+reads nothing newer; failed strips are tried again after 5, 15, 30 and
 then every 60 s, and at once for a new table, a shown tab or a restored network.
 Settings are in `components/vis/stripSettings.ts` and take effect after
 `npm run build`: `PAGE_WATERFALLS='tiles'` reverts to
@@ -202,9 +208,9 @@ All pairs always uses the idle rule and waits for the matrix);
 another view keep downloading strips. A snapshot read the page no longer needs
 (a quick switch of view) is cancelled unless another reader shares it
 (`useCachedResource(..., {abortable: true})`, `ReadCache.read(..., signal)`).
-Check with `node --test tests/visibility-strips.test.mjs tests/strip-early-prefetch.test.mjs tests/strip-tunnels.test.mjs tests/strip-split-rate.test.mjs tests/strip-families.test.mjs tests/strip-matrix.test.mjs tests/strip-matrix-hooks.test.mjs tests/read-cache.test.mjs tests/provisional-inputs.test.mjs tests/playback-buffer.test.mjs`
-(`strip-matrix-hooks` runs the strip hooks with a fake React, `tests/fake-react.mjs`, and a fake server),
-`scripts/check_strip_waterfalls_browser.py`,
+Check with `node --test tests/visibility-strips.test.mjs tests/strip-early-prefetch.test.mjs tests/strip-tunnels.test.mjs tests/strip-split-rate.test.mjs tests/strip-families.test.mjs tests/strip-matrix.test.mjs tests/strip-matrix-hooks.test.mjs tests/read-cache.test.mjs tests/provisional-inputs.test.mjs tests/playback-buffer.test.mjs tests/strip-sketch.test.mjs tests/link-flow.test.mjs tests/history-strips.test.mjs tests/history-hook.test.mjs`
+(`strip-matrix-hooks` and `history-hook` run the hooks with a fake React, `tests/fake-react.mjs`, and a fake server),
+`scripts/check_strip_waterfalls_browser.py`, `scripts/check_history_browser.py`,
 `scripts/measure_strip_first_screen.py` and
 `scripts/measure_strip_extra_tunnels.py` and
 `scripts/measure_strip_multi_client.py`; contract in
@@ -295,14 +301,15 @@ Visibility **History** opens a paused full-window viewer directly, carrying thos
 selections into 24-hour/48-hour/week periods, end date, all four quantities, all layouts
 and an adjustable reference antenna. Spectra advance saved integrations;
 dynamic spectra and the upper triangle slide a separate fixed panel window.
-`VisibilityPlayback.tsx` buffers numeric chunks; `VisibilityDynamic.tsx` crops
-cached canvas strips, with no per-frame image fetch. Quantity/order changes
-are local; reference changes preserve the timestamp and pause for buffering.
+`VisibilityPlayback.tsx` is the window, `useHistoryStrips.ts` reads one board's strips
+and `VisibilityDynamic.tsx` draws them, with no per-frame image fetch. The picture of
+every 4th integration comes first. Changes keep the last picture until the new one is here;
+reference changes preserve the timestamp and pause.
 Saved UTC/local/LST and the shared zoom/download viewer remain available.
 Visibility-only speeds extend to 32×, with full-movie and remaining-time
 estimates from saved frame counts. Rates do not change averaging or skip samples.
 The expanded baseline has its own playback controls; it retains zoom across
-buffering and returns the array to the same time, paused. Download pauses first.
+loading and returns the array to the same time, paused. Download pauses first.
 See [visibility playback](../docs/visibility-playback.md) for limits and estimators.
 `/snaps` opens white full-band spectrum panels in compact SNAP order, with
 station order/grid, a prominent all-12-ADC switch and expanded 30-day power trends.

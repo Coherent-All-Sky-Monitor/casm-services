@@ -61,9 +61,10 @@ MANIFEST_BYTES = 128 * 1024**2  # cap on retained manifest descriptions
 MAX_TIMES = 5500  # seven playback days plus one day of preceding context
 MAX_CHUNK_TIMES = 48  # a bucket holds 32 or 33 on the grid; re-syncs can add one
 MAX_CHUNK_ROWS = 64  # shards overlapping one bucket: 33 native or 6 averaged
-MAX_PAIR_CHANNELS = 528 * 384  # per integration: 32-input matrix averaged, 66 native pairs
+MAX_PAIR_CHANNELS = 78 * 3072  # per integration: every native pair of a 12-input board, a 32-input matrix averaged
 MAX_INPUTS = 32  # inputs per manifest and chunk
 EDGE_MARGIN_S = 1800.  # skip data that retention deletes within this time
+HOLD_ROWS_S = 60.  # boards of one History window share the shard list and axes read within this time
 AXES_MEMO = 256  # chunk positions whose validated shard axes are held, keyed by the shards' identities
 READY_HEARTBEAT_S = 5.  # whitespace interval while fixed scales are prepared
 ENCODE_SLOTS = 2  # concurrent pack+gzip runs; each holds 3-4 times its cube outside the budget
@@ -328,6 +329,7 @@ class PlaybackStore:
         self.encoded_limit = min(self.budget_bytes//4 - self.manifest_limit, 512*1024**2)
         self.geometries = OrderedDict()
         self.axes = OrderedDict()  # (stream, t0, t1, shard identities): row_axes of one chunk position
+        self.listed = OrderedDict()  # (stream, t0, t1): (monotonic time, shard_state, shards, row_axes) of a movie's span
         self.wired = OrderedDict()  # dated layout file version: wired positions by packet ID
         self.available = {}
         self.chunk_path = CHUNK_PATH
@@ -488,7 +490,8 @@ class PlaybackStore:
 
     def manifest(self, *, inputs, mode='auto', reference_input=8, reference='raw',
                  span_days=1, window_hours=24., end=None, fmin=390.625, fmax=484.375, resolution="avg8", include_context=True, reuse_id=None,
-                 defer_limits=False, buffer_bytes=None, encoding='complex'):
+                 defer_limits=False, buffer_bytes=None, encoding='complex', hold=False):
+        """``hold``: the shard list and axes may be those read for another board just before (span_rows)."""
         if (resolution not in ('avg8','full') or mode not in ('auto', 'cross', 'matrix') or reference not in vis_ops.FRINGE_REFERENCES
                 or span_days not in (1, 2, 3, 4, 7) or not np.isfinite([window_hours, fmin, fmax]).all()
                 or not .1 <= window_hours <= 24 or not 0 < fmin < fmax < 1000
@@ -549,10 +552,7 @@ class PlaybackStore:
         # It never crosses the layout epoch or the retention boundary.
         epoch = datetime_epoch(layout)
         lo = max(bucket_of(context)*GRID_S, retained, epoch)
-        rows = VisStore(self.settings, self.reader).shards.list(stream, t0=lo, t1=end)
-        if not rows:
-            raise HTTPException(404, 'No saved visibility integrations in this interval')
-        nchan, top, bw, times = row_axes(rows, resolution, self.settings.store_root, lo, end)
+        rows, (nchan, top, bw, times) = self.span_rows(stream, lo, end, resolution, hold)
         if len(times) > MAX_TIMES or len(rows) > MAX_TIMES:
             raise HTTPException(400, 'Saved sequence exceeds the playback read budget')
         if not len(times) or times[-1] < start:
@@ -769,6 +769,32 @@ class PlaybackStore:
                 while len(self.axes) > AXES_MEMO:
                     self.axes.popitem(last=False)
         return axes
+
+    def span_rows(self, stream, t0, t1, resolution, hold=False):
+        """Shards of a movie's span and their row_axes. ``hold``: as read up to
+        HOLD_ROWS_S ago for another board, unless a saved shard changed since
+        (or renew_rows dropped them)."""
+        key = (stream, t0, t1)
+        state = self.reader.shard_state(stream, t0, t1) if hold else None
+        with self.meta_lock:
+            read, seen, rows, axes = self.listed.get(key, (-math.inf, None, None, None))
+        if hold and time.monotonic() - read < HOLD_ROWS_S and seen == state:
+            return rows, axes
+        rows = VisStore(self.settings, self.reader).shards.list(stream, t0=t0, t1=t1)
+        if not rows:
+            raise HTTPException(404, 'No saved visibility integrations in this interval')
+        axes = row_axes(rows, resolution, self.settings.store_root, t0, t1)
+        if hold:
+            with self.meta_lock:
+                self.listed[key] = (time.monotonic(), state, rows, axes)
+                while len(self.listed) > 4:
+                    self.listed.popitem(last=False)
+        return rows, axes
+
+    def renew_rows(self):
+        """Saved data changed: read the shard lists again."""
+        with self.meta_lock:
+            self.listed.clear()
 
     def chunk_source(self, spec):
         """chunk_rows plus the night template window's shards and identities

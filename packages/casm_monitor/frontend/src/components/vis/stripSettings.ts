@@ -113,6 +113,10 @@ export const STRIP_FLOW={least:3,most:STRIP_TOTAL_CONCURRENCY,first:4,gain:2,win
 /** How long the wants of a view that closed still count (ms): the view a click
  * opens often wants the same strips, a few renders later. */
 export const STRIP_LINGER_MS=1000;
+/** How long strip downloads go on once nobody looks: in a hidden tab, and for a
+ * History window that was closed or left for another page. They end earlier when
+ * all that was asked for is here. */
+export const STRIP_AWAY_MS=10*60_000;
 /** Extra-port probes: reply deadline (a busy tunnel holds a reply for seconds) and
  * first retry after none came, re-probe of a live port and first retry of
  * a closed one, longest retry wait (a probe of a closed port is one browser

@@ -192,7 +192,7 @@ function rig(assign,{extra=2,total=Infinity,fault,ok}={}){
   const loader=new lib.StripLoader(new lib.StripCache(1e9),(url,signal,background,origin)=>new Promise((resolve,reject)=>{
     started.push([url,origin]);pending.set(url,{resolve,reject,signal,origin});
     signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));}),()=>{},
-    {concurrency:4,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>new Set(),
+    {concurrency:4,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>new Set(),
       origins:{of:url=>assign(url),limit:()=>extra,total,fault:(o,e)=>{faults.push(o);return fault?fault(o,e):transportRetryable(e);},ok:o=>{oks.push(o);ok?.(o);}}});
   const finish=async(url,error)=>{const p=pending.get(url);pending.delete(url);if(error)p.reject(error);else p.resolve(strip(url));await settle();};
   return {loader,started,pending,faults,oks,finish};
@@ -317,7 +317,7 @@ test('a retired port\'s running strips are aborted and finish on the page origin
 test('without extra origins the loader keeps one limit for the page origin, as before',async()=>{
   const started=[];
   const loader=new lib.StripLoader(new lib.StripCache(1e9),(url,signal,background,origin)=>cancellable(signal,()=>started.push([url,origin])),()=>{},
-    {concurrency:4,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>new Set()});
+    {concurrency:4,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>new Set()});
   loader.plan(['a','b','c','d','e','f'],['g']);
   assert.deepEqual(started,[['a',''],['b',''],['c',''],['d','']]);
   loader.stop();

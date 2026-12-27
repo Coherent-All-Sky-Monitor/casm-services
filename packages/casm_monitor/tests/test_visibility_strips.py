@@ -287,6 +287,79 @@ def test_sketches_with_a_source_reference_match_the_full_strips(native):
     assert np.abs(20 * np.log10(np.abs(got[seen] / exact[seen]))).max() <= .5 + 1e-3
 
 
+def history(client, mode='cross', inputs='2,8,18', **extra):
+    r = client.get('/api/science/array/history-strips', params=dict(inputs=inputs, mode=mode, reference_input=8, **extra))
+    assert r.status_code == 200, r.text
+    return strips.full_axis(r.json())
+
+
+@pytest.mark.parametrize('mode', ('auto', 'cross'))
+def test_history_tables_name_the_live_tables_strips(native, mode):
+    client, _, _, _, times = native
+    live, m = table(client, mode, end=times[-1]), history(client, mode, end=times[-1])
+    assert [c['url'] for c in m['chunks']] == [c['url'] for c in live['chunks']]
+    assert [c['url'] for c in m['sketch']['chunks']] == [c['url'] for c in live['sketch']['chunks']]
+    assert m['times'] == live['times'] == times.tolist() and m['pairs'] == live['pairs']
+    # An older period names the same strips, the newest aside.
+    older = history(client, mode, end=times[-9])
+    assert [c['url'] for c in older['chunks']][:-1] == [c['url'] for c in m['chunks']][:len(older['chunks']) - 1]
+
+
+def test_a_history_table_describes_its_movie(native):
+    client, playback, _, _, times = native
+    ask = dict(end=times[-1], window_hours=.5, fmin=400., fmax=470.)
+    m = history(client, **ask)
+    movie_ = m['movie']
+    old = playback.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, resolution='full', **ask)
+    for name in ('first_frame', 'data_first_frame', 'start', 'end', 'window_s', 'lst', 'inputs', 'id'):
+        assert movie_[name] == old[name], name
+    assert len(movie_['lst']) == len(m['times']) and m['freq_mhz'] == old['freq_mhz']
+    assert movie_['selection']['window_hours'] == .5 and movie_['native_resolution']
+    fetch(client, m['chunks'][0], 'amp')
+
+
+def test_history_tables_cover_the_window_before_the_period(native, shard_writer):
+    client, _, _, z, times = native
+    # One more integration a day after the 20th: the last day starts there, shown with 20 min before it.
+    end = float(times[20] + 86400.)
+    shard_writer.write(STREAM_FULL, z[:1], t0=end, t1=end, meta=dict(t=[end], inputs=[2, 8, 18], nchan=NCHAN, freq_top_mhz=484.25, chan_bw_mhz=1.953125))
+    m = history(client, end=end, window_hours=1/3)
+    first, before = m['movie']['first_frame'], m['movie']['data_first_frame']
+    assert m['times'][first] == times[20] and before < first
+    assert times[20] - 1200 <= m['times'][before] < times[20] - 1200 + 2*DT_S
+    bare = history(client, end=end, window_hours=1/3, include_context=False)
+    assert bare['times'][bare['movie']['first_frame']] == times[20]
+
+
+def test_a_whole_board_fits_an_all_pairs_history(native):
+    # 12 inputs with every pair of them at the array's 3,072 channels.
+    assert 78 * 3072 <= movie.MAX_PAIR_CHANNELS
+    client = native[0]
+    m = history(client, 'matrix')
+    assert m['pairs'] == [[2, 2], [2, 8], [2, 18], [8, 8], [8, 18], [18, 18]]
+    fetch(client, m['chunks'][0], 'amp')
+
+
+def test_boards_of_one_page_share_a_shard_list_until_a_strip_is_refused(native, store, monkeypatch):
+    client, playback, _, _, times = native
+    reads = []
+    real = movie.row_axes
+    monkeypatch.setattr(movie, 'row_axes', lambda *a, **k: reads.append(1) or real(*a, **k))
+    history(client, inputs='2,8', end=times[-1])
+    m = history(client, inputs='18', end=times[-1])
+    assert len(reads) == 1
+    store.execute('DELETE FROM shards WHERE t0 <= ?', (times[m['chunks'][0]['count'] - 1],))
+    assert get(client, m['chunks'][0]['url'], 'amp').status_code == 410
+    fresh = history(client, inputs='18', end=times[-1])
+    assert len(reads) == 2 and len(fresh['times']) < len(m['times'])
+
+
+def test_history_parameters_are_checked(native):
+    client = native[0]
+    for change in (dict(mode='sideways'), dict(span_days=5), dict(window_hours=25), dict(inputs='2,x'), dict(reference='mars'), dict(fmin=480., fmax=400.)):
+        assert client.get('/api/science/array/history-strips', params=dict(inputs='2,8', mode='cross', reference_input=8) | change).status_code == 400
+
+
 def test_ready_sketches_are_held_before_a_visit(native):
     _, playback, manifests, _, times = native
     view = dict(inputs=[dict(packet_idx=i, slot='A', adc=k) for k, i in enumerate((2, 8, 18))], default_inputs=[2, 8, 18],

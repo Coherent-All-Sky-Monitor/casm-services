@@ -160,7 +160,7 @@ test('download order: every picture in range, then the next click\'s, then full 
 test('downloads for views not open yet run few at a time and stop while the page reads for a click',async()=>{
   const cache=new lib.StripCache(1e9),started=[],pending=new Map();
   const loader=new lib.StripLoader(cache,url=>new Promise(resolve=>{started.push(url);pending.set(url,()=>{pending.delete(url);resolve({url,bytes:1,wire:1});});}),()=>{},
-    {concurrency:4,quiet:2,prefetch:false,hidden:()=>false,estimate:()=>1,keep:()=>new Set()});
+    {concurrency:4,quiet:2,prefetch:false,paused:()=>false,estimate:()=>1,keep:()=>new Set()});
   const finish=async url=>{pending.get(url)();for(let i=0;i<5;i++)await new Promise(r=>setTimeout(r,0));};
   const list=['now1','now2','later1','later2','later3'];
   loader.plan(list,[],true,2);

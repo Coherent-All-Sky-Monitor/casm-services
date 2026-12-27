@@ -69,7 +69,7 @@ from .vis import VisStore
 from . import delay_model as delay_models, night_mean
 from .visibility_cache import manifest_identity
 from .visibility_playback import (CHUNK_SIZE, FORMAT, GRID_S, MAX_INPUTS, ChunkSpec, chunk_validator, overlapping,
-                                  parse_chunk, fringe_positions, row_axes)
+                                  parse_chunk, fringe_positions, row_axes, sidereal_times)
 
 # Strip byte format written into every table URL: 3 compact codes, coarse steps;
 # 2 compact codes, fine steps; 1 float32 (exact fallback).
@@ -110,6 +110,14 @@ PALETTES = ('magma', 'RdBu_r', 'twilight_shifted')
 # most 17 columns, twice while a refresh overlaps the old window): 128 hold at
 # most about 58 MB.
 MANIFEST_ENTRIES = 128
+# Encoded History tables held (HISTORY_FIELDS): one board and period each, at most
+# about 0.5 MB for seven days.
+HISTORY_ENTRIES = 64
+# What a History table takes from the movie description besides the strips.
+HISTORY_FIELDS = ('first_frame', 'data_first_frame', 'start', 'window_s', 'native_resolution', 'requested_start',
+                  'native_available_start', 'retained_start', 'layout', 'membership', 'availability', 'selection',
+                  'provisional', 'positions_note', 'not_correlated', 'rewired', 'reindexed', 'frequency_note',
+                  'layout_start', 'window_note')
 # A table request with an explicit window end maps to its held table this long
 # without asking the playback manifest again (about 55 ms per request). A strip
 # refused as changed or gone (409, 410) drops every mapping, so the page's
@@ -370,6 +378,12 @@ def short_axis(table):
     return {k: v for k, v in table.items() if k != 'freq_mhz'} | dict(freq_axis=[freq[0], step, len(freq)])
 
 
+def table_body(table):
+    """JSON and gzip bytes of a table, as FastAPI's JSONResponse renders the dict."""
+    text = json.dumps(short_axis(table), ensure_ascii=False, allow_nan=False, indent=None, separators=(',', ':')).encode()
+    return text, gzip.compress(text, compresslevel=6, mtime=0)
+
+
 def full_axis(reply):
     """A table reply with every channel's frequency, as the page uses it."""
     if 'freq_axis' not in reply:
@@ -385,6 +399,7 @@ class StripManifests:
         self.playback, self.path = playback, path
         self.entries = OrderedDict()
         self.encoded = {}  # key: (JSON bytes, gzip bytes) of a held table, encoded once
+        self.histories = OrderedDict()  # movie id: (JSON bytes, gzip bytes) of its History table
         self.flights = {}  # key: Future of a derive in progress
         self.aliases = OrderedDict()  # request selection with an explicit end: (key, monotonic time)
         self.lock = threading.Lock()
@@ -401,18 +416,39 @@ class StripManifests:
         with self.lock:
             body = self.encoded.get(key)
         if body is None:
-            # As FastAPI's JSONResponse renders the table dict.
-            text = json.dumps(short_axis(public), ensure_ascii=False, allow_nan=False, indent=None, separators=(',', ':')).encode()
-            body = (text, gzip.compress(text, compresslevel=6, mtime=0))
+            body = table_body(public)
             with self.lock:
                 if key in self.entries:
                     self.encoded[key] = body
+        return body
+
+    def history(self, **selection):
+        """JSON and gzip bytes of a History table: the strips and sketches of a whole
+        movie (its days and the panel window before them) under ``movie`` with what
+        the History window shows of it. The addresses are those of the live page's
+        tables, so what the browser has of either serves both."""
+        m = self.playback.manifest(resolution='full', defer_limits=True, hold=True, **selection)
+        with self.lock:
+            body = self.histories.get(m['id'])
+            if body is not None:
+                self.histories.move_to_end(m['id'])
+                return body
+        chosen = m['selection']
+        table = self.derive(m, chosen['mode'], chosen['reference_input'], chosen['reference'], None, chosen['fmin'], chosen['fmax'])
+        movie = {k: m[k] for k in HISTORY_FIELDS if k in m}
+        table['movie'] = dict(movie, id=m['id'], inputs=m['inputs'], end=m['end'], lst=sidereal_times(m['times']))
+        body = table_body(table)
+        with self.lock:
+            self.histories[m['id']] = body
+            while len(self.histories) > HISTORY_ENTRIES:
+                self.histories.popitem(last=False)
         return body
 
     def renew(self):
         """A strip was refused as changed or gone: tables are asked of the playback manifest again."""
         with self.lock:
             self.aliases.clear()
+        self.playback.renew_rows()
 
     def held(self, *, inputs, mode, reference_input, reference, hours, end, fmin, fmax, night=None, night_inputs=None,
              night_estimator=None, delay_model=None, delay_inputs=None):
@@ -462,7 +498,7 @@ class StripManifests:
                 return alias[0], self.entries[alias[0]]
         m = self.playback.manifest(inputs=inputs, mode=mode, reference_input=reference_input, reference=reference,
                                    span_days=1, window_hours=24., end=end, fmin=fmin, fmax=fmax,
-                                   resolution='full', include_context=False, defer_limits=True)
+                                   resolution='full', include_context=False, defer_limits=True, hold=True)
         template = fit = None
         if night is not None:
             template = self.playback.choose_night(night_inputs, float(m['selection']['end']), explicit, night_estimator)
@@ -502,16 +538,17 @@ class StripManifests:
                 self.flights.pop(key, None)
 
     def derive(self, m, mode, reference_input, reference, hours, fmin, fmax, template=None, fit=None):
-        """``template``: night_mean.choose's window, or None (no subtraction);
+        """``hours``: the window before the end, or None for every time of ``m``;
+        ``template``: night_mean.choose's window, or None (no subtraction);
         ``fit``: delay_model.choose's fit window, or None (no delay model)."""
         times = np.asarray(m['times'])
         stop = float(m['selection']['end'])
-        window_start = stop - hours * 3600
+        window_start = float(times[0]) if hours is None else stop - hours * 3600
         first = int(np.searchsorted(times, window_start))
         if first >= len(times):
             raise HTTPException(404, 'No saved integrations in this window')
         # The playback query's own range, so a strip before the window start still finds its rows.
-        rows = VisStore(self.playback.settings, self.playback.reader).shards.list(STREAM_FULL, t0=float(times[0]), t1=stop)
+        rows = self.playback.span_rows(STREAM_FULL, float(times[0]), stop, 'full', hold=True)[0]
         if fit:
             # The strips' refusals, before any fit: one dated layout and one channel axis (the
             # manifest holds one axis, so its newest shard gives it).
@@ -573,7 +610,7 @@ class StripManifests:
                     + (['delay', fit['model'], list(fit['window']), fit['digest']] if fit else []))
         extra = dict(night=template['public']) if template else {}
         boundary = m.get('layout_start')
-        if boundary is not None and window_start < boundary:
+        if hours is not None and boundary is not None and window_start < boundary:
             from .science import rolling_note
             extra.update(layout_start=boundary,
                          window_note=rolling_note(window_start, boundary, stop, first=float(times[first])))
@@ -714,24 +751,30 @@ def register_routes(router, playback, opening=None):
         async with threads:
             return await anyio.to_thread.run_sync(work)
 
-    def table(request, inputs, mode, reference_input, reference, hours, end, fmin, fmax, night, night_inputs, night_estimator,
-              delay_model=None, delay_inputs=None):
+    def ids(text):
         try:
-            if len(inputs) > 160 or len(night_inputs or '') > 160 or len(delay_inputs or '') > 160:
+            if len(text) > 160:
                 raise ValueError()
-            selected = [int(s) for s in inputs.split(',')]
-            night_set = [int(s) for s in night_inputs.split(',')] if night_inputs else None
-            delay_set = [int(s) for s in delay_inputs.split(',')] if delay_inputs else None
+            return [int(s) for s in text.split(',')]
         except ValueError:
             raise HTTPException(400, 'Use comma-separated packet input IDs')
-        extra = {k: x for k, x in dict(night=night, night_inputs=night_set, night_estimator=night_estimator,
-                                       delay_model=delay_model, delay_inputs=delay_set).items() if x is not None}
-        text, packed = manifests.reply(inputs=selected, mode=mode, reference_input=reference_input, reference=reference,
-                                       hours=hours, end=end, fmin=fmin, fmax=fmax, **extra)
-        # Encoded and compressed here, in the worker thread, not on the event loop.
+
+    def table_reply(request, body):
+        text, packed = body
         if accepts_gzip(request):
             return Response(packed, media_type='application/json', headers={'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
         return Response(text, media_type='application/json', headers={'Vary': 'Accept-Encoding'})
+
+    def table(request, inputs, mode, reference_input, reference, hours, end, fmin, fmax, night, night_inputs, night_estimator,
+              delay_model=None, delay_inputs=None):
+        selected = ids(inputs)
+        night_set = ids(night_inputs) if night_inputs else None
+        delay_set = ids(delay_inputs) if delay_inputs else None
+        extra = {k: x for k, x in dict(night=night, night_inputs=night_set, night_estimator=night_estimator,
+                                       delay_model=delay_model, delay_inputs=delay_set).items() if x is not None}
+        # Encoded and compressed here, in the worker thread, not on the event loop.
+        return table_reply(request, manifests.reply(inputs=selected, mode=mode, reference_input=reference_input, reference=reference,
+                                                    hours=hours, end=end, fmin=fmin, fmax=fmax, **extra))
 
     @router.get('/array/strips')
     async def strips(request: Request, inputs: str, mode: str = 'cross', reference_input: int = 8, reference: str = 'raw',
@@ -740,6 +783,18 @@ def register_routes(router, playback, opening=None):
                      delay_model: str | None = None, delay_inputs: str | None = None):
         return await in_thread(partial(table, request, inputs, mode, reference_input, reference, hours, end, fmin, fmax,
                                        night, night_inputs, night_estimator, delay_model, delay_inputs))
+
+    @router.get('/array/history-strips')
+    async def history_strips(request: Request, inputs: str, mode: str = 'cross', reference_input: int = 8, reference: str = 'raw',
+                             span_days: int = 1, window_hours: float = 24., include_context: bool = True, end: float | None = None,
+                             fmin: float = 390.625, fmax: float = 484.375):
+        """Strip table of the History window: ``span_days`` up to ``end`` and the
+        panel window before them."""
+        def work():
+            return table_reply(request, manifests.history(
+                inputs=ids(inputs), mode=mode, reference_input=reference_input, reference=reference, span_days=span_days,
+                window_hours=window_hours, include_context=include_context, end=end, fmin=fmin, fmax=fmax))
+        return await in_thread(work)
 
     def packer(q, pair=None, view=''):
         exact = q.reference != 'raw' or q.night is not None
