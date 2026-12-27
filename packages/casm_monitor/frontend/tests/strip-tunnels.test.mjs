@@ -262,6 +262,15 @@ test('stopping drops the live ports: a returning page probes before sending stri
   t.stop();
 });
 
+test('a view left and opened again while closed ports are asked does not ask them over and over',async()=>{
+  const c=clock(),n=net({8061:'A'}),refused=n.fetch;
+  const t=tunnels({fetch:async(...a)=>{await new Promise(r=>setTimeout(r,0));return refused(...a);}},c);
+  t.start();t.stop();t.start();for(let i=0;i<10;i++)await settle();
+  assert.ok(probes(n).length<=8,`${probes(n).length} probes of 4 ports`);
+  await c.advance(59_000);assert.ok(probes(n).length<=8);
+  t.stop();
+});
+
 test('a transport failure on an extra port is tried on the page origin at once; a server refusal there is an ordinary failure',async()=>{
   const r=rig(()=> 'X');
   r.loader.plan(['f1','f2','f3'],[]);

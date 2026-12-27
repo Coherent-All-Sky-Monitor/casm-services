@@ -170,7 +170,8 @@ export class StripTunnels {
   /** Ask one port. The page's own id is read only when some port answered, once
    * for the ports that answer together: no request otherwise. */
   private async probe(p:Port){
-    p.probing=true;p.again=false;
+    // Not due while it runs: only an event or a fault after this moment asks again.
+    p.probing=true;p.again=false;p.due=Infinity;
     const theirs=await this.identity(p.origin+IDENTITY_PATH);
     let own:Identity=null;
     if(theirs&&theirs!=='silent')own=await (this.own??=this.identity(IDENTITY_PATH).finally(()=>{this.own=null;}));
