@@ -9,12 +9,14 @@ export type ReferenceBaseline={pair:[number,number];label:string;start:string;la
 export const STRIP_WINDOW_H=24;
 const startMs=(l:Json)=>l.start!=null?l.start*1000:Date.parse(l.date+'T00:00:00Z');
 
-/** `datedCatalog` reads the catalog of an earlier layout by its id. */
+/** `datedCatalog` reads the catalog of an earlier layout by its id; `catalog`
+ * itself already describes the current one. */
 export async function referenceBaseline(catalog:Json,t0:string,t1:string,datedCatalog:(id:string)=>Promise<Json>):Promise<ReferenceBaseline>{
   const begin=Date.parse(t0),end=Date.parse(t1),layouts:Json[]=catalog.layouts??[];
   const from=Math.max(begin,...layouts.map(startMs).filter(ms=>ms>begin&&ms<=end));
   const epoch=[...layouts].reverse().find(l=>startMs(l)<=from);
-  const dated=epoch?await datedCatalog(epoch.id):catalog;
+  const current=epoch?.path!=null&&epoch.path===catalog.current_layout?.path;
+  const dated=epoch&&!current?await datedCatalog(epoch.id):catalog;
   const inputs:Json[]=dated.inputs??[],inspected=new Set(dated.inspection_inputs??[]),ref=dated.reference_pair;
   const has=(p:number)=>inputs.some(a=>a.packet_idx===p);
   const found=dated.baselines?.find((b:Json)=>inspected.has(b.i)&&inspected.has(b.j))

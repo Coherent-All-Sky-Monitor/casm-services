@@ -1,4 +1,5 @@
 /** Bounded requests. Only callers of readLoop opt into retries; actions run once. */
+import {takeOpeningRead} from './openingReads';
 export class RequestError extends Error {
   constructor(message:string, public retryable=false, public retryAfter=0) {
     super(message); this.name='RequestError';
@@ -37,7 +38,7 @@ export function requestWithDeadline<T>(url:string, init:RequestInit|undefined,
   const message=mutation
     ? 'Request timed out. Its result is unknown; check the job or current state before trying again.'
     : `Data request timed out after ${Math.round(timeout/1000)} seconds.`;
-  return withDeadline(async signal=>consume(await fetch(url,{...init,signal})),timeout,message,init?.signal??undefined);
+  return withDeadline(async signal=>consume(await (takeOpeningRead(url,init)??fetch(url,{...init,signal}))),timeout,message,init?.signal??undefined);
 }
 
 async function readJson<T>(url:string,body:unknown,headers:Record<string,string>,timeout:number,signal?:AbortSignal) {

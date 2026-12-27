@@ -1,0 +1,17 @@
+{
+  "/observation": ["/api/observation", "/api/science/catalog", "/api/t1/status", "/api/snap-workspace/health",
+    "/api/t1?compact=true&activity_only=true&time_tz=America%2FLos_Angeles"],
+  "/readiness": ["/api/status"],
+  "/antennas": ["/api/snap-workspace/board-overview?v=", "/api/snaps/boards", "/api/snap-workspace/acquisition"],
+  "/snaps": ["/api/snap-workspace/spectra?codes=true", "/api/snap-workspace/health", "/api/snap-workspace/beamforming",
+    "/api/snap-workspace/acquisition", "/api/snap-workspace/changes"],
+  "/vis": ["/api/science/array?resolution=full&statistic=latest&mode=auto&reference=raw&reference_input=8&hours=24&fmin=390.625&fmax=484.375&images=none&spectra=real&matrix=none"],
+  "/search": ["/api/t1?time_tz=America%2FLos_Angeles", "/api/t1/status", "/api/t1/configuration"],
+  "/injections": ["/api/observation/injections/diagnostics?hours=24&time_tz=America%2FLos_Angeles"],
+  "/beams": ["/api/beams?hours=720&combine=true"],
+  "/review": ["/api/review?v=0&offset=0"],
+  "/sources": ["/api/sources?q=B0329"],
+  "/cal": ["/api/calibration", "/api/science/catalog", "/api/calibration/deployment/status"],
+  "/cal/transit": ["/api/science/catalog", "/api/observation"],
+  "/cands": ["/api/cands/events?view=candidates&include_plots=true"]
+}

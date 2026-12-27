@@ -84,6 +84,28 @@ sends the same pixels as lossless WebP, about 40% of the bytes (`web/pictures.py
 a candidate plot is 0.11 MB instead of 0.31 MB. Downloads, scripts and the review
 queue get the PNG file. Encoded plots stay in a 48 MiB memory cache.
 
+## First visit
+
+A tunnel that was idle starts slowly, so the first 100 kB decide how soon a page
+appears. `frontend/firstDownload.ts` and the lists beside the pages keep them few:
+
+- Each page in `src/pages/routes.json` is its own file. Code that pages share is in
+  `plots` (waterfalls and spectra) and `common`; React and the header are in `main`.
+  2.5 s after the start the browser fetches the other pages and `BackgroundReads`.
+- A script at the top of `index.html` asks for the opened page's files and for the
+  replies in `src/pages/opening.json`, before the application runs. The first read of
+  such an address takes that reply (`src/lib/openingReads.ts`). An address with a
+  query (`?t0=...`) opens another view, so only its files are asked for early.
+- Candidates downloads the two plots on screen first, then the rest of the grid.
+- The build stores each script and style sheet as `.br` and `.gz` too, and the web
+  process sends the copy the browser accepts.
+- If a page's file is gone after a release, the page waits for the server and reloads
+  once.
+
+When you add a page, add its address to `routes.json` and its loader to
+`src/pages/parts.ts`. When a page changes its first reads, change `opening.json`:
+a wrong address there costs an unused request. `tests/page-parts.test.mjs` checks these lists.
+
 ## Configuration
 
 Use the [monitor YAML example](../config/monitor.example.yaml) for paths,

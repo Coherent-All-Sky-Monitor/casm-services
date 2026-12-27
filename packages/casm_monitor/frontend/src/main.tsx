@@ -1,11 +1,11 @@
+import "./allStyles";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
-import "./styles.css";
-import "./workspace.css";
 import { installForegroundActivity } from "./lib/foregroundActivity";
 import { installLinkRate } from "./lib/linkRate";
+import { installOpeningReads } from "./lib/openingReads";
 import { installUserInput } from "./lib/userInput";
 
 const container = document.getElementById("root");
@@ -19,6 +19,8 @@ installForegroundActivity();
 installLinkRate();
 // Recent input lets the waterfalls' early download refresh.
 installUserInput();
+// Replies requested before this script arrived.
+installOpeningReads();
 createRoot(container).render(
   <StrictMode>
     <BrowserRouter>

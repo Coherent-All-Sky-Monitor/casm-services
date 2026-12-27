@@ -1,0 +1,19 @@
+{
+  "/observation": "OperationsPage",
+  "/readiness": "ReadinessPage",
+  "/antennas": "SnapWorkspacePage",
+  "/snaps": "SnapSpectraPage",
+  "/vis": "ArrayVisibilityPage",
+  "/search": "T1Page",
+  "/injections": "InjectionsPage",
+  "/beams": "BeamsPage",
+  "/review": "ReviewPage",
+  "/sources": "SourceHistoryPage",
+  "/cal": "CalibrationWorkspacePage",
+  "/cal/compare": "CalibrationComparisonPage",
+  "/cal/transit": "TransitPage",
+  "/cal/:tag": "CalibrationWorkspacePage",
+  "/cands": "CandsPage",
+  "/cands/:name": "CandEventPage",
+  "/events": "EventsPage"
+}

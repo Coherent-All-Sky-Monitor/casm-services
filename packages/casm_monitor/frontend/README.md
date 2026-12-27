@@ -20,8 +20,13 @@ before packaging the service. Git ignores the bundle and `node_modules/`.
 For a running deployment, build into a temporary output directory with
 `npm run build -- --outDir /path/to/staging`. Copy its assets into
 `casm_monitor/web/static/assets` without deleting the existing files, then
-replace `static/index.html` atomically. Already-open tabs can still request
-older lazy-loaded modules.
+replace `static/index.html` atomically. Copy the `.br` and `.gz` files with
+their originals. Open tabs fetch every page within a few seconds of the start;
+one that misses a file reloads itself once the server answers.
+
+The build lists each address's files and first replies in `index.html`
+(`firstDownload.ts`, `src/pages/routes.json`, `src/pages/opening.json`); see
+[First visit](../docs/architecture.md#first-visit).
 
 `npm run dev` starts Vite; `/api` and `/ws` target the workspace on port 8061.
 The proxy gives a request from a Vite page the monitor's origin and passes any

@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
@@ -190,7 +190,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
             calibration_store.close()
 
     app = FastAPI(title="casm_monitor", version=__version__, lifespan=lifespan)
-    from .compression import TextCompression
+    from .compression import TextCompression, static_file
     from .pictures import PictureCompression
     app.add_middleware(TextCompression)
     app.add_middleware(PictureCompression)
@@ -485,7 +485,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
         return index_response()
 
     @app.get("/{path:path}", include_in_schema=False, response_model=None)
-    def spa_catch_all(path: str) -> Response:
+    def spa_catch_all(request: Request, path: str) -> Response:
         if path.startswith("api/") or path.startswith("ws/"):
             return JSONResponse({"detail": "not found"}, status_code=404)
         candidate = (STATIC_DIR / path).resolve()
@@ -498,7 +498,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
             # refreshes (including the 4.9 MB photo), never mutable HTML or APIs.
             fingerprinted = re.fullmatch(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+", path)
             policy = "public, max-age=31536000, immutable" if fingerprinted else "no-cache"
-            return FileResponse(candidate, headers={"Cache-Control": policy})
+            return static_file(request, candidate, {"Cache-Control": policy})
         return index_response()
 
     return app

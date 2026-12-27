@@ -23,6 +23,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `CASM_MONITOR_READY_REPLIES=0` turns this off and replaces `CASM_MONITOR_SNAP_PREWARM=0`.
 - Pages show plots as lossless WebP: the same pixels in about 40% of the bytes. Downloads and
   scripts still get the PNG file.
+- A first visit downloads only the page it opens (about 0.1 MB of scripts and styles instead of
+  0.34 MB) and asks for its first data at the same time. The other pages follow in the
+  background, so changing tabs stays immediate.
 - `/api/calibration` and `/api/calibration/builds/{tag}` list jobs without their results, which
   the page never used: 3 kB instead of 515 kB. The results stay in `actions`.
 - The deployment guide describes a release build with the frontend in it.

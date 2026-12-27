@@ -5,6 +5,8 @@ import json
 import numpy as np
 from fastapi import Response
 
+from .compression import accepts
+
 PRIVATE_DAY = 'private, max-age=86400'
 # A content-addressed response never changes for its URL.
 IMMUTABLE = 'private, max-age=604800, immutable'
@@ -21,16 +23,7 @@ def pack(meta, values, shuffle=False):
 
 
 def accepts_gzip(request):
-    if 'range' in request.headers:
-        return False
-    for token in request.headers.get('accept-encoding', '').lower().split(','):
-        name, *params = token.strip().split(';')
-        if name == 'gzip':
-            try:
-                return all(float(p.strip()[2:]) > 0 for p in params if p.strip().startswith('q='))
-            except ValueError:
-                return False
-    return False
+    return 'range' not in request.headers and accepts(request.headers, 'gzip')
 
 
 def etag_matches(request, etag):

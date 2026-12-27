@@ -25,6 +25,13 @@ test('the window starts at the newest layout change inside it, with that layout 
   assert.deepEqual(r,{pair:[2,8],start:at(-6),layoutId:'b',label:'N1E1 × N1E3 · 5.00 m NS',native:true});
 });
 
+test('the current layout needs no second catalog read',async()=>{
+  const layouts=[{id:'a',date:'2026-01-01',path:'/layouts/a'},{id:'b',start:unix(-6),path:'/layouts/b'}],asked=[];
+  const c=catalog({layouts,current_layout:{path:'/layouts/b'}}),dated=async id=>{asked.push(id);return c;};
+  assert.equal((await read(c,at(-3),at(0),dated)).layoutId,'b');assert.deepEqual(asked,[]);
+  assert.equal((await read(c,at(-30),at(-20),dated)).layoutId,'a');assert.deepEqual(asked,['a']);
+});
+
 test('no pair in the layout is an error that names the reason',async()=>{
   const none={reference_pair:[2,99]};
   await assert.rejects(read(catalog(none),at(-24),at(0)),/No reference pair available/);

@@ -1,6 +1,7 @@
 // Typed client for the casm_monitor backend. Errors are surfaced through the
 // toast bus (lib/toast.ts) rather than only console.error, per the M0 spec.
 
+import { takeOpeningRead } from "./openingReads";
 import { emitError } from "./toast";
 import type {
   CalBuildAcceptedResponse,
@@ -77,7 +78,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, init);
+    res = await (takeOpeningRead(path, init) ?? fetch(path, init));
   } catch (err) {
     const message = `network error contacting ${path}: ${(err as Error).message}`;
     emitError(message);
