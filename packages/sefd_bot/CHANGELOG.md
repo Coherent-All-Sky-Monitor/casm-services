@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Tests: the fit gives back the SEFD of simulated transits, and an unusable `sefd_inputs` is refused.
+
+### Fixed
+
+- `sefd_inputs` with an unknown input, both polarizations or two inputs at one position stops
+  with an error that names them. Before, the fit failed with "Singular matrix".
+- The visibilities are read by the layout's `vis_index`, not by packet index.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

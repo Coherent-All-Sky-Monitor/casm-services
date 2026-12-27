@@ -19,8 +19,10 @@ choose the UTC report time for a backfill.
 
 ## Configuration
 
-Set `sefd_inputs` to the comma-separated polarization packet indices and
-`layout_csv` to the table that labels those inputs. For Slack, the report
+Set `sefd_inputs` to the comma-separated packet indices of one polarization
+and `layout_csv` to the table that labels those inputs. An input without an
+antenna, a second polarization or two inputs at one position stop the run.
+The visibilities are read by the table's `vis_index`. For Slack, the report
 uses `sefd_channel` and the saved ID in `sefd_channel_file`, with
 `slack_channel_file` as a fallback. Keep the token in `slack_token_file`.
 [Site settings example](../../../site.example.toml)
