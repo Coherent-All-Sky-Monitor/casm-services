@@ -257,6 +257,65 @@ def test_restore_zero_fill_overridden_to_grid_not_blank(layout_csv, monkeypatch)
     assert not any("all zero" in l.lower() for l in logs)
 
 
+# ── partial upload ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("broken", ["pipe of stream 3", "registry event"])
+def test_a_partial_upload_is_undone_on_exit(layout_csv, tmp_path, monkeypatch, broken):
+    """Every stream ends on the survey weights when no upload ever got through."""
+    from bf_weights_generator.io import save_int8_weights_hdf5
+    from casm_beam_scheduler.snapshot import assemble_snapshot
+    from casm_t2 import weights_deploy as dbw
+
+    survey = TrackingSpec.from_dict(_spec_dict(layout_csv, beams=[]), resolve_sources=False)
+    survey_h5 = tmp_path / "survey.h5"
+    weights = assemble_snapshot(survey, 0.0).weights
+    save_int8_weights_hdf5(weights, str(survey_h5), overwrite=True)
+    width = sched.SUBBAND_WIDTH
+    deployed = {s: weights.weights_int8[:, s * width:(s + 1) * width].tobytes() for s in range(6)}
+    live, tracked = dict(deployed), []
+
+    def push(host, stream, header, payload, dry_run=False):
+        if broken == "pipe of stream 3" and stream == 3:
+            raise RuntimeError("no route to host")
+        live[stream] = payload
+        tracked.append(payload != deployed[stream])
+
+    def record_event(*a):
+        if broken == "registry event":
+            raise OSError("disk full")
+
+    monkeypatch.setattr(dbw, "write_to_pipe", push)
+    monkeypatch.setattr(dbw, "_record_registry", lambda *a: None)
+    monkeypatch.setattr(dbw, "_record_uploaded_stream", record_event)
+
+    spec = TrackingSpec.from_dict(
+        _spec_dict(layout_csv, fill={"mode": "from_weights", "path": str(survey_h5)},
+                   output={"upload": True, "streams": [0, 1, 2, 3, 4, 5]}),
+        resolve_sources=False)
+    logs = []
+    sched.run_schedule(spec, once=True, sleep=False, allow_past=True,
+                       allow_size_mismatch=True, log=logs.append)
+    assert tracked[0]                                        # the tracking weights did go live
+    assert any("ERROR step 0" in l for l in logs)
+    assert live == deployed
+
+
+def test_an_upload_that_never_started_restores_nothing(layout_csv, monkeypatch):
+    calls = []
+
+    def refuse(argv):
+        calls.append(argv)
+        raise SystemExit(1)
+
+    monkeypatch.setattr("casm_t2.weights_deploy.main", refuse)
+    spec = TrackingSpec.from_dict(
+        _spec_dict(layout_csv, output={"upload": True, "streams": [0, 1, 2, 3, 4, 5]}),
+        resolve_sources=False)
+    sched.run_schedule(spec, once=True, sleep=False, allow_past=True,
+                       allow_size_mismatch=True, log=lambda _: None)
+    assert len(calls) == 1
+
+
 # ── live-compat size pre-flight (72-vs-64 CB axis blocker) ───────────────────
 
 def test_preflight_size_check(layout_csv, tmp_path):

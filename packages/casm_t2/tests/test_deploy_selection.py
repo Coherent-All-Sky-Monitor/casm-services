@@ -105,11 +105,23 @@ def test_product_precedes_fifo_and_events_follow_each_success(files, tmp_path, m
     monkeypatch.setattr(deploy, 'write_to_pipe', push)
     argv = [str(cb), '--scale', '8064', '--upload', '-o', str(tmp_path/'payloads')]
     if fail_stream is not None:
-        with pytest.raises(RuntimeError, match='synthetic FIFO failure'):
+        with pytest.raises(deploy.PartialUpload, match='synthetic FIFO failure'):
             deploy.main(argv)
     else:
         deploy.main(argv)
     assert [ev['stream'] for ev in reg.events()] == list(range(fail_stream or 6))
+
+
+def test_failed_registry_event_stops_the_upload(files, tmp_path, monkeypatch):
+    sent = []
+    def fail(*args):
+        raise OSError('disk full')
+    monkeypatch.setattr(deploy, '_record_registry', lambda *a: None)
+    monkeypatch.setattr(deploy, '_record_uploaded_stream', fail)
+    monkeypatch.setattr(deploy, 'write_to_pipe', lambda host, stream, *a, **k: sent.append(stream))
+    with pytest.raises(deploy.PartialUpload, match='stream 0 was sent.*disk full'):
+        deploy.main([str(files[0]), '--scale', '8064', '--upload', '-o', str(tmp_path/'payloads')])
+    assert sent == [0]
 
 
 def test_registry_failure_prevents_all_live_writes(files, tmp_path, monkeypatch):
