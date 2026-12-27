@@ -32,13 +32,13 @@ import subprocess
 import time
 import warnings
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from casm_io.site import site_value
 
 from casm_io.candidates import hella_mask, t3_event
-from casm_t2 import logsetup
+from casm_t2 import logsetup, timing
 
 from casm_t3 import dump_reader, event_archive, fil_reader, plotting
 
@@ -61,16 +61,44 @@ def find_dump_files(dump_dir: Path, not_before: float,
     return sorted(hits, key=lambda p: p.name)
 
 
+# A dump is cut at block edges, so it can start or stop a little off the request.
+WINDOW_SLACK = timedelta(seconds=1)
+
+
+def in_card_window(path: Path, card: dict) -> bool:
+    """Whether a dump file overlaps the window its card asked for.
+
+    Another trigger's dump can land in the same folder. A file or card that
+    does not say its times counts as a match.
+    """
+    try:
+        start = timing.parse_dada_utc(card["dump_utc_start"])
+        stop = timing.parse_dada_utc(card["dump_utc_stop"])
+        header = dump_reader.read_header(path)
+        nsamp = (path.stat().st_size - header.hdr_size) // header.bytes_per_sample
+    except (OSError, ValueError, KeyError, AttributeError, ZeroDivisionError):
+        return True
+    end = header.t0 + timedelta(seconds=nsamp * header.tsamp_s)
+    return header.t0 < stop + WINDOW_SLACK and end > start - WINDOW_SLACK
+
+
 def wait_for_dump(dump_dir: Path, after_mtime: float, timeout_s: float,
-                  settle_s: float = 3.0) -> list[Path]:
-    """Wait for new .dada files in dump_dir and for their sizes to settle."""
+                  settle_s: float = 3.0, card: dict | None = None) -> list[Path]:
+    """Wait for new .dada files in dump_dir and for their sizes to settle.
+
+    With ``card``, only files in the card's dump window count.
+    """
+    def new_files():
+        return [p for p in dump_dir.glob("*.dada") if p.stat().st_mtime >= after_mtime
+                and (card is None or in_card_window(p, card))]
+
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        cands = [p for p in dump_dir.glob("*.dada") if p.stat().st_mtime >= after_mtime]
+        cands = new_files()
         if cands:
             sizes = {p: p.stat().st_size for p in cands}
             time.sleep(settle_s)
-            again = [p for p in dump_dir.glob("*.dada") if p.stat().st_mtime >= after_mtime]
+            again = new_files()
             if {p: p.stat().st_size for p in again} == sizes and again:
                 return sorted(again, key=lambda p: p.name)
         time.sleep(2.0)
@@ -409,7 +437,7 @@ def process_card(card_path: Path, args: argparse.Namespace) -> None:
         return
 
     files = wait_for_dump(dump_dir, after_mtime=card_path.stat().st_mtime - 10,
-                          timeout_s=args.dump_timeout)
+                          timeout_s=args.dump_timeout, card=card)
     if not files:
         raise RuntimeError(f"no dump appeared in {dump_dir} within {args.dump_timeout}s")
 

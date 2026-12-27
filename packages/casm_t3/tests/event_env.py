@@ -67,8 +67,9 @@ def make_env(tmp_path, monkeypatch, records: bool = True, ks=(0, 1, 2), gap: boo
     for k, v in args_over.items():
         setattr(args, k, v)
     monkeypatch.setattr(dump_plotter, "wait_for_dump",
-                        lambda d, after_mtime, timeout_s, settle_s=3.0:
-                        sorted(Path(d).glob("*.dada")))
+                        lambda d, after_mtime, timeout_s, settle_s=3.0, card=None:
+                        sorted(p for p in Path(d).glob("*.dada")
+                               if dump_plotter.in_card_window(p, card)))
     return Env(tmp_path, dump_dir, files, root, tmp_path / "EVENTS", tmp_path / "plots",
                tmp_path / "candidates", card, card_path, args)
 

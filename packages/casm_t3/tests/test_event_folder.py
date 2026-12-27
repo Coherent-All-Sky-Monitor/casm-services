@@ -461,8 +461,6 @@ def test_a_stopped_plotter_never_damages_the_event(tmp_path, monkeypatch, step, 
     later = se.SAMPLE0 + 100 * se.FILE_SAMP
     other = se.write_dump_file(env.dump_dir / "later.dada", later * se.BYTES_PER_SAMPLE,
                                np.ones((se.NBEAM, se.NCHAN, se.FILE_SAMP), np.float32))
-    if step == "before the manifest":
-        other.unlink()                                       # this card is read from its dump again
 
     _run_plotter(env, monkeypatch)
 
@@ -473,7 +471,21 @@ def test_a_stopped_plotter_never_damages_the_event(tmp_path, monkeypatch, step, 
         assert event.complete and fil_reader.read_fil(event.fil)[0].shape[1] == se.dump_samples()
     assert env.card_path.with_suffix(".json.done").is_file() and not env.card_path.exists()
     assert (env.dest / NAMES["manifest"]).read_bytes() == (bundle / NAMES["manifest"]).read_bytes()
-    assert list(env.dump_dir.glob("*.dada")) == ([] if step == "before the manifest" else [other])
+    assert list(env.dump_dir.glob("*.dada")) == [other]
+
+
+def test_only_dumps_in_the_card_window_are_waited_for(tmp_path):
+    mine = se.write_dump(tmp_path)
+    later = se.SAMPLE0 + 100 * se.FILE_SAMP
+    se.write_dump_file(tmp_path / "later.dada", later * se.BYTES_PER_SAMPLE,
+                       np.ones((se.NBEAM, se.NCHAN, se.FILE_SAMP), np.float32))
+    unreadable = tmp_path / "zz.dada"
+    unreadable.write_bytes(b"")
+    card = se.card(tmp_path)
+    wait = dict(after_mtime=0, timeout_s=1, settle_s=0)
+    assert set(dump_plotter.wait_for_dump(tmp_path, card=card, **wait)) == {*mine, unreadable}
+    del card["dump_utc_stop"]                                # an old card selects by age alone
+    assert len(dump_plotter.wait_for_dump(tmp_path, card=card, **wait)) == 4
 
 
 # --- shipping ------------------------------------------------------------------------------
