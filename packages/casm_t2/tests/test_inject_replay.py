@@ -3,6 +3,7 @@
 Nothing here requests a dump, runs the replay tool, or touches Slack.
 """
 
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -358,6 +359,21 @@ def test_run_replay_returns_the_png(tmp_path):
         return Res()
 
     assert ir.run_replay(9, "/d", cfg, runner=runner) == paths["png"]
+
+
+def test_the_replay_runs_without_huge_pages(tmp_path, monkeypatch):
+    """The example unit turns them off, and the replay process gets that setting."""
+    unit = Path(__file__).parents[1] / "deploy" / "systemd" / "t2-inject.service.example"
+    monkeypatch.delenv("NUMPY_MADVISE_HUGEPAGE", raising=False)
+    for line in unit.read_text().splitlines():
+        if line.startswith("Environment="):
+            monkeypatch.setenv(*line.removeprefix("Environment=").split("=", 1))
+    tool = tmp_path / "tool.py"
+    tool.write_text("import os, sys\n"
+                    "out = sys.argv[sys.argv.index('--out') + 1]\n"
+                    "open(out, 'w').write(os.environ.get('NUMPY_MADVISE_HUGEPAGE', 'not set'))\n")
+    cfg = ir.replay_cfg({"replay": {"events_root": str(tmp_path), "command": f"{sys.executable} {tool}"}})
+    assert ir.run_replay(9, "/d", cfg).read_text() == "0"
 
 
 def test_a_runner_that_raises_is_swallowed(tmp_path, caplog):

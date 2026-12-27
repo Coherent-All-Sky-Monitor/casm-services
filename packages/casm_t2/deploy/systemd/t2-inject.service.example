@@ -4,6 +4,9 @@ After=network-online.target
 
 [Service]
 EnvironmentFile=-%h/.config/environment.d/proxy.conf
+# The replay fills about 7 GB of arrays. As huge pages they make the kernel compact memory, and that can delay a
+# search that runs on the same machine. The replay gets this setting from the injector.
+Environment=NUMPY_MADVISE_HUGEPAGE=0
 ExecStart=<venv>/bin/t2-inject <config_dir>/t2d.yaml
 Restart=always
 RestartSec=60

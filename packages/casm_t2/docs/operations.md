@@ -202,6 +202,10 @@ with `dumps_enabled: false` it requests no replay dump. An omitted key takes the
 safe value (shadow on, dumps off) and is logged at start. A value other than
 `true` or `false` stops it with a configuration error.
 
+Keep `Environment=NUMPY_MADVISE_HUGEPAGE=0` in the unit, as in the
+[example](../deploy/systemd/t2-inject.service.example). The replay takes the setting from `t2-inject`. Without it
+each replay makes the kernel compact memory, and `compact_stall` in `/proc/vmstat` rises by thousands.
+
 One manual injection, then verify the ledger row appears, the cluster a
 minute later is tagged `injection`, and no dump fires:
 
