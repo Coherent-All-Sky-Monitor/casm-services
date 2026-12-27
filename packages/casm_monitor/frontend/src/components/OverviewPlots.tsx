@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { FigureZoom } from "./FigureZoom";
 import { api, Json, Notice } from "./Workspace";
@@ -7,6 +7,10 @@ import {cachedApi,useTabState} from './CachedResource';
 import {readCache} from '../lib/readCache';
 import {prepareImages,useDelayedBusy} from './RefreshState';
 import {startReadLoop} from '../lib/readLoop';
+import {InlinePlot} from './PlotRange';
+import {DynamicSpectrum,type Quantity} from './vis/ArrayPlots';
+import {useStripWaterfalls} from './vis/useStripWaterfalls';
+import {referenceBaseline,STRIP_WINDOW_H,type ReferenceBaseline} from './overviewReference';
 import {OUTCOMES,outcome} from './injectionDiagnostics';
 export {OUTCOMES,outcome} from './injectionDiagnostics';
 export function localStamp(value:string|number,zone:string,dated=true) {
@@ -57,11 +61,38 @@ export function InjectionPanel({data,zone}:{data:Json;zone:string}) {
   </>;
 }
 
-export function VisibilityPreview({catalog,t0,t1,zone}:{catalog:Json;t0:string;t1:string;zone:string}) {
-  const [quantity,setQuantity]=useTabState('overview.quantity','amplitude_waterfall'),[product,setProduct]=useState<Json|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true);
-  const cacheKey='overview-plot:'+JSON.stringify([t0,t1,zone,quantity,catalog.current_layout]);
-  const cached=readCache.peek<Json>(cacheKey)?.data;
-  const shown=product;
+type PreviewProps={reference:ReferenceBaseline;t1:string;zone:string;quantity:string};
+const plotTitle=(quantity:string)=>quantity==='phase_waterfall'?'Reference baseline phase':'Reference baseline dynamic spectrum';
+const NOTE='One reference baseline; not a whole-array health test.';
+
+/** Every native channel, drawn from the strips the Visibilities page uses: a
+ * refresh reads only the newest one, and all browsers share the server's copies. */
+function NativePreview({reference,t1,zone,quantity}:PreviewProps) {
+  const [expanded,setExpanded]=useState(false);
+  const [target,other]=reference.pair,shownQuantity:Quantity=quantity==='phase_waterfall'?'phase':'amp';
+  const candidate=useMemo(()=>{
+    const end=Date.parse(t1)/1000,hours=Math.min(STRIP_WINDOW_H,Math.max(.1,(end-Date.parse(reference.start)/1000)/3600));
+    return {data:{mode:'cross',reference:'raw',reference_input:other,t1:end},quantity:shownQuantity,view:'dynamic',powerScale:'linear',
+      hours:String(Number(hours.toFixed(4))),band:[390.625,484.375]};
+  },[reference,t1,shownQuantity]);
+  const {shown,status,error,retry}=useStripWaterfalls(candidate,[target],false,undefined,false,{aside:true});
+  const table=shown?.strips.rev.m,panel=shown?.strips.panels.get(target);
+  const axes=useMemo(()=>table&&{freq_mhz:table.freq_mhz,t0:table.times[table.first],t1:table.times[table.times.length-1],integration_s:table.integration_s},[table]);
+  if(!table||!panel||!axes)return error?<Notice>{error} <button onClick={retry}>Try again</button></Notice>:<p className="overview-loading" role="status">Loading the reference baseline…</p>;
+  const plot=(fine:boolean)=><DynamicSpectrum strip={panel} data={axes} zone={zone} quantity={shown.quantity} fine={fine}/>;
+  const title=plotTitle(quantity);
+  return <>{error&&<Notice>{error} <button onClick={retry}>Try again</button></Notice>}
+    <p className="overview-caption">{reference.label} · Raw · {axes.freq_mhz.length.toLocaleString('en-US')} channels<br/>{localStamp(axes.t0,zone)} – {localStamp(axes.t1,zone)} <span className="refresh-status" role="status">{status}</span></p>
+    <InlinePlot key={quantity} onExpand={()=>setExpanded(true)}>{plot(false)}</InlinePlot>
+    {expanded&&<FigureZoom title={`${title} · ${reference.label}`} onClose={()=>setExpanded(false)}>{plot(true)}</FigureZoom>}
+    <p className="overview-caption">{NOTE}</p></>;
+}
+
+/** Windows longer than a day, or older than the native cache: the server draws the 8-channel averages. */
+function AveragedPreview({reference,t1,zone,quantity}:PreviewProps) {
+  const {pair,start,layoutId}=reference;
+  const cacheKey='overview-plot:'+JSON.stringify([pair,start,t1,zone,quantity,layoutId]);
+  const [shown,setProduct]=useState<Json|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true);
   const updating=useDelayedBusy(busy);
   useEffect(()=>{
     let active=true;const controller=new AbortController();setBusy(true);setError('');
@@ -69,38 +100,40 @@ export function VisibilityPreview({catalog,t0,t1,zone}:{catalog:Json;t0:string;t
       if(active)setBusy(true);
       try {
         const saved=readCache.peek<Json>(cacheKey)?.data;
-        if(saved){await prepareImages((saved.images??[]).map((im:Json)=>im.url),controller.signal);if(active){setProduct(saved);setError('');}return;}
-        // The window starts at the newest layout change inside it; the caption shows the window drawn.
-        const starts=(catalog.layouts??[]).map((l:Json)=>l.start!=null?l.start*1000:Date.parse(l.date+'T00:00:00Z'));
-        const from=Math.max(Date.parse(t0),...starts.filter((ms:number)=>ms>Date.parse(t0)&&ms<=Date.parse(t1)));
-        const start=from>Date.parse(t0)?new Date(from).toISOString():t0;
-        const epoch=[...(catalog.layouts??[])].reverse().find((l:Json)=>(l.start!=null?l.start*1000:Date.parse(l.date+'T00:00:00Z'))<=from);
-        const dated=epoch?await cachedApi('/api/science/catalog?layout_id='+encodeURIComponent(epoch.id),300000):catalog;
-        const selection=new Set(dated.inspection_inputs??[]);
-        const has=(p:number)=>(dated.inputs??[]).some((a:Json)=>a.packet_idx===p);
-        const ref=dated.reference_pair;
-        const pair=dated.baselines?.find((b:Json)=>selection.has(b.i)&&selection.has(b.j))
-          ??(Array.isArray(ref)&&ref.length===2&&has(ref[0])&&has(ref[1])?{i:ref[0],j:ref[1]}:undefined);
-        if(!pair)throw new Error(epoch?.provisional?'No reference baseline: antenna positions are not assigned on this map. Autocorrelations are on Visibilities.':'No reference pair available in this layout.');
-        if(!active)return;
-        const stations=[pair.i,pair.j].map(p=>dated.inputs.find((a:Json)=>a.packet_idx===p)?.station??`input ${p}`);
-        const result=await readCache.read<Json>(cacheKey,async()=>{
-          const result=await api('/api/science/render',{pairs:[[pair.i,pair.j]],t0:start,t1,fmin:390.625,fmax:484.375,kind:quantity,reference:'raw',resolution:'avg8',time_tz:zone,...(epoch?{layout_id:epoch.id}:{})});
-          return {...result,quantity,zone,t0:start,t1,pairLabel:`${stations.join(' × ')}${pair.length_m!=null?` · ${pair.length_m.toFixed(2)} m ${pair.orientation}`:''}`,pair:[pair.i,pair.j]};
-        },120000);
+        const result=saved??await readCache.read<Json>(cacheKey,async()=>({
+          ...await api('/api/science/render',{pairs:[pair],t0:start,t1,fmin:390.625,fmax:484.375,kind:quantity,reference:'raw',resolution:'avg8',time_tz:zone,...(layoutId?{layout_id:layoutId}:{})}),
+          quantity,zone,t0:start,t1,label:reference.label}),120000);
         await prepareImages((result.images??[]).map((im:Json)=>im.url),controller.signal);
         if(active){setProduct(result);setError('');}
       } catch(e) {if(active)setError((e as Error).message);throw e;}
       finally {if(active)setBusy(false);}
     };
     // This POST only renders a saved-data plot. Operational POSTs never use this loop.
-    const stop=startReadLoop(load,{delay:cached?0:350});
+    const stop=startReadLoop(load,{delay:readCache.peek(cacheKey)?0:350});
     return()=>{active=false;controller.abort();stop();};
-  },[catalog,t0,t1,zone,quantity,cacheKey]);
-  const query=new URLSearchParams({view:'detail',t0:shown?.t0??t0,t1:shown?.t1??t1,time_tz:shown?.zone??zone,reference:'raw',kind:shown?.quantity??quantity,...(shown?.pair?{pairs:shown.pair.join(',')}:{})}).toString();
+  },[cacheKey]);
+  return <>{busy&&!shown&&<p className="overview-loading" role="status">Loading the reference baseline…</p>}{error&&<Notice>{error}</Notice>}
+    {shown&&<><p className="overview-caption">{shown.label} · Raw · 8-channel averaged<br/>{localStamp(shown.t0,shown.zone)} – {localStamp(shown.t1,shown.zone)} <span className="refresh-status" role="status">{updating?'Updating…':''}</span></p>
+      {(shown.images??[]).map((im:Json,i:number)=><OverviewImage key={i} src={im.url} title={plotTitle(shown.quantity)}/>)}
+      <details className="overview-evidence"><summary>Figure details</summary><p>Native channels are kept for a few days. Choose a recent window of 24 h or less to see them.</p>{(shown.warnings??[]).map((w:string)=><p key={w}>{w}</p>)}<p>{NOTE}</p><a href={shown.metadata_url} target="_blank" rel="noreferrer">Figure metadata</a></details></>}
+  </>;
+}
+
+export function VisibilityPreview({catalog,t0,t1,zone}:{catalog:Json;t0:string;t1:string;zone:string}) {
+  const [quantity,setQuantity]=useTabState('overview.quantity','amplitude_waterfall');
+  // The window and its baseline change together, so a refresh never draws a new window with the old pair.
+  const [view,setView]=useState<{reference:ReferenceBaseline;t1:string}|null>(null),[error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    referenceBaseline(catalog,t0,t1,id=>cachedApi('/api/science/catalog?layout_id='+encodeURIComponent(id),300000))
+      .then(reference=>{if(active){setView({reference,t1});setError('');}},e=>{if(active){setView(null);setError((e as Error).message);}});
+    return()=>{active=false;};
+  },[catalog,t0,t1]);
+  const reference=view?.reference;
+  const query=new URLSearchParams({view:'detail',t0:reference?.start??t0,t1:view?.t1??t1,time_tz:zone,reference:'raw',kind:quantity,...(reference?{pairs:reference.pair.join(',')}:{})}).toString();
+  const Preview=reference?.native?NativePreview:AveragedPreview;
   return <><div className="overview-panel-heading"><h3>Visibility snapshot</h3><div className="overview-quantity" role="group" aria-label="Visibility quantity">{[['amplitude_waterfall','Amplitude'],['phase_waterfall','Phase']].map(([q,l])=><button key={q} className={quantity===q?'active':''} aria-pressed={quantity===q} onClick={()=>setQuantity(q)}>{l}</button>)}</div></div>
-    {busy&&!shown&&<p className="overview-loading" role="status">Loading the reference baseline…</p>}{error&&<Notice>{error}</Notice>}
-    {shown&&<><p className="overview-caption">{shown.pairLabel} · Raw · 8-channel averaged<br/>{localStamp(shown.t0,shown.zone)} – {localStamp(shown.t1,shown.zone)} <span className="refresh-status" role="status">{updating?'Updating…':''}</span></p>{(shown.images??[]).map((im:Json,i:number)=><OverviewImage key={i} src={im.url} title={shown.quantity==='phase_waterfall'?'Reference baseline phase':'Reference baseline dynamic spectrum'}/>)}<details className="overview-evidence"><summary>Figure details</summary>{(shown.warnings??[]).map((w:string)=><p key={w}>{w}</p>)}<p>One reference baseline; not a whole-array health test.</p><a href={shown.metadata_url} target="_blank" rel="noreferrer">Figure metadata</a></details></>}
+    {error&&<Notice>{error}</Notice>}{view?<Preview reference={view.reference} t1={view.t1} zone={zone} quantity={quantity}/>:!error&&<p className="overview-loading" role="status">Loading the reference baseline…</p>}
     <div className="overview-panel-footer"><Link to={'/vis?'+query}>Visibilities →</Link></div>
   </>;
 }

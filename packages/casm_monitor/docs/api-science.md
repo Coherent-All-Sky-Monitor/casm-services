@@ -310,9 +310,13 @@ views. Pure tick-selection tests run with
 
 ## Detailed selection and render
 
-The opening Overview automatically renders one rolling-24-hour cached raw
-dynamic spectrum on a geometry-selected reference baseline. Amplitude is the
-default; phase is selectable. The adjacent compact T1 panel shows stream counts.
+The opening Overview shows one rolling-24-hour raw dynamic spectrum on a
+geometry-selected reference baseline, with every native channel. The browser
+draws it from the Visibilities strips (see
+[visibility playback](visibility-playback.md)), so all open pages share one
+prepared copy on the server. A period over 24 hours, or one that starts before
+the native cache, uses the render API below and is labelled as 8-channel
+averaged. Amplitude is the default; phase is selectable. The adjacent compact T1 panel shows stream counts.
 `GET /api/science/catalog` retains the legacy explicit `inspection_inputs`
 preset for compatibility, separate from the Visibilities membership default.
 Overview chooses its preview reference from that legacy set

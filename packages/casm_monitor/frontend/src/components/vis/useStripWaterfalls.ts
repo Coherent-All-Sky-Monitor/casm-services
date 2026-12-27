@@ -122,8 +122,9 @@ const limitMemo=new Map<string,WindowStats>();
 // pairs has up to 1,176 cells (48 antennas, a short window).
 const LIMIT_MEMO=8192;
 let limitJobs:LimitJobs=new Map(),limitTimer:ReturnType<typeof setTimeout>|undefined;
-/** Mounted strip users (the page's waterfalls, All pairs); the early download waits while there is one. */
-let users=0;
+/** Mounted strip users (the page's waterfalls, All pairs, the Overview plot). The
+ * early download waits while one of them is on the Visibilities page (`pages`). */
+let users=0,pages=0;
 /** What each mounted user wants now. They are merged into one loader plan,
  * keep set, decoding contexts, busy flag, limit queue and cache bound
  * (applyWants). `large`: All pairs is drawing from strips (MATRIX_CACHE_BYTES).
@@ -132,13 +133,15 @@ let users=0;
 type Want={foreground:string[];background:string[];keep:Set<string>;contexts:Map<string,Context>;busy:boolean;jobs:LimitJobs;large:boolean;
   priority:number;bound:number};
 const wants=new Map<object,Want>();
+/** The early download's place in `wants`: background strips only. */
+const EARLY={};
 /** The last page user left: cancel strip and table reads (every origin), stop
  * probing extra ports, drop queued limit work and the keep set, return the
  * cache to STRIP_CACHE_BYTES, let the early download go on. */
 function stopWork(){
   tunnels?.stop();loader.setBusy(false);loader.plan([],[]);tables.abort();prefetchTables.clear();
   limitJobs=new Map();if(limitTimer!==undefined){clearTimeout(limitTimer);limitTimer=undefined;}
-  keep=new Set();cache.resize(STRIP_CACHE_BYTES,keep);loader.setCap(Infinity);
+  wants.delete(EARLY);keep=new Set();cache.resize(STRIP_CACHE_BYTES,keep);loader.setCap(Infinity);
   notify();
 }
 /** Users in foreground order: by priority, then in mount order. */
@@ -155,11 +158,18 @@ function applyWants(){
   if(large)bound=Math.max(bound,MATRIX_CACHE_BYTES);
   if(cache.limit!==bound)cache.resize(bound,keep);
 }
-/** A strip user mounts (`render` re-renders it); the first starts probing extra ports. */
-function join(render:()=>void){listeners.add(render);if(++users===1)tunnels?.start();}
+/** A strip user mounts (`render` re-renders it); the first starts probing extra
+ * ports. One that is not `aside` takes the early download's place. */
+function join(render:()=>void,aside=false){
+  listeners.add(render);if(++users===1)tunnels?.start();
+  if(!aside){pages++;wants.delete(EARLY);}
+}
 /** A strip user unmounts: its wants go, the last one stops all work. Either
  * order of unmounting leaves the same cache bound and keep set. */
-function leave(token:object,render:()=>void){listeners.delete(render);wants.delete(token);if(--users===0)stopWork();else applyWants();}
+function leave(token:object,render:()=>void,aside=false){
+  listeners.delete(render);wants.delete(token);if(!aside)pages--;
+  if(--users===0)stopWork();else applyWants();
+}
 function runLimits(){
   limitTimer=undefined;
   const next=limitJobs.entries().next();if(next.done)return;
@@ -240,8 +250,10 @@ function panelsOf(rev:Revision,quantity:string,previous:Map<number,StripPanel>|u
  * out of range after it loaded: no table or strip read; its drawn view stays
  * while it is the same view (a later window end), else none is shown.
  * `priority`: its strips' place in the shared download order. `cacheBytes`:
- * strip cache bound while it is mounted. */
-export type StripOptions={parked?:boolean;priority?:number;cacheBytes?:number};
+ * strip cache bound while it is mounted. `aside` (fixed while mounted): a plot
+ * outside the Visibilities page. It does not hold the early download back, is
+ * not recorded as an opened view, and prefetches no other correlation mode. */
+export type StripOptions={parked?:boolean;priority?:number;cacheBytes?:number;aside?:boolean};
 
 /** Live page waterfalls from immutable strips. Returns the view to draw (with the
  * page candidate it belongs to), progress text, errors and a retry action. */
@@ -252,7 +264,8 @@ export function useStripWaterfalls<T extends StripCandidate>(candidate:T|null,se
   const parked=!!options.parked;paused||=parked;
   // The last table read for this user: a new one retries strips that failed for other reasons.
   const lastMain=useRef<StripManifest|undefined>(undefined);
-  useEffect(()=>{const f=()=>setTick(n=>n+1);join(f);return()=>leave(token.current,f);},[]);
+  const aside=!!options.aside;
+  useEffect(()=>{const f=()=>setTick(n=>n+1);join(f,aside);return()=>leave(token.current,f,aside);},[]);
   const active=!!candidate&&candidate.view==='dynamic'&&selected.length>0;
   const inputs=useMemo(()=>[...selected].sort((a,b)=>a-b),[selected.join(',')]);
   const [renewals,setRenewals]=useState<{url:string;count:number}>({url:'',count:0});
@@ -298,7 +311,7 @@ export function useStripWaterfalls<T extends StripCandidate>(candidate:T|null,se
 
   // Idle prefetch of the other correlation mode once this view is complete.
   const otherMode=candidate?.data.mode==='cross'?'auto':'cross';
-  const prefetchUrl=active&&!paused&&STRIP_PREFETCH&&rev?.complete?manifestUrl(candidate!,inputs,otherMode):null;
+  const prefetchUrl=active&&!paused&&!aside&&STRIP_PREFETCH&&rev?.complete?manifestUrl(candidate!,inputs,otherMode):null;
   const other=prefetchUrl?tables.get(prefetchUrl):undefined;
   const background=other?plan(revision(targetOf(candidate!,inputs,otherMode),other,cache)):{urls:[] as string[],contexts:new Map()};
 
@@ -316,7 +329,7 @@ export function useStripWaterfalls<T extends StripCandidate>(candidate:T|null,se
     if(prefetchUrl&&!tables.get(prefetchUrl)&&!tables.reading(prefetchUrl)&&!tables.error(prefetchUrl)&&loader.prefetchReady()){
       prefetchTables.add(prefetchUrl);tables.want(prefetchUrl);
     }
-    if(!parked&&family&&rev&&familyView){families.put(rev.identity,family.first,familyView);splits.recordedFor(rev.mk);}
+    if(!parked&&!aside&&family&&rev&&familyView){families.put(rev.identity,family.first,familyView);splits.recordedFor(rev.mk);}
   });
 
   // Another view: its refused strips and tables (and those of a view left earlier) are asked for again once.
@@ -543,9 +556,19 @@ export function prefetchSnapshot(url:string,maxAgeMs:number,paced=true){
  * strip views this browser opened lately under the prefetch rules (STRIP_EARLY_PREFETCH). */
 export function useEarlyStripPrefetch(){
   useEffect(()=>{
-    const early=new EarlyStripPrefetch({enabled:STRIP_EARLY_PREFETCH&&stripWaterfalls,paused:()=>users>0,loader,cache,tables,items:earlyItems,
+    let needed=new Map<string,Context>();
+    // Its strips join the other users' wants as background, so a plot on this page keeps its own.
+    const plan=(_foreground:string[],background:string[],abort=true)=>{
+      if(!abort){loader.plan([],[],false);return;}
+      if(background.length)wants.set(EARLY,{foreground:[],background,keep:new Set(),contexts:needed,busy:false,jobs:new Map(),large:false,
+        priority:Infinity,bound:STRIP_CACHE_BYTES});
+      else wants.delete(EARLY);
+      applyWants();
+    };
+    const early=new EarlyStripPrefetch({enabled:STRIP_EARLY_PREFETCH&&stripWaterfalls,paused:()=>pages>0,
+      loader:{plan,prefetchReady:()=>loader.prefetchReady(),track:read=>loader.track(read)},cache,tables,items:earlyItems,
       held:url=>readCache.peek(url),readSnapshot:readEarlySnapshot,
-      prefetchTable:url=>{prefetchTables.add(url);},setContexts:c=>{contexts=c;keep=new Set();},lastInput:userInput.last,
+      prefetchTable:url=>{prefetchTables.add(url);},setContexts:c=>{needed=c;},lastInput:userInput.last,
       refreshMs:STRIP_EARLY_REFRESH_MS,inputMs:STRIP_EARLY_INPUT_MS,retryMs:STRIP_RETRY_MS[STRIP_RETRY_MS.length-1]});
     const run=()=>early.update();
     listeners.add(run);const quiet=userInput.subscribe(run);run();

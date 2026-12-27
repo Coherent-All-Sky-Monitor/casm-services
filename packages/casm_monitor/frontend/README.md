@@ -54,7 +54,9 @@ Make the copy with Pillow (Lanczos, JPEG quality 85, keep the ICC profile).
 
 `/observation` is **Overview**: live status cards, an injection-outcome timeline,
 current array/calibration context, one stream-count heatmap and one raw
-reference-baseline dynamic spectrum. White panels use dark labels and prominent
+reference-baseline dynamic spectrum. The dynamic spectrum shows every native
+channel and is drawn in the browser from the strips that Visibilities uses
+(`components/overviewReference.ts` picks the baseline). White panels use dark labels and prominent
 status bands. History shares one interval; live cards remain marked Now.
 The trial-history/seven-day table disclosure is removed. Clicking the injection
 timeline opens the shared Fit/zoom/pan viewer; trial details remain selectable

@@ -406,3 +406,31 @@ test('All pairs: a 422 refusal shows at once and is never retried on a timer; an
     assert.ok(strips().length>0&&strips().every(u=>u.includes('night_estimator=median')));
   }finally{h.unmount();}
 });
+
+test('a plot set aside on another page: no other mode, no recorded view, and the early download goes on beside it',async()=>{
+  const now=Date.now,asideOf=props=>hooks.useStripWaterfalls(props.candidate,[1],false,undefined,false,{aside:true});
+  const snapshots=()=>server.requests.filter(u=>u.startsWith('/api/science/array?'));
+  const later=async h=>{Date.now=()=>now()+settings.STRIP_PREFETCH_IDLE_MS+1000;h.result.retry();await tick(120);};
+  // A view opened on the Visibilities page is the one the early download repeats.
+  reset();
+  const opened=mount(props=>hooks.useStripWaterfalls(props.candidate,[1,2],false),{candidate:crossAt(nextEnd())});
+  await until(()=>opened.result.shown?.strips.rev.complete&&!opened.result.busy,'the opened view drawn');
+  opened.unmount();
+  const early=mount(()=>hooks.useEarlyStripPrefetch(),{});
+  let h;
+  try{
+    // On the Visibilities page the early download waits.
+    h=mount(props=>hooks.useStripWaterfalls(props.candidate,[1],false),{candidate:null});
+    await later(h);assert.equal(snapshots().length,0);
+    h.unmount();Date.now=now;
+    reset();
+    h=mount(asideOf,{candidate:crossAt(nextEnd(),5)});
+    await until(()=>h.result.shown?.strips.rev.complete&&!h.result.busy,'the aside plot drawn');
+    assert.equal(tables().length,1);assert.equal(strips().length,CHUNKS);
+    await later(h);
+    assert.equal(snapshots().length,1,'the snapshot of the opened view');
+    assert.ok(snapshots()[0].includes('reference_input=3'),'not the aside plot\'s reference');
+    assert.ok(tables().every(u=>u.includes('mode=cross')),'the aside plot asks for no other mode');
+    assert.ok(h.result.shown.strips.rev.complete);
+  }finally{Date.now=now;h?.unmount();early.unmount();}
+});

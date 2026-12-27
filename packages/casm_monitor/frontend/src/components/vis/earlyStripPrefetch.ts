@@ -11,7 +11,8 @@ export type EarlyDeps={
   enabled:boolean;
   /** True while a Visibilities page is mounted: the page owns the loader and its contexts. */
   paused:()=>boolean;
-  loader:StripLoader;cache:StripCache;tables:StripTables;
+  /** The shared loader, or the part of it the early download may use. */
+  loader:Pick<StripLoader,'plan'|'prefetchReady'|'track'>;cache:StripCache;tables:StripTables;
   /** Mark a table read as prefetch work: quiet, tracked, its bytes counted. */
   prefetchTable:(url:string)=>void;
   /** The views to download, most recent first; empty when none was opened lately. */

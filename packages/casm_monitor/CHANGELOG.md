@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The Overview dynamic spectrum shows every native channel and is drawn in the browser from
+  the same strips as Visibilities. The server no longer renders an image for each open page.
+  Periods over 24 hours, or older than the native cache, still show the 8-channel average.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed
