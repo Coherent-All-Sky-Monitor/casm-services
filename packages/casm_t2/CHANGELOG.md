@@ -18,6 +18,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `t2d` knows an injection up to 600 s before its ledger time, not 60 s. With a slow sample clock the
   data stamps fall behind UTC, and past 60 s `t2d` asked for a dump of each bright injection.
 
+### Added
+
+- A test starts the installed `t2d` with the example configuration, sends it whole, broken, empty
+  and over-size batches over TCP and stops it with SIGTERM.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
