@@ -71,8 +71,35 @@ def load_layout():
     return {int(r["packet_idx"]): r for r in csv.DictReader(open(site_path("layout_csv"))) if r["pos_type"] == "antenna"}
 
 
-def read_window(t0, t1):
-    inputs = packet_indices()
+def check_inputs(inputs, lay):
+    """Refuse a sefd_inputs list that the fit cannot use.
+
+    Two inputs at one position make a baseline of zero length. The source, the
+    other source and the static term are then the same, and the fit is singular.
+    """
+    unknown = [i for i in inputs if i not in lay]
+    if unknown:
+        raise ValueError(f"sefd_inputs {unknown} have no antenna in the layout")
+    pols = {}
+    for i in inputs:
+        pols.setdefault(lay[i].get("pol", ""), []).append(i)
+    if len(pols) > 1:
+        raise ValueError(f"sefd_inputs must have one polarization, not {pols}")
+    seen = {}
+    for i in inputs:
+        position = tuple(float(lay[i][c]) for c in "xyz")
+        if position in seen:
+            raise ValueError(f"sefd_inputs {seen[position]} and {i} have the same position")
+        seen[position] = i
+
+
+def file_inputs(inputs, lay):
+    """Where the visibility files hold the inputs: vis_index, or packet_idx in a layout without it."""
+    return [int(lay[i].get("vis_index") or i) for i in inputs]
+
+
+def read_window(t0, t1, lay):
+    inputs = file_inputs(packet_indices(), lay)
     from casm_io.correlator import read_visibilities, load_format
     iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     r = read_visibilities(iso(t0), iso(t1), data_dir=str(site_path("vis_dir")), fmt=load_format("layout_64ant"), inputs=inputs,
@@ -85,7 +112,7 @@ def fit_window(key, ttr, lay):
     inputs = packet_indices()
     n = len(inputs); kk = lambda i, j: i * n - i * (i - 1) // 2 + (j - i)
     try:
-        V, f, tu = read_window(ttr - HALF_WINDOW_H * 3600, ttr + HALF_WINDOW_H * 3600)
+        V, f, tu = read_window(ttr - HALF_WINDOW_H * 3600, ttr + HALF_WINDOW_H * 3600, lay)
     except Exception as exc:                                     # no data for this window
         log.warning("%s: read failed for transit %s: %s", key, datetime.fromtimestamp(ttr, timezone.utc), exc); return None
     auto = np.stack([np.abs(V[:, :, kk(i, i)]) for i in range(n)], -1)                      # (nt, nch, n)
@@ -275,6 +302,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     now = datetime.strptime(a.now, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc).timestamp() if a.now else time.time()
     run = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H:%M"); lay = load_layout()
+    check_inputs(packet_indices(), lay)
     results = [solve_source(k, now, lay) for k in SOURCES]
     for r in results: log.info("%s", {k: v for k, v in r.items() if k not in ("sefd_mjy", "auto_db")})
     out = site_path("sefd_dir")
