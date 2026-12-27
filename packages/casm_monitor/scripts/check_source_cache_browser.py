@@ -49,7 +49,7 @@ def main():
 
         def choose(name):
             page.get_by_role('button',name=name,exact=True).click(force=True)
-            page.wait_for_function('document.querySelectorAll(".source-history-page > section:not([hidden]) .array-dynamic img").length===3',polling=100)
+            page.wait_for_function('document.querySelectorAll(".source-history-page > section:not([hidden]) .curve-trace").length===3',polling=100)
 
         choose('Sun')
         assert reads['sun']==3

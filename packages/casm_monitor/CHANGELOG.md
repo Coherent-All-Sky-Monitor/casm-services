@@ -19,10 +19,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   download ahead while the open page is at rest. At 1 MB/s and 0.3 s round trip the first click
   shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
   Source history after 0.1 s instead of 3 s.
-- `Crab` in the Source history search opens the pulsar. `Tau A` opens the nebula.
 - `GET /api/sources/transits/{source}/{day}` gives one beam per polarization in `pols`. The figure
   fields that stood beside `source` and `date` are in its entries.
 - Source history shows folds and visibility sources only. Ledger rows about single pulses are left out.
+- Source history shows only the plots that answer a question. The Sun, Cyg A, Cas A and Tau A have one
+  chart per polarization with a line per day, instead of twelve panels; a day opens its
+  time-frequency picture. The large folds are of the array as it is now. Earlier dates and
+  non-detections are lines of a table; the notes name the folder of the other saved figures.
+  The search box is gone: every source has a button.
+- The transit curves are the median over the channels, before the mean, so narrow interference
+  makes no jumps. `GET /api/sources` gives `array_since`, the first date of the array as it is now.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
   signal level and position stand in a card beside it for the antenna pointed at. A click shows one

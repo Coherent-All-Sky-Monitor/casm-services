@@ -1,7 +1,7 @@
 import {candEventsUrl,candPlotUrl} from './api';
 import {FIRST_PLOTS,firstPlot} from './plotOrder';
 import type {CandEventsResponse} from './types';
-import {headlinePlot,historyDays,HISTORY_SOURCE,sourceHistoryUrl,type SourceHistory} from './sourceHistory';
+import {headlinePlot,HISTORY_SOURCE,sourceHistoryUrl,splitDays,type SourceHistory} from './sourceHistory';
 
 /** Read again after this long, so a tab opens with recent data and its newest plots. */
 export const TAB_READ_EVERY_MS=5*60_000;
@@ -17,8 +17,8 @@ export const CANDIDATES_URL=candEventsUrl({view:'candidates',include_plots:true}
 export const candidatePlots=(data:CandEventsResponse)=>data.events.filter(e=>e.plots?.length).slice(0,FIRST_PLOTS)
   .map(e=>candPlotUrl(e.name,firstPlot(e.name,e.plots!)));
 /** The plots on screen when the Source history tab opens. */
-export const historyPlots=(data:SourceHistory)=>[...historyDays(data,'detections').values()].slice(0,FIRST_PLOTS)
-  .flatMap(rows=>headlinePlot(rows)?.url??[]) as string[];
+export const historyPlots=(data:SourceHistory)=>splitDays(data,'detections').figures.slice(0,FIRST_PLOTS)
+  .map(([,rows])=>headlinePlot(rows)!.url) as string[];
 /** A tab whose reply names its plots: the reply, then the plots one after another. */
 export const withPlots=<T,>(path:string,url:string,plots:(data:T)=>string[],reply:(url:string)=>Promise<T>,picture:(url:string)=>Promise<unknown>):TabRead=>
   ({path,read:async()=>{for(const plot of plots(await reply(url)))await picture(plot);}});

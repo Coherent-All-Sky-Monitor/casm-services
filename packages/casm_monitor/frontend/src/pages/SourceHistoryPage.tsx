@@ -1,59 +1,84 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { FigureZoom } from "../components/FigureZoom";
 import { useCachedResource } from "../components/CachedResource";
 import { Json, Notice } from "../components/Workspace";
 import { SourceTransitHistory } from "../components/SourceTransitHistory";
-import { headlinePlot, historyDays, HISTORY_SOURCE, sourceHistoryUrl } from "../lib/sourceHistory";
-import { foldText } from "../lib/foldText";
+import { headlinePlot, historyDays, HISTORY_SOURCE, leadRow, sourceHistoryUrl, splitDays } from "../lib/sourceHistory";
+import { foldText, foldTime } from "../lib/foldText";
 import "../source-history.css";
 
-type Source = {name:string; label?:string; aliases:string[]; about:string};
+type Source = {name:string; label?:string; about:string};
 const GROUPS:{title:string; how:string; sources:Source[]}[] = [
   {title:'Folded pulsars',
     how:'Each figure is a fold: the beam data added up at the known pulse period. A real pulsar gives narrow peaks that stay at the same phase through the whole observation (left panel) and at all frequencies (right panel).',
     sources:[
-      {name:HISTORY_SOURCE, label:'B0329+54', aliases:['b0329','b0329+54','b032954'], about:'B0329+54 is one of the brightest pulsars in the northern sky. Period 0.715 s, DM 26.8 pc/cm³.'},
-      {name:'B1133', label:'B1133+16', aliases:['b1133','b1133+16','b113316'], about:'B1133+16 is a nearby pulsar with a double-peaked pulse. Period 1.188 s, DM 4.8 pc/cm³.'},
-      {name:'Crab', label:'Crab pulsar', aliases:['crab','crabpulsar','b0531','b0531+21','b053121'], about:'The Crab pulsar (B0531+21) has a main pulse and a second pulse 0.4 turns later. Period 33.9 ms, DM 56.7 pc/cm³.'}]},
+      {name:HISTORY_SOURCE, label:'B0329+54', about:'B0329+54 is one of the brightest pulsars in the northern sky. Period 0.715 s, DM 26.8 pc/cm³.'},
+      {name:'B1133', label:'B1133+16', about:'B1133+16 is a nearby pulsar with a double-peaked pulse. Period 1.188 s, DM 4.8 pc/cm³.'},
+      {name:'Crab', label:'Crab pulsar', about:'The Crab pulsar (B0531+21) has a main pulse and a second pulse 0.4 turns later. Period 33.9 ms, DM 56.7 pc/cm³.'}]},
   {title:'Sources in the visibilities',
-    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line. Thin horizontal lines and sudden jumps are interference. No background is taken off, so the power away from the source need not be zero.',
+    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line. Each day has its own line: when they lie on each other, the array did not change. The power is the median over the channels, so narrow interference does not show, and no background is taken off, so it need not be zero away from the source. Click a day for its picture in time and frequency.',
     sources:[
-      {name:'Sun', aliases:['sun'], about:'The Sun is by far the brightest radio source in the sky.'},
-      {name:'Cyg A', aliases:['cyga','cygnusa'], about:'Cygnus A is a radio galaxy, one of the two brightest radio sources in the night sky.'},
-      {name:'Cas A', aliases:['casa','cassiopeiaa'], about:'Cassiopeia A is a supernova remnant, one of the two brightest radio sources in the night sky.'},
-      {name:'Tau A', aliases:['taua','taurusa'], about:'Taurus A is the Crab Nebula, the supernova remnant around the Crab pulsar.'}]},
+      {name:'Sun', about:'The Sun is by far the brightest radio source in the sky.'},
+      {name:'Cyg A', about:'Cygnus A is a radio galaxy, one of the two brightest radio sources in the night sky.'},
+      {name:'Cas A', about:'Cassiopeia A is a supernova remnant, one of the two brightest radio sources in the night sky. In December 2026 only pol 2 shows it cross.'},
+      {name:'Tau A', about:'Taurus A is the Crab Nebula, the supernova remnant around the Crab pulsar.'}]},
 ];
-const SOURCES = GROUPS.flatMap(g => g.sources);
 
 const LABELS:Record<string,string> = {detection:'Detection', contested:'Contested', non_detection:'Non-detection', recorded_attempt:'No clear result'};
 const RANK = Object.keys(LABELS);
 
-function HistoryDate({source, date, rows}: {source:string; date:string; rows:Json[]}) {
-  const [image, setImage] = useState<Json|null>(null);
-  const headline = headlinePlot(rows);
-  const fold = foldText((rows.find(r => r.headline_artifact) ?? rows.find(r => r.fold))?.fold);
-  const plots = [...new Map(rows.flatMap(r => r.artifacts ?? []).map(a => [a.url, a])).values()] as Json[];
-  const state = RANK.find(status => rows.some(r => r.status === status)) ?? rows[0].status;
-  const plot = (im:Json) => <button type="button" className="history-image" aria-label={`Enlarge ${im.name}`} onClick={() => setImage(im)}>
-    <img loading="lazy" className="history-plot" src={im.url} alt={`${source} · ${date} · ${im.name}`}/>
-  </button>;
+/** The ledger text of a date, and where all its saved figures are. */
+function Notes({rows}: {rows:Json[]}) {
+  return <>{rows.map(row => <section key={row.id}>
+    {row.contains_retraction && <Notice>Includes a withdrawn claim; see the text below.</Notice>}
+    <p>{row.outcome}</p><p className="muted">{row.config}</p>
+    <p className="muted">{row.artifacts?.length ? `${row.artifacts.length}${row.artifact_scan_partial ? ' or more' : ''} saved figures` : 'No saved figures'} in {row.directory}</p>
+  </section>)}</>;
+}
+
+function FoldZoom({source, date, rows, onClose}: {source:string; date:string; rows:Json[]; onClose:()=>void}) {
+  const image = headlinePlot(rows)!;
+  return <FigureZoom title={`${source} · ${date}`} onClose={onClose}
+    actions={<a href={image.url} target="_blank" rel="noreferrer">Open original PNG ↗</a>}>
+    <img src={image.url} alt={image.name} draggable={false}/>
+  </FigureZoom>;
+}
+
+/** One date of the array as it is now, with its fold. */
+function FoldCard({source, date, rows}: {source:string; date:string; rows:Json[]}) {
+  const [open, setOpen] = useState(false);
+  const image = headlinePlot(rows)!, fold = foldText(leadRow(rows)?.fold);
   return <article className="history-entry">
-    <header><h3>{date}</h3><span className={`history-status ${state}`}>{LABELS[state] ?? state}</span></header>
+    <header><h3>{date}</h3><span className="history-status detection">{LABELS.detection}</span></header>
     {fold && <p className="history-fold">{fold}</p>}
-    {headline ? plot(headline) : <p className="empty-plot">Plot unavailable</p>}
-    <details className="history-notes"><summary>Working notes and all plots ({plots.length})</summary>
-      {rows.map(row => <section key={row.id}>
-        {row.contains_retraction && <Notice>Includes a withdrawn claim; see notes below.</Notice>}
-        <p>{row.outcome}</p><p className="muted">{row.config}</p><p className="muted">{row.directory}</p>
-      </section>)}
-      <p className="muted">Saved plots may include controls and unsuccessful folds.</p>
-      {plots.map(im => <figure key={im.url}>{plot(im)}<figcaption><a href={im.url} target="_blank" rel="noreferrer">{im.name}</a></figcaption></figure>)}
-    </details>
-    {image && <FigureZoom title={`${source} · ${date}`} onClose={() => setImage(null)}
-      actions={<a href={image.url} target="_blank" rel="noreferrer">Open original PNG ↗</a>}>
-      <img src={image.url} alt={image.name} draggable={false}/>
-    </FigureZoom>}
+    <button type="button" className="history-image" aria-label={`Enlarge ${image.name}`} onClick={() => setOpen(true)}>
+      <img loading="lazy" className="history-plot" src={image.url} alt={`${source} · ${date} · ${image.name}`}/>
+    </button>
+    <details className="history-notes"><summary>Working notes</summary><Notes rows={rows}/></details>
+    {open && <FoldZoom source={source} date={date} rows={rows} onClose={() => setOpen(false)}/>}
   </article>;
+}
+
+/** Dates before the last rebuild of the array, and dates without a detection: a line each. */
+function FoldTable({source, days, since}: {source:string; days:[string,Json[]][]; since?:string|null}) {
+  const [figure, setFigure] = useState(''), [notes, setNotes] = useState('');
+  const shown = days.find(([date]) => date === figure);
+  return <section className="history-earlier">
+    <h3>{days.every(([date]) => since && date < since) ? `Before the array was rebuilt (${since})` : 'Other observations'}</h3>
+    <div className="history-table"><table>
+      <thead><tr><th>Date (UTC)</th><th>Result</th><th>S/N</th><th>Length</th><th>Beam</th><th>Antennas</th><th>Figure</th><th>Notes</th></tr></thead>
+      <tbody>{days.map(([date, rows]) => {
+        const state = RANK.find(status => rows.some(r => r.status === status)) ?? rows[0].status, fold = leadRow(rows)?.fold;
+        return <Fragment key={date}><tr>
+          <th scope="row">{date}</th><td><span className={`history-status ${state}`}>{LABELS[state] ?? state}</span></td>
+          <td>{fold?.snr}</td><td>{foldTime(fold?.minutes)}</td><td>{fold?.beam}</td><td>{fold?.antennas}</td>
+          <td>{headlinePlot(rows) && <button type="button" aria-label={`Open the fold of ${date}`} onClick={() => setFigure(date)}>Open</button>}</td>
+          <td><button type="button" aria-expanded={notes === date} aria-label={`Notes of ${date}`} onClick={() => setNotes(notes === date ? '' : date)}>{notes === date ? 'Hide' : 'Show'}</button></td>
+        </tr>{notes === date && <tr className="history-notes"><td colSpan={8}><Notes rows={rows}/></td></tr>}</Fragment>;
+      })}</tbody>
+    </table></div>
+    {shown && <FoldZoom source={source} date={shown[0]} rows={shown[1]} onClose={() => setFigure('')}/>}
+  </section>;
 }
 
 function HistoryResults({search, filter, setFilter, active}: {search:string; filter:string; setFilter:(v:string)=>void;active:boolean}) {
@@ -62,45 +87,39 @@ function HistoryResults({search, filter, setFilter, active}: {search:string; fil
   const {data, error} = useCachedResource<Json>(sourceHistoryUrl(search),active?300000:0,{maxAge:30000});
   if (data?.kind === 'visibility_beam') return <>{error&&<Notice>Showing saved transits; the date list could not refresh. {error}</Notice>}<SourceTransitHistory data={data}/></>;
   const source:Json|undefined = data?.sources?.[0];
-  const recorded = historyDays(data,'all').size, days = historyDays(data,filter), unread:string[] = source?.unreadable_rows ?? [];
+  const recorded = historyDays(data,'all').size, shown = historyDays(data,filter).size, {figures, lines} = splitDays(data,filter), unread:string[] = source?.unreadable_rows ?? [];
   return <>
     {error && <Notice>{error}</Notice>}
     {!data && !error && <Notice>Loading history…</Notice>}
     {!!unread.length && <Notice>Ledger entries that could not be read: {unread.join(', ')}.</Notice>}
-    {!!recorded && <div className="history-result-heading"><p className="muted history-caption">{days.size} {filter === 'all' ? 'observation' : 'detection'} {days.size === 1 ? 'date' : 'dates'} (UTC), newest first</p>
+    {!!recorded && <div className="history-result-heading"><p className="muted history-caption">{shown} {filter === 'all' ? 'observation' : 'detection'} {shown === 1 ? 'date' : 'dates'} (UTC), newest first</p>
       <label>Show<select aria-label="Show" value={filter} onChange={e => setFilter(e.target.value)}>
         <option value="detections">Detections</option><option value="all">All observations</option>
       </select></label></div>}
-    <div className="history-grid">{[...days].map(([date, rows]) => <HistoryDate key={`${filter}:${date}`} source={source!.name} date={date} rows={rows}/>)}</div>
-    {data && !days.size && <Notice>{recorded ? 'No recorded detections.' : 'No saved history for this source.'}</Notice>}
+    <div className="history-grid">{figures.map(([date, rows]) => <FoldCard key={date} source={source!.name} date={date} rows={rows}/>)}</div>
+    {!!lines.length && <FoldTable source={source!.name} days={lines} since={data!.array_since}/>}
+    {data && !shown && <Notice>{recorded ? 'No recorded detections.' : 'No saved history for this source.'}</Notice>}
   </>;
 }
 
 export default function SourceHistoryPage() {
-  const [query,setQuery] = useState(HISTORY_SOURCE), [search,setSearch] = useState(HISTORY_SOURCE), [filter,setFilter] = useState('detections');
+  const [selected,setSelected] = useState(HISTORY_SOURCE), [filter,setFilter] = useState('detections');
   const [visited,setVisited] = useState([HISTORY_SOURCE]);
   const choose = (name:string) => {
-    const alias=name.toLowerCase().replace(/[-_\s]/g,'');
-    const canonical=SOURCES.find(s=>s.aliases.includes(alias))?.name??name;
-    setQuery(canonical);setSearch(canonical);setVisited(old=>[...old.filter(name=>name!==canonical),canonical].slice(-8));
+    setSelected(name);setVisited(old=>[...old.filter(other=>other!==name),name].slice(-8));
   };
-  const selected = search.toLowerCase().replace(/[-_\s]/g,'');
-  const group = GROUPS.find(g=>g.sources.some(s=>s.aliases.includes(selected)));
+  const group = GROUPS.find(g=>g.sources.some(s=>s.name===selected))!;
   return <div className="workspace-page source-history-page">
     <div className="page-heading"><h2>Source history</h2></div>
     <div className="source-groups" role="group" aria-label="Choose source">
       {GROUPS.map(({title,sources})=><section key={title}><h3>{title}</h3><div className="source-selector">
-        {sources.map(({name,label,aliases})=><button key={name} type="button" aria-pressed={aliases.includes(selected)}
+        {sources.map(({name,label})=><button key={name} type="button" aria-pressed={name===selected}
           onClick={()=>choose(name)}>{label??name}</button>)}
       </div></section>)}
     </div>
-    <form className="field-row control-surface" onSubmit={e => {e.preventDefault(); choose(query.trim());}}>
-      <label>Source<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Source name or alias"/></label>
-      <button className="primary">Search</button>
-    </form>
-    {group && <p className="source-about">{SOURCES.find(s=>s.aliases.includes(selected))!.about} {group.how}</p>}
-    {visited.map(name=><section key={name} hidden={name!==search}>
-      <HistoryResults search={name} active={name===search} filter={filter} setFilter={setFilter}/>
+    <p className="source-about">{group.sources.find(s=>s.name===selected)!.about} {group.how}</p>
+    {visited.map(name=><section key={name} hidden={name!==selected}>
+      <HistoryResults search={name} active={name===selected} filter={filter} setFilter={setFilter}/>
     </section>)}
   </div>;
 }

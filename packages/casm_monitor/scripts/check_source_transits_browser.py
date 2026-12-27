@@ -1,4 +1,4 @@
-"""Read-only preview acceptance for source-tracking visibility beam galleries."""
+"""Read-only preview acceptance for the transit curves of the visibility sources."""
 import json
 import sys
 
@@ -32,47 +32,51 @@ def main():
             expected = len(catalog['transits'])
             shown = '.source-history-page > section:not([hidden])'
             pols = len(catalog['calibration']['files'])
-            page.wait_for_function('([s,n])=>document.querySelectorAll(s+" .transit-entry .dynamic-raster > img").length===n',
+            page.wait_for_function('([s,n])=>document.querySelectorAll(s+" .curve-trace").length===n',
                                    arg=[shown,expected*pols],timeout=240000)
-            page.wait_for_function('Array.from(document.querySelectorAll(".dynamic-raster > img")).every(i=>i.naturalWidth>0)')
-            assert page.locator(shown+' .history-entry').count() == expected
+            charts = page.locator(shown+' .transit-entry')
+            assert charts.locator('h3').all_text_contents() == (['Pol 1','Pol 2'] if pols == 2 else ['All antennas'])
             assert catalog['calibration']['name'] in page.locator(shown+' .history-cal').inner_text()
             assert page.locator(shown).get_by_label('Show',exact=True).count() == 0
-            for card in page.locator(shown+' .transit-entry').all():
-                headings = card.locator('h4').all_text_contents()
-                assert headings == (['Pol 1','Pol 2'] if pols == 2 else [])
-                assert 'Frequency (MHz)' in card.inner_text()
-                assert 'Beam cross-power (weighted counts)' in card.inner_text()
-                assert 'Real(V)' not in card.inner_text()
-                assert card.locator('.dynamic-marker').count() == pols
-                assert card.locator('.beam-light-curve').count() == pols
-                assert card.locator('.curve-point').count() > 0
-                assert 'Power (weighted counts)' in card.inner_text()
-                assert 'Fixed beam at transit · ±2 hours' in page.locator(shown+' .source-transits').inner_text()
-                figure = card.locator('.plot-zoom-trigger').first
-                assert no_overlap(figure.locator('.curve-time-tick'),'x') >= 3
-                assert no_overlap(figure.locator('.dynamic-frequency > span'),'y') >= 8
-                assert no_overlap(figure.locator('.dynamic-time > span'),'x') >= 3
-            first = page.locator(shown+' .transit-entry').first
-            first.locator('summary').click()
-            assert 'autos excluded' in first.inner_text()
-            assert 'not Jy' in first.inner_text()
-            first.locator('summary').click()
+            assert page.locator(shown+' .dynamic-raster').count() == 0  # A time-frequency picture opens on a click.
+            for chart in charts.all():
+                assert chart.locator('.transit-days button').count() == expected
+                colours = chart.locator('.curve-trace').evaluate_all('paths=>paths.map(p=>p.getAttribute("stroke"))')
+                assert len(set(colours)) == expected
+                assert 'Power (weighted counts)' in chart.inner_text() and 'Hours from the transit' in chart.inner_text()
+                assert no_overlap(chart.locator('.curve-time-tick'),'x') >= 3
+                assert no_overlap(chart.locator('.curve-power-tick'),'y') >= 3
+            plot = charts.first.locator('svg')
+            box = plot.bounding_box()
+            plot.hover(position=dict(x=box['width']*.55,y=box['height']*.5))
+            assert 'transit' in charts.first.locator('.curve-readout').inner_text()
+            assert charts.first.locator('.curve-point').count() == expected
+            notes = page.locator(shown+' .history-notes')
+            notes.locator('summary').click()
+            assert 'autos excluded' in notes.inner_text() and 'not Jy' in notes.inner_text()
+            notes.locator('summary').click()
+            page.mouse.move(0,0)
             page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}.png'))
-            first.locator('.plot-zoom-trigger').first.click()
+            charts.first.locator('.plot-zoom-trigger').click()
             dialog = page.get_by_role('dialog')
-            assert dialog.locator('.dynamic-marker').count() == 1
-            assert dialog.locator('.beam-light-curve').count() == 1
+            assert dialog.locator('.curve-trace').count() == expected
             assert 'cross-power only' in dialog.inner_text()
             page.get_by_role('button',name='Zoom in',exact=True).click()
             assert page.get_by_label('Display zoom').inner_text() == '150%'
             page.keyboard.press('Escape')
+            charts.last.locator('.transit-days button').first.click()
+            page.wait_for_function('(()=>{const i=document.querySelector("dialog .dynamic-raster > img");return i&&i.naturalWidth>0})()')
+            assert dialog.locator('.dynamic-marker').count() == 1
+            assert 'Frequency (MHz)' in dialog.inner_text()
+            assert 'Beam cross-power (weighted counts)' in dialog.inner_text() and 'Real(V)' not in dialog.inner_text()
+            assert no_overlap(dialog.locator('.dynamic-frequency > span'),'y') >= 8
+            assert no_overlap(dialog.locator('.dynamic-time > span'),'x') >= 3
+            page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}-day.png'))
+            page.keyboard.press('Escape')
             page.set_viewport_size(dict(width=390,height=844))
             page.wait_for_timeout(150)
             assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1')
-            figure = first.locator('.plot-zoom-trigger').first
-            no_overlap(figure.locator('.dynamic-time > span'),'x')
-            no_overlap(figure.locator('.curve-time-tick'),'x')
+            no_overlap(charts.first.locator('.curve-time-tick'),'x')
             page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}-mobile.png'))
             report[catalog['source']] = dict(dates=expected,calibration=catalog['calibration']['name'],
                 utc_dates=[r['date'] for r in catalog['transits']],stream=catalog['coverage']['stream'])
@@ -94,9 +98,8 @@ def main():
         page.reload()
         page.get_by_role('button',name='Sun',exact=True).click()
         trace=page.locator(shown+' .transit-entry .curve-trace').first
-        trace.wait_for()
-        assert trace.get_attribute('d').count('M')==2
-        assert page.locator(shown+' .transit-entry').first.locator('.curve-point').count()==4
+        trace.wait_for(state='attached')
+        assert trace.get_attribute('d').count('M')==2 and trace.get_attribute('d').count('L')==2
         page.unroute('**/api/sources/transits/sun/**')
         # Missing calibration must not leave a permanent loading indicator.
         page.route('**/api/sources?q=Sun',lambda route:route.fulfill(json={**catalog,
@@ -104,12 +107,12 @@ def main():
         page.reload()
         page.get_by_role('button',name='Sun',exact=True).click()
         page.get_by_text('Deployed calibration unavailable.',exact=True).wait_for()
-        assert page.get_by_text('Loading beam…',exact=True).count() == 0
+        assert page.get_by_role('status').filter(has_text='Loading').count() == 0
         assert not errors,errors
         browser.close()
     (OUT/'source-transits-browser.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
-    print('Passed: beam dates, axes, calibration, zoom, mobile, missing-cal state and B0329 separation')
+    print('Passed: one line per day, axes, readout, calibration, zoom, day picture, mobile, missing-cal state and B0329 separation')
 
 
 if __name__ == '__main__':

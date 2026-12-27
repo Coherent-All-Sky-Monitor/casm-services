@@ -35,7 +35,7 @@ MAX_ANTENNAS = 64  # one polarization of the correlator
 # One read of a window. Each holds the display-cube lock shared with
 # Visibilities, so a short read keeps that page from waiting.
 READ_BYTES = 128 * 1024**2
-FIGURE_VERSION = 'stationary-cross-power-v4-per-pol'
+FIGURE_VERSION = 'stationary-cross-power-v5-median'
 _CACHE: OrderedDict[tuple, dict] = OrderedDict()
 _TRANSIT_LOCK = threading.Lock()
 
@@ -288,10 +288,10 @@ def snapshot(settings, reader, source: str, day: str, calibration_id: str) -> di
             if not np.isfinite(power).any():
                 raise HTTPException(404, 'No complete calibrated cross-baseline samples for this transit')
             preview = block_mean(power, 128)
-            # Same native-channel mean as the maintained beam API, not a mean of
-            # display bins (which can contain different numbers of good channels).
-            # A missing good-channel measurement leaves a gap, not a changed band.
-            broadband = np.mean(power[:, good], axis=1)
+            # The median over the native channels: narrow interference moves the
+            # mean of the band and not the median. A missing good-channel
+            # measurement leaves a gap, not a changed band.
+            broadband = np.median(power[:, good], axis=1)
             shard_ids.update(r['id'] for r in used)
             read_bytes += size
             pols.append(dict(pol=pol, antenna_ids=ants, samples=len(times), calibration=Path(solution['path']).name,
@@ -315,7 +315,7 @@ def snapshot(settings, reader, source: str, day: str, calibration_id: str) -> di
                                    calibration_policy='Current ledger calibration applied to every displayed date, not the calibration deployed on that date',
                                    background='No static or off-source subtraction',
                                    averaging='Calibration and beamforming at native channels, then frequency-only display averaging to 128 bins',
-                                   light_curve='Equal-weight mean over the fixed set of usable native channels; no time smoothing; missing good channels leave null samples',
+                                   light_curve='Median over the fixed set of usable native channels; no time smoothing; missing good channels leave null samples',
                                    pointing='Fixed geometric phasing plus the current calibration; not a replay of uploaded quantized hardware weights',
                                    window='±2 hours around transit; native reads in groups of at most 26 integrations; no raw archive fallback',
                                    gaps='Missing baselines propagate to missing beam samples; no antenna substitution or file-boundary exclusion',

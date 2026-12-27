@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from casm_io.site import site_path, site_value
+
+from ..collectors import rowmap
 
 MAX_ENTRIES = 3000
 MAX_IMAGES = 80
@@ -310,7 +313,10 @@ def build_router(wiki: Path | None = None) -> APIRouter:
         name = None if source_key(q) else source_transits.source_key(q)
         if name:
             return source_transits.catalog(request.app.state.settings, request.app.state.reader, name)
-        return source_history(q, wiki)
+        # Folds from before this date are of the array as it was before its last rebuild.
+        rebuilt = rowmap.rebuild_ts(getattr(request.app.state, 'settings', None))
+        since = None if rebuilt is None else datetime.fromtimestamp(rebuilt, timezone.utc).date().isoformat()
+        return source_history(q, wiki) | {'array_since': since}
 
     @router.get('/api/sources/transits/{source}/{day}')
     def transit(request: Request, source: str, day: str, calibration_id: str = Query(..., pattern=r'^[0-9a-f]{32}$')):

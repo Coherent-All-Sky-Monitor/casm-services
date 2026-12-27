@@ -258,7 +258,7 @@ def test_snapshot_current_cal_cache_and_signed_preview(snapshot_fixture, setting
 
 
 @pytest.mark.parametrize('source', list(st.SOURCES))
-def test_native_band_mean_flags_missing_and_source_identity(snapshot_fixture, monkeypatch, settings, store, source):
+def test_native_band_median_flags_missing_and_source_identity(snapshot_fixture, monkeypatch, settings, store, source):
     item,_,_,_,_ = snapshot_fixture
     power = np.array([[2.,900.,6.],[-2.,800.,-6.],[4.,700.,np.nan]])
     monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(power,np.array([True,False,True])))
@@ -267,6 +267,20 @@ def test_native_band_mean_flags_missing_and_source_identity(snapshot_fixture, mo
     assert result['pols'][0]['light_curve']['cross_power'] == [4.,-4.,None]
     assert result['pols'][0]['light_curve']['channels'] == 2
     json.dumps(jsonable_encoder(result),allow_nan=False)
+
+
+def test_interference_in_a_channel_does_not_move_the_curve(snapshot_fixture, monkeypatch, settings, store):
+    item,_,_,_,_ = snapshot_fixture
+    clean = np.array([[1.,2.,3.],[4.,5.,6.],[1.,2.,3.]])
+    hit = clean.copy()
+    hit[1,2] = 1e9
+    hit[2,0] = -1e9
+    curves = []
+    for power in (clean,hit):
+        st._CACHE.clear()
+        monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(power,np.ones(3,bool)))
+        curves.append(st.snapshot(settings,store,'sun','2026-09-24',item['id'])['pols'][0]['light_curve']['cross_power'])
+    assert curves[0] == curves[1] == [2.,5.,2.]
 
 
 def test_no_silent_antenna_subset(snapshot_fixture, settings, store):

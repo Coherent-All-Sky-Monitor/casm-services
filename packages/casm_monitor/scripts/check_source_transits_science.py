@@ -77,7 +77,7 @@ def main():
                 error=float(np.nanmax(np.abs(actual-expected)))
                 scale=float(np.nanmax(np.abs(expected)))
                 assert error/max(scale,1)<3e-6,(name,error,scale)
-                expected_curve=np.mean(direct[:,good],axis=1)
+                expected_curve=np.median(direct[:,good],axis=1)
                 actual_curve=np.array(figure['light_curve']['cross_power'][:3],dtype=float)
                 np.testing.assert_allclose(actual_curve,expected_curve,rtol=3e-6,atol=scale*3e-6,equal_nan=True)
                 assert beam['beam_mode']=='stationary_transit'
@@ -95,7 +95,7 @@ def main():
                     channels=len(freq),preview_bins=128,calibration=figure['calibration'],
                     max_abs_error=error,max_abs_expected=scale,scaled_error=error/max(scale,1),
                     beam_mode=beam['beam_mode'],
-                    band_mean_max_abs_error=float(np.nanmax(np.abs(actual_curve-expected_curve))),
+                    band_median_max_abs_error=float(np.nanmax(np.abs(actual_curve-expected_curve))),
                     ideal_cross_response_10percent_minutes=shoulders,
                     ideal_response_at_window_edges=[float(model[0]),float(model[-1])],
                     model_scope='Equal-amplitude exact cross-only array factor at up to 32 good-channel frequencies, no element beam or amplitude taper',

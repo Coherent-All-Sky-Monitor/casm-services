@@ -93,6 +93,12 @@ returns `sources[0]` with:
 | `attempts` | Folds: the rows of the pulsar's table in `casm-wiki/detections.md`, newest first |
 | `unreadable_rows` | Dates of ledger rows that do not have four columns |
 
+`array_since` beside `sources` is the UTC date of `snap.rewired`, the first date
+of the array as it is now, or null. The page shows a detection from that date on
+as a large figure. Earlier detections are lines of a table with a button for the
+figure (`splitDays` in `frontend/src/lib/sourceHistory.ts`). A date without a
+detection is a line without one: its fold shows only noise.
+
 The page names the unreadable rows, so a typing error in the ledger cannot hide
 a result. Each pulsar has its own section in `detections.md`; `PULSARS` in
 `web/source_history.py` holds the heading text and the aliases. A row whose
@@ -140,14 +146,14 @@ including the June 3 SVD fold instead of its null StEFCal control and the
 August 24 high-altitude fold instead of its extended low-altitude trial.
 Those preferences only reorder discovered files, never create artifact paths.
 `headline_selection: reviewed_pdmp` records that selection; `headline_from_ledger`
-still states whether its basename was explicitly named in the row. Filenames
-and all associated plots remain in the expandable notes; associated controls
-and unsuccessful folds are not relabelled as detections.
+still states whether its basename was explicitly named in the row. The page shows
+only this plot. The notes give the number of saved figures and the ledger's
+folder; `artifacts` still lists them all, controls and unsuccessful folds included.
 The preferred path suffix also disambiguates identical filenames in different
 fold directories. `headline_artifact` is null when the reviewed detection plot
 is unavailable, even if other associated files exist. In particular, the May 25
-date remains visible but its free-DM artifact-fit PNGs stay in Notes rather than
-representing the recorded at-par result. August 4/5 select checked DM-locked
+date remains visible without a figure: its PNGs are free-DM artifact fits, not
+the recorded at-par result. August 4/5 select checked DM-locked
 folds, not the old broad-artifact/uncorrected-period variants. Discovery also
 admits the exact preferred PNG basename when it lacks `pdmp` or `fold`.
 
@@ -158,15 +164,17 @@ read the corresponding ledger qualifications. Unknown source queries return
 
 ## Sun, Cyg A, Cas A and Tau A visibility history
 
-The selector shows the pulsars **B0329** (default), **B1133** and **Crab**, then
-**Sun**, **Cyg A**, **Cas A** and **Tau A**. Free-text aliases include `cyg-a`,
+The page has a button for each source: the pulsars **B0329** (default), **B1133**
+and **Crab**, then **Sun**, **Cyg A**, **Cas A** and **Tau A**. Aliases of `q` include `cyg-a`,
 `Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a` and `Taurus A`. `Crab` opens the
 pulsar; the nebula is `Tau A`.
-Each visibility date shows a fixed-beam dynamic spectrum and its band-averaged
-power-versus-time curve, with white axes, a transit marker and click-to-zoom.
-Dates and times on the page use OVRO local time. Both plots hold the beam at
-the source's transit altitude/azimuth so the source crosses it. This is no
-longer a source-tracking view.
+One chart per polarization shows the beam power against hours from the transit,
+one line per day, so a change of the array between days is visible. The power is
+the median over the usable native channels at each integration: narrow
+interference moves a mean and not the median. A click on a day opens its
+time-frequency picture. Dates on the page use OVRO local time. The beam stays at
+the source's transit altitude/azimuth, so the source crosses it. This is not a
+source-tracking view.
 
 `GET /api/sources?q=sun` (or another selector name) returns `kind: visibility_beam`, the current
 ledger calibration identity, native-cache coverage and available `transits`.
@@ -197,7 +205,7 @@ build on disk. Creating unuploaded calibration/weights files does not change
 the default or invalidate browser figures. That deployed calibration is applied to **every**
 displayed date, not a claim that it was deployed on that historical date or
 that every beam in a mixed-calibration weights product uses it. The page names
-the file; Plot details records the policy, dated layout, antenna IDs, shard IDs
+the file; "How these curves are made" records the policy, dated layout, antenna IDs, shard IDs
 and read budget. All 2-64 distinct calibration antennas of a polarization must
 be wired in that layout, without a silent subset or substitution. The current calibration
 can therefore use a different antenna set from a manually selected Visibilities view.
