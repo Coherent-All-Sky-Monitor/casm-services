@@ -48,6 +48,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -202,6 +203,9 @@ def layout_info(path: str | Path) -> dict[str, Any]:
 #: Retained legacy channel constant; deployed membership now scans all channels.
 DEPLOYED_CB_CHECK_CHAN = 1500
 
+#: One reader of a weights file at a time: requests that come together share the result.
+_WEIGHTS_READ = threading.Lock()
+
 
 @lru_cache(maxsize=4)
 def _populated_antennas(path, size, mtime_ns):
@@ -252,7 +256,8 @@ def deployed_cb_antennas(weights_h5: str | Path | None) -> dict[str, Any]:
         return result
     try:
         stat = path.stat()
-        result['antennas'] = list(_populated_antennas(str(path.resolve()), stat.st_size, stat.st_mtime_ns))
+        with _WEIGHTS_READ:
+            result['antennas'] = list(_populated_antennas(str(path.resolve()), stat.st_size, stat.st_mtime_ns))
     except Exception as exc:  # noqa: BLE001 - surfaced as a note, not fatal
         result["error"] = f"{type(exc).__name__}: {exc}"
     return result

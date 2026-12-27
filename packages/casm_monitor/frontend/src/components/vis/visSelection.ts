@@ -16,14 +16,22 @@ export const visStateKey=(name:keyof VisSelection)=>'vis.'+name;
 
 export const stripWaterfalls=PAGE_WATERFALLS==='strips';
 type SnapshotControls=Pick<VisSelection,'mode'|'quantity'|'view'|'reference'|'referenceInput'|'hours'|'band'|'powerScale'|'statistic'>;
-/** The page's array snapshot read for these controls. Strip waterfalls need no
- * images, and views drawn from strips no spectra (LIGHT_SNAPSHOT). */
+/** The quantity whose spectra a view draws: autocorrelation |V| is drawn as native power. */
+export const spectrumQuantity=(mode:string,quantity:Quantity):Quantity=>mode==='auto'&&quantity==='amp'?'real':quantity;
+/** The page's array snapshot read for these controls: the spectra of the drawn
+ * quantity and no matrix. Strip waterfalls need no images, and views drawn from
+ * strips no spectra (LIGHT_SNAPSHOT). */
 export function arraySnapshotUrl({mode,quantity,view,reference,referenceInput,hours,band,powerScale,statistic}:SnapshotControls){
   const images=view==='dynamic'&&!stripWaterfalls?(mode==='auto'&&quantity==='amp'?'power_'+powerScale:quantity):'none';
   const query:Record<string,string>={resolution:'full',statistic:view==='spectrum'?statistic:'latest',mode,reference,
     reference_input:String(referenceInput),hours,fmin:String(band[0]),fmax:String(band[1]),images};
-  if(LIGHT_SNAPSHOT&&stripWaterfalls&&view!=='spectrum')query.spectra='none';
+  if(images==='none')Object.assign(query,{spectra:LIGHT_SNAPSHOT&&view!=='spectrum'?'none':spectrumQuantity(mode,quantity),matrix:'none'});
   return '/api/science/array?'+new URLSearchParams(query).toString();
+}
+/** The Spectrum snapshots of the quantities not shown, for a switch without waiting. */
+export function otherSpectrumUrls(c:SnapshotControls){
+  const own=arraySnapshotUrl(c);
+  return [...new Set((['amp','phase','real','imag'] as Quantity[]).map(quantity=>arraySnapshotUrl({...c,quantity})))].filter(u=>u!==own);
 }
 /** The snapshot a view draws from: its own reply, else (while a strip view's
  * light snapshot loads) the same selection's full snapshot if read within

@@ -10,7 +10,7 @@ generation or deployment occur through these endpoints.
 Live remains the default. **History** opens the paused viewer directly for saved autos,
 reference-cross spectra and moving dynamic spectra, including the upper
 triangle. See [visibility playback](visibility-playback.md) for controls,
-fixed scales, scientific conventions and the bounded numeric-chunk API.
+fixed scales, scientific conventions and the strip and chunk APIs.
 
 `/vis` opens **Visibilities**: large white figures grouped by station row,
 north to south and west to east, beside a clickable layout map. The default
@@ -29,7 +29,14 @@ choice is kept while switching tabs, not across reloads.
 including sparse rows side by side. Each row's six-position key distinguishes
 selected antennas, hidden antennas (`off`), and slots without a wired antenna
 (`×`). Empty slots consume no full-size plot area. **Station grid** restores
-aligned E columns; the map always retains physical station positions. Layout
+aligned E columns, with the two polarizations of a station under each other; the
+map always retains physical station positions. On a provisional layout with
+positions the page draws one mark per antenna to scale
+(`frontend/src/components/vis/ArrayMap.tsx`, its rules in `antennaMap.ts`). A
+row further than three row spacings from its neighbour stands close to it and
+names its true distance. A click changes the controls of the page: it shows one
+antenna, with one shown already the pair of the two in a polarization both
+have, and on All pairs it adds an antenna. Layout
 compression never removes a temporal gap in the data. Phones stack the compact
 plots vertically. White figure surfaces apply to spectra, dynamic spectra,
 the matrix, enlarged panels and detailed Matplotlib exports.
@@ -64,10 +71,15 @@ for positive real autos; phase at exactly zero visibility is undefined.
 `reference_input` (packet index, default 8), `hours` (0.1-24, default 24),
 `fmin`/`fmax` in MHz (390.625/484.375), and `images`:
 `all` (backward-compatible default), `none`, `real`, `imag`, `amp`, `phase`,
-`power_db`, or `power_linear`, and `spectra`: `all` (default) or `none`.
-`spectra=none` needs `images=none` (else 400) and returns the same reply with
-every panel's `spectra` empty (`{}`); it is cached as its own encoded body of
-the same numerical snapshot. It anchors to the newest cached sample,
+`power_db`, or `power_linear`, `spectra`: `all` (default), `none`, `real`,
+`imag`, `amp` or `phase`, and `matrix`: `all` (default) or `none`.
+Any value but `all` needs `images=none` (else 400). `spectra=none` returns the
+same reply with every panel's `spectra` empty (`{}`). A quantity name keeps only
+that quantity, with every channel, as one base64 string of fixed steps per
+spectrum: 0.01 dB for power (autos) and amplitude, 0.1 deg for phase, exact zeros
+and missing values. `spectrum_codes` holds the scale, `web/spectrum_codes.py` the
+format. `matrix=none` leaves out the all-pairs matrix. Each choice is cached as
+its own encoded body of the same numerical snapshot. The reply anchors to the newest cached sample,
 returns its actual date/time and sample count, and never substitutes wall time
 for stale data. With `reference=cyg-a` or `cas-a` the reply adds
 `reference_altitude`: `source`, `min_deg` and `max_deg` (elevation over the
@@ -85,15 +97,16 @@ all-pairs scalar matrix (retained for API compatibility, no longer displayed),
 and selection/provenance. The browser requests `images=none` for spectra, the
 matrix and dynamic spectra: it colours the dynamic spectra and the All pairs
 cells itself from `/api/science/array/strip`, described in
-[page waterfall strips](visibility-playback.md#page-waterfall-strips). For
-those two views it also sends `spectra=none` (`LIGHT_SNAPSHOT` in
-`frontend/src/components/vis/stripSettings.ts`): the 15-antenna cross snapshot
-is 32 kB on the wire instead of 1.54 MB. With the
+[page waterfall strips](visibility-playback.md#page-waterfall-strips). It
+always sends `matrix=none`, for those two views `spectra=none` (`LIGHT_SNAPSHOT`
+in `frontend/src/components/vis/stripSettings.ts`) and for spectra the drawn
+quantity (`real` for autocorrelation power): the 84-input snapshot is about 20 kB
+without spectra and 0.35 MB with one cross quantity, instead of 5.8 MB. The other
+quantities follow one by one while the page is idle, so a switch draws at once. With the
 frontend revert setting `PAGE_WATERFALLS='tiles'`, dynamic mode requests only
-its selected quantity or auto-power scale, as before. Unrequested `images`/`power_images` entries are absent, while all spectral
-quantities, input identities and cached channels remain present. Switching
-spectral quantity, input selection or panel order uses existing data. A new
-dynamic quantity can require one lazy request; matrix batches load separately
+its selected quantity or auto-power scale, as before. Unrequested `images`/`power_images` entries are absent, while the
+input identities and every cached channel remain present. Switching input
+selection or panel order uses existing data. A new dynamic quantity can require one lazy request; matrix batches load separately
 (`/api/science/array/pairs`, used for an All pairs matrix too large for strips,
 by the `MATRIX_WATERFALLS='tiles'` revert and by `scripts/check_strip_pixels.py
 --t0/--t1` and `--matrix`).
@@ -151,6 +164,16 @@ matrix whose strips would exceed the tab's bound (18 or more antennas at 24 h)
 is drawn from the route below, with a line above it naming the choices that
 would load strip by strip; the route also serves the `MATRIX_WATERFALLS='tiles'`
 revert.
+
+`GET /api/science/array/levels` gives the signal level of every correlated
+input in the newest saved integration: `t` and `levels`, a map from
+`packet_idx` to dB. The level is the median over the band of the input's
+autocorrelation against the median antenna input in the same channel, so the
+bandpass and narrow interference drop out. Inputs without an antenna have a
+level but do not count for the median. `null` means no power in half of the
+channels or more. The page asks for it only while the card of one antenna is
+open, and shows a dash when it is older than 15 minutes. The marks on the map
+have one colour whatever the level.
 
 `GET /api/science/array/pairs` accepts `pairs=8:9,31:8` (ordered packet pairs),
 `t0`/`t1` pinned to the overview's actual integration endpoints, `quantity`
@@ -281,7 +304,7 @@ not Jy; a logarithmic magnitude scale is labelled as such, not as dB.
 Hovering Live/history dynamic spectra and their enlarged or all-pairs views
 shows the actual preview-cell time, MHz and value/units, before colour clipping.
 Gaps remain missing. Live previews fetch their numerical companion lazily;
-movies use already-buffered data. See [hover API/budgets](visibility-playback.md#numeric-hover).
+History reads the exact values of the pointed pair and part. See [hover API/budgets](visibility-playback.md#numeric-hover).
 Axes use rounded intermediate ticks rather than endpoints alone. Dynamic
 frequency/time tick density follows the rendered image size, including zoom;
 the default band uses 10 MHz frequency ticks in overview panels and 5 MHz in
@@ -310,9 +333,13 @@ views. Pure tick-selection tests run with
 
 ## Detailed selection and render
 
-The opening Overview automatically renders one rolling-24-hour cached raw
-dynamic spectrum on a geometry-selected reference baseline. Amplitude is the
-default; phase is selectable. The adjacent compact T1 panel shows stream counts.
+The opening Overview shows one rolling-24-hour raw dynamic spectrum on a
+geometry-selected reference baseline, with every native channel. The browser
+draws it from the Visibilities strips (see
+[visibility playback](visibility-playback.md)), so all open pages share one
+prepared copy on the server. A period over 24 hours, or one that starts before
+the native cache, uses the render API below and is labelled as 8-channel
+averaged. Amplitude is the default; phase is selectable. The adjacent compact T1 panel shows stream counts.
 `GET /api/science/catalog` retains the legacy explicit `inspection_inputs`
 preset for compatibility, separate from the Visibilities membership default.
 Overview chooses its preview reference from that legacy set

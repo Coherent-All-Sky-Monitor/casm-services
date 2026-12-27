@@ -902,7 +902,7 @@ def test_history_clips_at_the_rebuild_instead_of_refusing(monkeypatch, settings,
     monkeypatch.setattr(science, 'layouts', lambda: [dict(id='a', date='2026-01-01', path='a'), rebuilt])
     monkeypatch.setattr(rowmap, 'ARRAY', {'layout': None, 'dated': rebuilt})
     monkeypatch.setattr(science, 'geometry', lambda path: ([dict(a) for a in inputs], []))
-    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout: {'provisional': {'id': layout['id']}} if layout.get('provisional') else {})
+    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout, reference='raw': {'provisional': {'id': layout['id']}} if layout.get('provisional') else {})
     monkeypatch.setattr(movie, 'beamforming_membership', lambda *a: dict(status='complete', inputs=[]))
     monkeypatch.setattr(movie, 'sidereal_times', lambda t: ['01:02:03']*len(t))
     times = epoch - 20.5*DT_S + np.arange(760)*DT_S
@@ -956,7 +956,7 @@ def test_rolling_windows_start_at_a_layout_change_two_hours_back(monkeypatch, se
     monkeypatch.setattr(science, 'layouts', lambda: [dict(id='a', date='2026-01-01', path='a'), rebuilt])
     monkeypatch.setattr(rowmap, 'ARRAY', {'layout': None, 'dated': rebuilt})
     monkeypatch.setattr(science, 'geometry', lambda path: ([dict(a) for a in inputs], []))
-    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout: {})
+    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout, reference='raw': {})
     monkeypatch.setattr(science_array, 'beamforming_membership', lambda *a: dict(status='unavailable', inputs=[]))
     monkeypatch.setattr(movie, 'beamforming_membership', lambda *a: dict(status='unavailable', inputs=[]))
     monkeypatch.setattr(movie, 'sidereal_times', lambda t: ['01:02:03']*len(t))
@@ -995,7 +995,7 @@ def test_latest_spectrum_is_not_cut_by_the_window_read_budget(monkeypatch, setti
     monkeypatch.setattr(science, 'layouts', lambda: [rebuilt])
     monkeypatch.setattr(rowmap, 'ARRAY', {'layout': None, 'dated': rebuilt})
     monkeypatch.setattr(science, 'geometry', lambda path: ([dict(a) for a in inputs], []))
-    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout: {})
+    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout, reference='raw': {})
     monkeypatch.setattr(science_array, 'beamforming_membership', lambda *a: dict(status='unavailable', inputs=[]))
     # 50 integrations of 3 autos at 16 channels fit; 200 are saved.
     monkeypatch.setattr(science_array, 'SNAPSHOT_CELLS', 50*3*16)
@@ -1026,7 +1026,7 @@ def test_rolling_windows_at_the_origin_name_the_first_saved_data(monkeypatch, se
     monkeypatch.setattr(rowmap, 'ARRAY', {'layout': None, 'dated': rebuilt, 'index': origin,
                                           'origin': 'the F-engine ID change', 'refusal': 'Monitor data start ...'})
     monkeypatch.setattr(science, 'geometry', lambda path: ([dict(a) for a in inputs], []))
-    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout: {})
+    monkeypatch.setattr(science, 'rebuilt_fields', lambda s, layout, reference='raw': {})
     monkeypatch.setattr(science_array, 'beamforming_membership', lambda *a: dict(status='unavailable', inputs=[]))
     monkeypatch.setattr(movie, 'beamforming_membership', lambda *a: dict(status='unavailable', inputs=[]))
     monkeypatch.setattr(movie, 'sidereal_times', lambda t: ['01:02:03']*len(t))

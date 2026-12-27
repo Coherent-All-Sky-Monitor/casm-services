@@ -1,5 +1,8 @@
 import { defineConfig, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
+import { firstDownload } from "./firstDownload";
+import opening from "./src/pages/opening.json";
+import routes from "./src/pages/routes.json";
 
 const MONITOR = "http://127.0.0.1:8061";
 
@@ -24,14 +27,19 @@ const toMonitor: ProxyOptions = {
   },
 };
 
+// Components most plot pages share; see sharedFiles in firstDownload.ts.
+const PLOT_CODE = /\/components\/(vis\/(useStripWaterfalls|ArrayPlots)|OverviewPlots)\.tsx?$/;
+
 // casm_monitor frontend build config.
 // FastAPI serves the packaged assets without Node at runtime.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), firstDownload(routes, opening, PLOT_CODE)],
   base: "/",
   build: {
     outDir: "../casm_monitor/web/static",
     emptyOutDir: true,
+    // One style sheet in one order: rules of one page override another's by position.
+    cssCodeSplit: false,
   },
   server: {
     proxy: {

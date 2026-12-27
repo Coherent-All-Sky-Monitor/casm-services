@@ -8,7 +8,7 @@ import {useCachedResource} from './CachedResource';
 
 export type SnapSnapshot = {day:string; ids:number[]; at:number; start:number; boards:string[];lst?:string|null};
 export const snapDay=(ts:number)=>new Date(ts*1000).toISOString().slice(0,10);
-export const snapshotUrl=(s:SnapSnapshot)=>`/api/snap-workspace/spectra?ids=${s.ids.join(',')}`;
+export const snapshotUrl=(s:SnapSnapshot)=>`/api/snap-workspace/spectra?codes=true&ids=${s.ids.join(',')}`;
 
 /** Keyed responses: never display the previous date under the next date's label. */
 export function useSnapResource(url:string|null, interval=0, keepPrevious=false) {

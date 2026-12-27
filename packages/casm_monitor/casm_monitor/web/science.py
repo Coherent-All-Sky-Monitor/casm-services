@@ -98,18 +98,31 @@ NOT_CORRELATED = 'not correlated (dropped by the 64-antenna selection)'
 ALL_WIRED = 'No beamforming set for the rebuilt array, showing all wired inputs.'
 
 
-def rebuilt_fields(settings, layout):
+def positions_note(rows, positions, reference='raw'):
+    """What the missing positions of ``rows`` (:func:`input_table`) mean for a
+    view with this reference; None when every shown input has what it needs."""
+    if not positions:
+        return UNKNOWN_POSITIONS
+    missing = [r.get('label') or str(r['packet_idx']) for r in rows if r['packet_idx'] not in positions]
+    if reference == 'raw' or not missing:
+        return None
+    return f'Fringe-stopping leaves out the inputs without an antenna: {", ".join(missing)}.'
+
+
+def rebuilt_fields(settings, layout, reference='raw'):
     """Reply fields of a view drawn from the provisional layout; none for a
     dated CAsMan layout, so those replies keep their shape."""
     if not layout.get('provisional'):
         return {}
     from .snap_history import reindexed, rewired
+    rows = input_table(layout['path'])
     dropped = [dict(packet_idx=r['packet_idx'], label=r.get('label'), note=NOT_CORRELATED)
-               for r in input_table(layout['path']) if 'corr_input' in r and r['corr_input'] is None]
+               for r in rows if 'corr_input' in r and r['corr_input'] is None]
+    correlated = [r for r in rows if r.get('corr_input', 0) is not None]
     fields = dict(provisional=dict(date=layout.get('date'), id=layout.get('id'),
                                    note=getattr(settings, 'snap_provisional_note', None),
                                    order_note=getattr(settings, 'snap_provisional_order_note', None)),
-                  positions_note=UNKNOWN_POSITIONS, not_correlated=dropped,
+                  positions_note=positions_note(correlated, input_positions(layout['path']), reference), not_correlated=dropped,
                   rewired=rewired(settings), reindexed=reindexed(settings),
                   frequency_note=getattr(settings, 'snap_frequency_note', None))
     return {k: v for k, v in fields.items() if v}
@@ -189,15 +202,46 @@ def rolling_note(asked, start, t1, first=None):
 
 
 def placed(inputs):
-    """Packet ids usable in views: those with a position, or every input of a
+    """Packet ids usable in views: those with a position; every input of a
+    provisional layout, which also lists inputs without an antenna, and of a
     layout that has no positions at all (geometry is then refused)."""
     ids = [i['packet_idx'] for i in inputs if i['position_enu_m'] is not None]
-    return ids or [i['packet_idx'] for i in inputs]
+    if not ids or any(i.get('provisional') for i in inputs):
+        return [i['packet_idx'] for i in inputs]
+    return ids
 
 
 def require_positions(positions, used):
-    if any(positions.get(i) is None for i in used):
+    """409 unless every used input has a position."""
+    missing = sorted(i for i in used if positions.get(i) is None)
+    if missing and not any(p is not None for p in positions.values()):
         raise HTTPException(409, UNKNOWN_POSITIONS)
+    if missing:
+        raise HTTPException(409, f'No antenna position for input(s) {", ".join(map(str, missing))}. '
+                                 'Fringe-stopping needs it; use Raw or leave them out.')
+
+
+def element_row(station):
+    """``N21`` of ``N21E2`` or ``N21E2 P1 · A ADC 0``; None without an element."""
+    match = re.match(r'([A-Z]+\d+)E(\d+|\?)', station or '')
+    return match[1] if match else None
+
+
+def station_order(inputs):
+    """Inputs with rows of antennas north to south, each west to east, then
+    pol; inputs without a position last, by slot and ADC. The antennas of a
+    row differ by centimetres in north, so the mean of the row orders the rows."""
+    north = {}
+    for a in inputs:
+        if a['position_enu_m'] is not None:
+            north.setdefault(element_row(a['station']) or a['packet_idx'], []).append(a['position_enu_m'][1])
+
+    def key(a):
+        if a['position_enu_m'] is None:
+            return 1, str(a.get('slot') or ''), a.get('adc') or 0, a['packet_idx']
+        row = north[element_row(a['station']) or a['packet_idx']]
+        return 0, -sum(row) / len(row), a['position_enu_m'][0], a['packet_idx']
+    return sorted(inputs, key=key)
 
 
 def select_layout(t0, t1, layout_id=None):
@@ -219,40 +263,42 @@ def select_layout(t0, t1, layout_id=None):
 
 
 def geometry(path):
+    """Every input of a layout that has visibilities, with label, plank and
+    position, and the baselines between inputs of the same polarization."""
     from casm_io.correlator.mapping import AntennaMapping
     # Inputs the correlator drops have no visibilities.
     rows = [r for r in input_table(path) if r.get('corr_input', 0) is not None]
-    # Provisional rows can have unknown polarizations and provide no positions.
+    # AntennaMapping cannot read a provisional map: no antenna numbers, unknown pols.
     numbered = any(not row.get('provisional') for row in rows)
     mapping = AntennaMapping.load(str(path)) if numbered else None
-    positions = input_positions(path) if numbered else {}
+    positions = input_positions(path)
     by_input = {}
     for r in rows:
         r = dict(r)
         if not r.get('provisional'):
             r['label'] = f"{mapping.format_antenna(r['antenna'])} · {r['station']}"
-        r['plank'] = r.get('plank') or re.sub(r'E(\d+|\?)$', '', r['station'] or '')
+            r['plank'] = re.sub(r'E(\d+|\?)$', '', r['station'] or '')
         r['position_enu_m'] = positions.get(r['packet_idx'])
         by_input[r['packet_idx']] = r
     baselines = []
     for i, a in by_input.items():
         for j, b in by_input.items():
-            if j <= i or i not in positions or j not in positions:
+            if j <= i or i not in positions or j not in positions or a.get('pol') != b.get('pol'):
                 continue
-            d = np.asarray(positions[j]) - positions[i]
-            length = float(np.linalg.norm(d))
+            d = [float(q) - float(p) for p, q in zip(positions[i], positions[j])]
+            length = math.hypot(*d)
             orientation = 'NS' if abs(d[0]) <= .1 * max(abs(d[1]), .001) else 'EW' if abs(d[1]) <= .1 * max(abs(d[0]), .001) else 'oblique'
             baselines.append({'i': i, 'j': j, 'label': f"{length:.2f} m {orientation}: {a['label']} × {b['label']}",
-                              'length_m': length, 'ns_m': float(d[1]), 'ew_m': float(d[0]),
-                              'orientation': orientation, 'planks': [a['plank'], b['plank']],
-                              'same_plank': a['plank'] == b['plank']})
+                              'length_m': length, 'ns_m': d[1], 'ew_m': d[0],
+                              'orientation': orientation, 'planks': [element_row(a['station']), element_row(b['station'])],
+                              'same_plank': element_row(a['station']) == element_row(b['station'])})
     baselines.sort(key=lambda b: (b['orientation'] != 'NS', -b['length_m']))
     return list(by_input.values()), baselines
 
 
 def overview_reference_pair(settings, inputs):
-    """Configured input pair the Overview draws when the map has no positions,
-    or None unless both inputs are in this layout."""
+    """Configured input pair the Overview draws on a provisional map, or None
+    unless both inputs are in this layout."""
     ref = getattr(settings, 'snap_provisional_reference_pair', None)
     present = {r['packet_idx'] for r in inputs}
     return list(ref) if ref and set(ref) <= present else None
@@ -268,6 +314,11 @@ def catalog(settings, reader, layout_id=None):
             raise HTTPException(400, 'Unknown canonical dated layout')
         path = Path(selected['path'])
     inputs, baselines = geometry(path)
+    reference = overview_reference_pair(settings, inputs)
+    if any(r.get('provisional') for r in inputs):
+        # Baselines are chosen by antenna number, which a provisional map lacks:
+        # only that of the reference pair is listed, not more than a thousand.
+        baselines = [b for b in baselines if reference and {b['i'], b['j']} == set(reference)]
     clause, args = rowmap.epoch_sql(settings)
     span = reader.query('SELECT stream, MIN(t0) AS t0, MAX(t1) AS t1, COUNT(*) AS shards FROM shards WHERE stream IN (?,?)'
                         + clause + ' GROUP BY stream', (STREAM_AVG8, STREAM_FULL, *args))
@@ -288,7 +339,7 @@ def catalog(settings, reader, layout_id=None):
         preset_source = 'Recorded inspected payload union, matching packet identities; not a health verdict'
     defaults = [b for b in baselines if b['i'] in default_inputs and b['j'] in default_inputs][:3]
     return {'inputs': inputs, 'baselines': baselines, 'default_pairs': [[b['i'], b['j']] for b in defaults],
-            'reference_pair': overview_reference_pair(settings, inputs),
+            'reference_pair': reference,
             'inspection_inputs': [r['packet_idx'] for r in inputs if r['antenna'] in INSPECTION_ANTENNAS],
             'layouts': layouts(), 'current_layout': file_identity(path), 'availability': [dict(r) for r in span],
             'transit_calibrations': calibration_catalog(settings),
@@ -378,7 +429,7 @@ def load_selection(vstore, req, t0, t1, layout, rows=None):
         pos = input_positions(layout['path'])
         inputs = sorted({i for p in req.pairs for i in p})
         if layout.get('provisional'):
-            raise HTTPException(409, UNKNOWN_POSITIONS)
+            require_positions({i: pos.get(i) for i in (*pos, *inputs)}, inputs)
         if any(i not in pos for i in inputs):
             raise HTTPException(400, 'Selected packet has no position in the matching layout')
         ranks = {p: k for k, p in enumerate(inputs)}
@@ -513,7 +564,7 @@ def render_product(settings, reader, req):
         def station(r):
             return r.get('station') or f"Input {r['packet_idx']}"
         if i==j:
-            labels.append(f"{station(a)} · ant {a.get('antenna',i+1)}")
+            labels.append(station(a) if a.get('provisional') else f"{station(a)} · ant {a.get('antenna',i+1)}")
         else:
             pair=by_pair.get((i,j),{})
             prefix=f"{pair['length_m']:.2f} m {pair['orientation']} · " if pair else ''
@@ -539,6 +590,9 @@ def render_product(settings, reader, req):
     code = code_provenance()
     identity = {'version': VERSION, 'code': code, 'selection': selection, 'layout': file_identity(layout['path']),
                 'shards': [manifest_identity(r) for r in rows]}
+    stations = rowmap.station_layout() if layout.get('provisional') else None
+    if stations is not None:  # names and positions of a provisional map
+        identity['stations'] = file_identity(stations)
     pid = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:32]
     root = cache_dir(settings) / 'science'
     dest = root / pid
@@ -643,7 +697,7 @@ def build_router(settings, reader):
     from .visibility_playback import register_routes as register_playback
     router.playback_store = register_playback(router, settings, reader)
     from .visibility_strips import register_routes as register_strips
-    register_strips(router, router.playback_store)
+    register_strips(router, router.playback_store, router.opening_view)
     from .sky_events import register_routes as register_sky
     register_sky(router)
 

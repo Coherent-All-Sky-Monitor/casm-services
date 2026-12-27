@@ -1,55 +1,51 @@
+import { type ComponentType, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import AlertLine from "./components/AlertLine";
 import Header from "./components/Header";
 import DiagnosticNav from "./components/DiagnosticNav";
-import OperationsPage from "./pages/OperationsPage";
-import ArrayVisibilityPage from "./pages/ArrayVisibilityPage";
-import CalibrationComparisonPage from "./pages/CalibrationComparisonPage";
-import ReviewPage from "./pages/ReviewPage";
-import T1Page from "./pages/T1Page";
-import InjectionsPage from './pages/InjectionsPage';
-import BeamsPage from './pages/BeamsPage';
-import CalibrationWorkspacePage from "./pages/CalibrationWorkspacePage";
-import SourceHistoryPage from "./pages/SourceHistoryPage";
-import SnapWorkspacePage from "./pages/SnapWorkspacePage";
-import SnapSpectraPage from "./pages/SnapSpectraPage";
-import TransitPage from "./pages/TransitPage";
-import ReadinessPage from "./pages/ReadinessPage";
-import CandEventPage from "./pages/CandEventPage";
-import CandsPage from "./pages/CandsPage";
-import EventsPage from "./pages/EventsPage";
-import {useEarlyStripPrefetch} from "./components/vis/useStripWaterfalls";
-import { useSnapPrefetch } from "./components/SnapPrefetch";
+import { type PageName, loadOtherPages, loadPage, loadedPage, reloadWhenServed } from "./pages/parts";
+import routes from "./pages/routes.json";
+
+// After the open page's own first requests.
+const OTHER_PAGES_DELAY_MS = 2500;
+
+function Page({ name }: { name: PageName }) {
+  // Functions in state need the wrapping arrow: React calls a bare one.
+  const [Content, setContent] = useState<ComponentType | undefined>(() => loadedPage(name));
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (Content) return;
+    let active = true;
+    loadPage(name).then(page => { if (active) setContent(() => page); })
+      .catch(async () => { if (!await reloadWhenServed() && active) setFailed(true); });
+    return () => { active = false; };
+  }, [Content, name]);
+  if (Content) return <Content />;
+  return <p className="muted" role="status">{failed ? "This page did not load. Reload to try again." : "Loading…"}</p>;
+}
 
 export default function App() {
-  // While no Visibilities page is mounted, idle download of its recent strip views.
-  useEarlyStripPrefetch();
-  useSnapPrefetch();
+  const [Background, setBackground] = useState<ComponentType | null>(null);
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      import("./components/BackgroundReads").then(m => { if (active) setBackground(() => m.default); }).catch(() => undefined);
+      void loadOtherPages();
+    }, OTHER_PAGES_DELAY_MS);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, []);
   return (
     <>
       <Header />
       <AlertLine />
       <DiagnosticNav />
+      {Background && <Background />}
       <main className="main">
         <Routes>
           <Route path="/" element={<Navigate to="/observation" replace />} />
-          <Route path="/observation" element={<OperationsPage />} />
-          <Route path="/readiness" element={<ReadinessPage />} />
-          <Route path="/antennas" element={<SnapWorkspacePage />} />
-          <Route path="/snaps" element={<SnapSpectraPage />} />
-          <Route path="/vis" element={<ArrayVisibilityPage />} />
-          <Route path="/search" element={<T1Page />} />
-          <Route path="/injections" element={<InjectionsPage />} />
-          <Route path="/beams" element={<BeamsPage />} />
-          <Route path="/review" element={<ReviewPage />} />
-          <Route path="/sources" element={<SourceHistoryPage />} />
-          <Route path="/cal" element={<CalibrationWorkspacePage />} />
-          <Route path="/cal/compare" element={<CalibrationComparisonPage />} />
-          <Route path="/cal/transit" element={<TransitPage />} />
-          <Route path="/cal/:tag" element={<CalibrationWorkspacePage />} />
-          <Route path="/cands" element={<CandsPage />} />
-          <Route path="/cands/:name" element={<CandEventPage />} />
-          <Route path="/events" element={<EventsPage />} />
+          {Object.entries(routes).map(([path, name]) => (
+            <Route key={path} path={path} element={<Page key={name} name={name as PageName} />} />
+          ))}
           <Route path="*" element={<Navigate to="/observation" replace />} />
         </Routes>
       </main>

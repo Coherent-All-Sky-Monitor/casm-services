@@ -1,7 +1,8 @@
 #!/usr/bin/env python
-"""Write frontend/tests/strip-fixtures.json: numpy limits, time_raster columns,
-format 2 and 3 strips and hover strips that the browser strip code must reproduce
-exactly (frontend/tests/visibility-strips.test.mjs).
+"""Write the page's colours, frontend/src/lib/stripColours.json, and
+frontend/tests/strip-fixtures.json: numpy limits, time_raster columns,
+format 2 to 4 strips and hover strips that the browser strip code must reproduce
+exactly (frontend/tests/visibility-strips.test.mjs, strip-sketch.test.mjs).
 
 Limit cells come from an integer formula, exact in float32, mirrored in the
 test. Strips come from the server's own pack_strip; the hover reference is the
@@ -24,6 +25,7 @@ from casm_monitor.web.visibility_hover import hover_store
 from casm_monitor.web.visibility_playback import ChunkSpec
 
 OUT = Path(__file__).resolve().parents[1] / 'frontend' / 'tests' / 'strip-fixtures.json'
+COLOURS = OUT.parents[1] / 'src' / 'lib' / 'stripColours.json'
 SEGMENTS = [(0, 0, 2, 8), (0, 1, 2, 8), (1, 0, 0, 3), (1, 1, 0, 3)]  # strip, pair, first row, end row
 CHANNELS = 5
 POSITIONS = {2: [3.1, -25.7, 0.2], 8: [0., 0., 0.], 18: [40.3, -60.2, 0.5]}  # Sun entry, ENU m
@@ -117,8 +119,10 @@ def encoded(fmt=2, with_hover=True):
             meta = json.loads(body[4:4+n])
             if encoding == 'phase':
                 bins, nbins = strips.phase_bins(spec, z)
-                expected = np.where(bins == nbins, strips.PHASE_MISSING8, bins >> 1)
-                entry['strips'][encoding] = dict(body=base64.b64encode(body).decode(), codes=expected.ravel().tolist())
+                levels = strips.PHASE_LEVELS[fmt]
+                expected = np.where(bins == nbins, levels, bins.astype(int) * levels // nbins)
+                entry['strips'][encoding] = dict(body=base64.b64encode(body).decode(), codes=expected.ravel().tolist(),
+                                                 **({} if fmt < 4 else {'exact': bins.ravel().tolist()}))
                 continue
             values = np.moveaxis({'amp': np.abs, 'power': np.real, 'real': np.real, 'imag': np.imag}[encoding](z), 0, -1)
             codes = np.stack([strips.log_codes(values[k], meta['db_factor'], meta['signed'], step)
@@ -172,7 +176,9 @@ def main():
         columns, start, end = time_raster(np.asarray(stamps))
         rasters[name] = dict(stamps=stamps, columns=columns.tolist(), start=start, end=end)
     OUT.write_text(json.dumps(dict(segments=SEGMENTS, channels=CHANNELS, limits=[limits(0), limits(1)],
-                                   integration_s=DT_S, rasters=rasters, encoded=encoded(), encoded3=encoded(3, with_hover=False))) + '\n')
+                                   integration_s=DT_S, rasters=rasters, encoded=encoded(),
+                                   encoded3=encoded(3, with_hover=False), encoded4=encoded(4, with_hover=False))) + '\n')
+    COLOURS.write_text(json.dumps(strips.colours(), indent=1) + '\n')
 
 
 if __name__ == '__main__':

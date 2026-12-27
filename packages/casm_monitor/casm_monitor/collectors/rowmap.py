@@ -300,7 +300,8 @@ def before_rewire(settings: Any, t0: float) -> bool:
 
 
 # Set by :func:`configure_array`: ``layout`` is the provisional input map
-# (``None`` keeps :data:`LAYOUT_CSV`), ``dated`` its dated entry, ``index`` the
+# (``None`` keeps :data:`LAYOUT_CSV`), ``dated`` its dated entry, ``shared``
+# the array layout, ``rebuilt`` :func:`rebuild_ts`, ``index`` the
 # :func:`index_ts` of the process settings, ``origin`` its name and
 # ``refusal`` :func:`rebuild_refusal`. Read with ``.get``.
 ARRAY = {"layout": None, "dated": None}
@@ -326,10 +327,11 @@ def configure_array(settings: Any) -> None:
     if ARRAY["index"] is not None:
         ARRAY["origin"] = "the F-engine ID change" if reindexed_last(settings) else "the rebuild"
         ARRAY["refusal"] = rebuild_refusal(settings)
+    ARRAY["rebuilt"] = rebuild_ts(settings)
+    ARRAY["shared"] = getattr(settings, "snap_layout_csv", None)
     path = getattr(settings, "snap_provisional_inputs_csv", None)
     if path is None:
         ARRAY["layout"] = None
-        ARRAY["shared"] = getattr(settings, "snap_layout_csv", None)
         ARRAY["dated"] = None
         return
     ts = ARRAY["index"]
@@ -340,6 +342,74 @@ def configure_array(settings: Any) -> None:
     ARRAY["dated"] = None if date is None else {
         "id": Path(path).name, "date": date, "path": str(Path(path).resolve()), "provisional": True,
         **({"start": float(ts)} if ts is not None else {})}
+
+
+# -- stations and positions of a provisional map ---------------------------
+def is_provisional(row: dict[str, str]) -> bool:
+    """A provisional-map row: a blank ``antenna`` and an integer ``antenna_id``."""
+    return _int(row.get("antenna")) is None and _int(row.get("antenna_id")) is not None
+
+
+def layout_describes_rebuild(path: Path, rebuilt: float | None) -> bool:
+    """Whether the array layout is dated on or after the rebuild. The date is
+    the one in its file name; a layout without one does not count."""
+    found = re.search(r"\d{4}-\d{2}-\d{2}", path.resolve().name)
+    return bool(found) and (rebuilt is None or found[0] >= time.strftime("%Y-%m-%d", time.gmtime(rebuilt)))
+
+
+def station_layout(settings: Any = None) -> Path | None:
+    """The array layout behind a provisional map, when it describes the
+    current array. Without ``settings``: of :func:`configure_array`."""
+    if settings is not None:
+        provisional = getattr(settings, "snap_provisional_inputs_csv", None)
+        shared, rebuilt = getattr(settings, "snap_layout_csv", None), rebuild_ts(settings)
+    else:
+        provisional, shared, rebuilt = ARRAY.get("layout"), ARRAY.get("shared"), ARRAY.get("rebuilt")
+    if provisional is None or shared is None or not Path(shared).is_file():
+        return None
+    return Path(shared) if layout_describes_rebuild(Path(shared), rebuilt) else None
+
+
+def read_inputs(path: str | os.PathLike[str] | None = None, settings: Any = None) -> list[dict[str, str]]:
+    """:func:`read_layout`, with the stations of a provisional map taken from
+    the array layout.
+
+    The provisional map says which inputs exist; its element names are a guess
+    from the ADC order. The array layout holds the measured station,
+    polarization and position of each board input, so where it describes the
+    current array it is the only source of them: an input it does not list has
+    no station."""
+    rows = read_layout(path)
+    layout = station_layout(settings) if any(is_provisional(row) for row in rows) else None
+    if layout is None:
+        return rows
+
+    def key(row):
+        return (row.get("snap_ip") or "").strip(), _int(row.get("adc")), _int(row.get("packet_idx"))
+
+    stations = {key(row): row for row in read_layout(layout) if _int(row.get("functional"), 0) == 1}
+    return [with_station(row, stations.get(key(row)), layout.resolve().name) if is_provisional(row) else row
+            for row in rows]
+
+
+def with_station(row: dict[str, str], station: dict[str, str] | None, source: str) -> dict[str, str]:
+    """``row`` with the station, polarization and position of an array layout row."""
+    if station is None:
+        return {**row, "row": "", "col": "", "pol": "", "input_label": "", "map_source": "", "x": "", "y": "", "z": ""}
+    name = f"{(station.get('row') or '').strip()}{(station.get('col') or '').strip()}"
+    pol = {0: "P1", 1: "P2"}.get(_int(station.get("pol")), "")
+    return {**row, "row": station.get("row", ""), "col": station.get("col", ""), "pol": pol,
+            "input_label": f"{name} {pol}".strip(), "map_source": source,
+            **{axis: station.get(axis, "") for axis in "xyz"}}
+
+
+def layout_version(path: str | os.PathLike[str]) -> tuple:
+    """Identity of a layout file and of the array layout its stations come from."""
+    files = [Path(path).resolve()]
+    stations = station_layout()
+    if stations is not None:
+        files.append(stations.resolve())
+    return tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
 
 
 # -- SNAP input -> visibility-file input ----------------------------------

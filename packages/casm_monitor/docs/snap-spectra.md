@@ -27,7 +27,9 @@ and [input membership](api-vis.md#provisional-layout-snapprovisional_map).
 
 Generate the provisional input CSV from a configured board CSV and the
 `snap_named_inputs` table in the site configuration. Run from
-`packages/casm_monitor`. The output keeps antenna coordinates unknown.
+`packages/casm_monitor`. The output keeps antenna coordinates unknown. Its
+element names are placeholders in ADC order: the pages take station, pol and
+position from `snap.layout_csv` once that is dated on or after the rebuild.
 
 ```bash
 python scripts/make_provisional_layout.py /path/to/boards.csv /path/to/inputs.csv
@@ -77,7 +79,7 @@ New read-only routes, with Unix-second timestamps:
 | Route | Result |
 | --- | --- |
 | `GET /api/snap-workspace/health` | Per-board and aggregate status from cached visibilities and the latest stored board attempts. No full-band SNAP spectrum loads or hardware contact. |
-| `GET /api/snap-workspace/spectra[?at=<unix>]` | Current layout, frequency axis, per-board dB spectra, timestamps, errors and zero/invalid counts. Omitted time means latest saved success. `ids=1,2,3,4` selects exact saved shards (at most one per configured board); absent boards stay blank. Historical age alone is not stale. |
+| `GET /api/snap-workspace/spectra[?at=<unix>]` | Current layout, frequency axis, per-board dB spectra, timestamps, errors and zero/invalid counts. Omitted time means latest saved success. `ids=1,2,3,4` selects exact saved shards (at most one per configured board); absent boards stay blank. Historical age alone is not stale. `codes=true` (the pages) sends `spectra_codes` in place of `spectra_db`: every channel in steps of `spectrum_step_db` (0.01 dB, so within 0.005 dB), one base64 string per ADC as `web/spectrum_codes.py` describes; 0.5 MB instead of 1.4 MB for 10 boards. |
 | `GET /api/snap-workspace/spectra-days` | All retained UTC dates and counts, using manifest metadata only. |
 | `GET /api/snap-workspace/spectra-catalog?day=YYYY-MM-DD` | Exact day's sequential read groups, IDs and board coverage, including archive. Legacy `days=30` remains supported. |
 | `GET /api/snap-workspace/spectra-playback?day=YYYY-MM-DD&span_days=1` | Pinned saved-read groups and exact per-input dB extrema for fixed axes. Span is 1, 2, 3, 4 or 7 days, up to 4096 board reads within 2 GiB. The server caches four manifest summaries. |
@@ -98,15 +100,17 @@ per row. The board IP is read once per row from the first 64 bytes of its
 metadata; later requests add only new IDs, and a deleted row rebuilds the
 index. Selections equal the previous manifest SQL: same rows, `(t0, id)` order
 and `date(t0,'unixepoch')` days. The encoded dB spectra of each saved read are
-cached as JSON text plus a deflated copy, keyed by shard ID, path, shape, dtype
-and the array metadata file's inode, mtime and size, within 16 MiB (19 board
-reads). Health, timing, streaming, control status and staleness are rebuilt on
+cached as JSON text plus a deflated copy, keyed by form (steps or numbers),
+shard ID, path, shape, dtype and the array metadata file's inode, mtime and
+size, within 16 MiB (63 board reads in steps, 19 as numbers). Health, timing, streaming, control status and staleness are rebuilt on
 every request. The route joins separately deflated JSON segments in one gzip
 member.
 `changes` keeps 16 results keyed by board, interval and read IDs, and retries a
-failed check after 120 s. In workspace mode a startup thread builds the index,
-loads each board's newest read and runs one `changes` pass, without hardware
-or storage writes. `CASM_MONITOR_SNAP_PREWARM=0` disables it.
+failed check after 120 s. In workspace mode the web process looks for new reads
+every 15 s, loads each board's newest read, runs one `changes` pass and, 8 s
+after the last board of an acquisition, draws the board figure, without hardware
+or production-store writes. The figure stays in memory until a visitor asks for
+it. See [Replies ready before a visit](architecture.md#replies-ready-before-a-visit).
 The legacy `/antennas` page includes **Selected input history** for the
 transmitted-band Kafka cache. The renderer refuses reads over 256 MiB or time
 averaging that would hide gaps. The **SNAPs** tab instead shows full-band

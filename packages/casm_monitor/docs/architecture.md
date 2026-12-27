@@ -59,6 +59,54 @@ and `/api/scalars` for collector state. The figure collector omits Imaging
 from its schedule, and the worker skips queued Imaging targets. Use the
 [stored imaging API](api-imaging.md) to read previously rendered files.
 
+## Replies ready before a visit
+
+A thread in the web process makes the replies that pages open with as soon as new
+data arrives, one at a time, so no visitor waits for the computation and all
+visitors share the result (`web/ready.py`):
+
+| Reply | Looks for new data | Computed |
+| --- | --- | --- |
+| Visibilities opening spectra | every 15 s | once per integration |
+| SNAP spectra, checks and board figure | every 15 s | once per acquisition |
+| Search, rolling 24 h | | every 4 min |
+| Overview search activity | | every 90 s |
+| Calibration defaults and sky plan | every 15 min | once per deployed weights file and date |
+
+Requests get the previous Search view until the next one is complete. The figures
+stay in memory until a visitor asks for them, so an unwatched monitor writes no
+files. The thread only reads the production store and contacts no hardware.
+`CASM_MONITOR_READY_REPLIES=0` disables it; replies are then computed on request.
+
+## Plots as WebP
+
+Plots are saved and served as PNG. When a browser draws one in a page, the server
+sends the same pixels as lossless WebP, about 40% of the bytes (`web/pictures.py`):
+a candidate plot is 0.11 MB instead of 0.31 MB. Downloads, scripts and the review
+queue get the PNG file. Encoded plots stay in a 48 MiB memory cache.
+
+## First visit
+
+A tunnel that was idle starts slowly, so the first 100 kB decide how soon a page
+appears. `frontend/firstDownload.ts` and the lists beside the pages keep them few:
+
+- Each page in `src/pages/routes.json` is its own file. Code that pages share is in
+  `plots` (waterfalls and spectra) and `common`; React and the header are in `main`.
+  2.5 s after the start the browser fetches the other pages and `BackgroundReads`.
+- A script at the top of `index.html` asks for the opened page's files and for the
+  replies in `src/pages/opening.json`, before the application runs. The first read of
+  such an address takes that reply (`src/lib/openingReads.ts`). An address with a
+  query (`?t0=...`) opens another view, so only its files are asked for early.
+- Candidates downloads the two plots on screen first, then the rest of the grid.
+- The build stores each script and style sheet as `.br` and `.gz` too, and the web
+  process sends the copy the browser accepts.
+- If a page's file is gone after a release, the page waits for the server and reloads
+  once.
+
+When you add a page, add its address to `routes.json` and its loader to
+`src/pages/parts.ts`. When a page changes its first reads, change `opening.json`:
+a wrong address there costs an unused request. `tests/page-parts.test.mjs` checks these lists.
+
 ## Configuration
 
 Use the [monitor YAML example](../config/monitor.example.yaml) for paths,

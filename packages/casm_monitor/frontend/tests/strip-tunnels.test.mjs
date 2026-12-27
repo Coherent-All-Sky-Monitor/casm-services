@@ -35,7 +35,7 @@ function net(routes){
   return {calls,fetch,routes};
 }
 function tunnels(n,c,ports=[18062,18063,18064,18065]){
-  return new tun.StripTunnels({page:{protocol:'http:',hostname:'127.0.0.1',port:'8061'},ports,fetch:n.fetch,timeoutMs:1500,intervalMs:60_000,
+  return new tun.StripTunnels({page:{protocol:'http:',hostname:'127.0.0.1',port:'8061'},ports,fetch:n.fetch,timeoutMs:1500,silentMs:5000,intervalMs:60_000,
     maxIntervalMs:900_000,eventMs:30_000,now:()=>c.now,schedule:c.schedule});
 }
 const probes=(n,from=0)=>n.calls.slice(from).filter(u=>u.endsWith('/api/instance'));
@@ -46,7 +46,7 @@ test('an extra port is used only when its identity equals the page origin\'s: wr
   assert.deepEqual(t.ports.map(p=>p.port),[18062,18063,18064,18065,18066],'the page\'s own port is not an extra port');
   const heard=[];t.subscribe(r=>heard.push(r));
   t.start();await settle();
-  assert.deepEqual(t.live(),[],'the silent port holds the round');
+  assert.deepEqual(t.live(),[O(18062)],'a silent port does not hold the others');
   await c.advance(1_500);
   assert.deepEqual(t.live(),[O(18062)]);assert.deepEqual(heard,[[]]);
   assert.deepEqual(n.calls,[...[18062,18063,18064,18065,18066].map(p=>`${O(p)}/api/instance`),'/api/instance']);
@@ -56,6 +56,29 @@ test('an extra port is used only when its identity equals the page origin\'s: wr
   assert.deepEqual(n2.calls,[18062,18063,18064,18065].map(p=>`${O(p)}/api/instance`));
   assert.deepEqual(t2.live(),[]);
   t.stop();t2.stop();
+});
+
+test('the other loopback name of the page\'s own port adds an origin once it answers as the same server',async()=>{
+  // The fake network answers by port, so both names of port 8061 reach server A.
+  const c=clock(),n=net({8061:'A'}),names=['localhost','127.0.0.1'];
+  const at=(hostname,port='8061')=>new tun.StripTunnels({page:{protocol:'http:',hostname,port},ports:[18062],names,fetch:n.fetch,timeoutMs:1500,silentMs:5000,intervalMs:60_000,
+    maxIntervalMs:900_000,eventMs:30_000,now:()=>c.now,schedule:c.schedule});
+  for(const [page,other] of [['localhost','127.0.0.1'],['127.0.0.1','localhost']]){
+    const t=at(page),origin=`http://${other}:8061`;
+    assert.deepEqual(t.ports.map(p=>p.origin),[origin,`http://${page}:18062`]);
+    assert.equal(t.originFor('/a'),'','not before its probe');
+    t.start();await settle();assert.deepEqual(t.live(),[origin]);
+    assert.equal(t.named(origin),true);assert.equal(t.named(`http://${page}:18062`),false);
+    const taken=Array.from({length:400},(_,k)=>t.originFor(`/strip?bucket=${k}`)).filter(o=>o===origin).length;
+    assert.ok(taken>150&&taken<250,`half of the strips: ${taken}`);
+    t.stop();
+  }
+  // Another service under the other name stays unused.
+  const foreign=at('localhost');const fetchBy=n.fetch;
+  n.fetch=(url,init)=>url.startsWith('http://127.0.0.1:8061')?Promise.resolve({ok:true,status:200,json:async()=>({instance:'B'})}):fetchBy(url,init);
+  const t=new tun.StripTunnels({...foreign.o,fetch:n.fetch});t.start();await settle();assert.deepEqual(t.live(),[]);t.stop();
+  // A page on the default port has no port to repeat.
+  assert.deepEqual(at('localhost','').ports.map(p=>p.port),[18062]);
 });
 
 test('only a page at 127.0.0.1 or localhost uses extra ports',()=>{
@@ -93,10 +116,29 @@ test('a live port that stops answering, or answers for another server, is retire
   n.routes[18062]='refused';n.routes[18063]='B';
   await c.advance(59_999);assert.equal(t.live().length,2);
   await c.advance(60_000);assert.deepEqual(t.live(),[]);
-  assert.deepEqual(heard,[[],[O(18062),O(18063)]]);
+  assert.deepEqual(heard,[[],[],[O(18062)],[O(18063)]]);
   // Retired until a probe succeeds.
   n.routes[18062]='A';await c.advance(119_999);assert.deepEqual(t.live(),[]);
   await c.advance(120_000);assert.deepEqual(t.live(),[O(18062)]);
+  t.stop();
+});
+
+test('on a busy tunnel, where a probe gets no reply in time, the other name stays in use and is found soon',async()=>{
+  const c=clock(),n=net({8061:'hang'}),other='http://127.0.0.1:8061';
+  const t=new tun.StripTunnels({page:{protocol:'http:',hostname:'localhost',port:'8061'},ports:[],names:['localhost','127.0.0.1'],fetch:n.fetch,timeoutMs:1500,silentMs:5000,
+    intervalMs:60_000,maxIntervalMs:900_000,eventMs:30_000,now:()=>c.now,schedule:c.schedule});
+  t.start();await settle();await c.advance(1_500);assert.deepEqual(t.live(),[]);
+  n.routes[8061]='A';await c.advance(6_499);assert.deepEqual(t.live(),[]);
+  await c.advance(6_500);assert.deepEqual(t.live(),[other],'asked again after 5 s, not a minute');
+  // In use: silence at the next probe changes nothing, and strips that arrive put the probe off.
+  n.routes[8061]='hang';let before=probes(n).length;
+  await c.advance(66_500);assert.equal(probes(n).length,before+1);await c.advance(68_000);assert.deepEqual(t.live(),[other]);
+  before=probes(n).length;await c.advance(120_000);t.ok(other);await c.advance(179_000);assert.equal(probes(n).length,before);
+  // Leaving and opening the page again: used at once, and probed.
+  t.stop();assert.equal(t.originFor('/a'),'');
+  t.start();assert.deepEqual(t.live(),[other]);assert.equal(probes(n).length,before+1);
+  // A server that answers as another one, or refuses, is still dropped.
+  n.routes[8061]='refused';await c.advance(181_000);t.fault(other);await settle();assert.deepEqual(t.live(),[]);
   t.stop();
 });
 
@@ -150,7 +192,7 @@ function rig(assign,{extra=2,total=Infinity,fault,ok}={}){
   const loader=new lib.StripLoader(new lib.StripCache(1e9),(url,signal,background,origin)=>new Promise((resolve,reject)=>{
     started.push([url,origin]);pending.set(url,{resolve,reject,signal,origin});
     signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));}),()=>{},
-    {concurrency:4,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>new Set(),
+    {concurrency:4,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>new Set(),
       origins:{of:url=>assign(url),limit:()=>extra,total,fault:(o,e)=>{faults.push(o);return fault?fault(o,e):transportRetryable(e);},ok:o=>{oks.push(o);ok?.(o);}}});
   const finish=async(url,error)=>{const p=pending.get(url);pending.delete(url);if(error)p.reject(error);else p.resolve(strip(url));await settle();};
   return {loader,started,pending,faults,oks,finish};
@@ -275,7 +317,7 @@ test('a retired port\'s running strips are aborted and finish on the page origin
 test('without extra origins the loader keeps one limit for the page origin, as before',async()=>{
   const started=[];
   const loader=new lib.StripLoader(new lib.StripCache(1e9),(url,signal,background,origin)=>cancellable(signal,()=>started.push([url,origin])),()=>{},
-    {concurrency:4,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>new Set()});
+    {concurrency:4,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>new Set()});
   loader.plan(['a','b','c','d','e','f'],['g']);
   assert.deepEqual(started,[['a',''],['b',''],['c',''],['d','']]);
   loader.stop();

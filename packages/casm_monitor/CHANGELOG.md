@@ -8,10 +8,65 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
+  up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
+  signal level and position stand in a card beside it for the antenna pointed at. A click shows one
+  antenna, a second click the pair with its baseline; a row name shows its SNAP.
+- The card of an antenna gives its signal in dB against the median antenna input
+  (`GET /api/science/array/levels`). A button colours the map by SNAP.
+- Visibilities waterfalls draw first from every 4th integration, at every frequency channel, and
+  the other integrations fill in. The picture a click would show next (cross-correlations, phase)
+  downloads ahead of the click. At 1 MB/s and 0.3 s round trip |V| of the crosses draws 0.8 s after
+  the click instead of 18 s.
+- History draws from the same parts as the live page instead of loading the whole period first: it
+  opens in 0.5 to 3 s on that link instead of 5 minutes, and steps, seeks, phase and other boards
+  draw in 0.1 to 1 s. It asks `/api/science/array/history-strips`; the older playback endpoints stay
+  for API clients.
+- History goes on loading in a hidden browser tab, and after its window is closed or left for
+  another page, until all of it is here or for 10 minutes. A hidden tab used to stop its downloads.
+- The page asks for as many waterfall parts at once as the link carries (3 to 10), so a click does
+  not wait behind parts queued in the SSH tunnel. Strip tables are version 4, without the colours.
+- The Overview dynamic spectrum shows every native channel and is drawn in the browser from
+  the same strips as Visibilities. The server no longer renders an image for each open page.
+  Periods over 24 hours, or older than the native cache, still show the 8-channel average.
+- A page opened at `localhost` or `127.0.0.1` downloads waterfall strips under both names, up
+  to ten at a time instead of four, over the same SSH tunnel. Users change nothing.
+- The page asks for several waterfall strips in one request (`/api/science/array/strip-group`)
+  and keeps the strips it received in the browser. A later visit downloads only new ones.
+- Spectra on the Visibilities and SNAPs pages come in steps of 0.01 dB (phase 0.1 deg), with
+  every channel, and only for the quantity shown: 0.35 MB instead of 5.8 MB for 84 crosses.
+  The API still sends full numbers by default.
+- The web process computes the SNAP checks, the board figure, the rolling Search views and the
+  opening spectra as new data arrives. Before, the first visitor waited 1 to 6 s for each.
+  `CASM_MONITOR_READY_REPLIES=0` turns this off and replaces `CASM_MONITOR_SNAP_PREWARM=0`.
+- Pages show plots as lossless WebP: the same pixels in about 40% of the bytes. Downloads and
+  scripts still get the PNG file.
+- A first visit downloads only the page it opens (about 0.1 MB of scripts and styles instead of
+  0.34 MB) and asks for its first data at the same time. The other pages follow in the
+  background, so changing tabs stays immediate.
+- Visibilities downloads the waterfalls of the first board while the page shows spectra, and in
+  Dynamic spectrum the boards further down once the ones on screen have arrived.
+- Waterfalls redraw at most four times per second while strips arrive, and axis ticks reuse one
+  time formatter. A board whose strips the browser kept is drawn in about three quarters of the time.
+- The Calibration page no longer waits 11 s after a restart: its defaults are computed before a
+  visit, and visitors who come together share one read of the weights file.
+- `/api/calibration` and `/api/calibration/builds/{tag}` list jobs without their results, which
+  the page never used: 3 kB instead of 515 kB. The results stay in `actions`.
+- Waterfall strips are compressed by runs only: the same data in 7 to 9% fewer bytes (amplitude and
+  phase), at half the server time.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed
 
+- With `snap.provisional_map` set, stations, polarizations and positions come from the array
+  layout (`snap.layout_csv`) when that is dated on or after the rebuild. The map named the
+  inputs of a plank in ADC order, which put 72 of them on a neighbouring antenna. Fringe-stopping
+  and baseline lengths work again for every input with a position.
+- The rows C00 and S19 have their place in station order. Before, every station outside the
+  N rows counted as row 0.
+- History, All pairs: a whole 12-input board (78 pairs) is drawn. The server refused more than 66.
+- A busy SSH tunnel no longer makes the page drop its second loopback name: the check waits 15 s
+  for the reply instead of 1.5 s.
 - The store size on the status strip is estimated from the newest shards of each stream. Before,
   the collector walked every file of the store, hit its 120 s limit and stored no size.
 

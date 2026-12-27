@@ -98,7 +98,7 @@ def night_without_18(monkeypatch, settings, store, shard_writer):
 def table(client, mode='cross', inputs='2,8,18', **extra):
     r = client.get('/api/science/array/strips', params=dict(inputs=inputs, mode=mode, reference_input=8, **extra))
     assert r.status_code == 200, r.text
-    return r.json()
+    return strips.full_axis(r.json())
 
 
 def independent(z, times, window):

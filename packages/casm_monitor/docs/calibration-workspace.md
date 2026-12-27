@@ -448,7 +448,8 @@ admission before directory creation and immutable subtraction comparisons.
 on the served page, checks mobile layout and delayed-response handling, and
 intercepts every non-GET API call. It submits no live calibration jobs.
 
-- `GET /api/calibration[?date=YYYY-MM-DD]`: defaults and saved candidates.
+- `GET /api/calibration[?date=YYYY-MM-DD]`: defaults, saved candidates and the
+  latest 60 jobs without their results (`actions` of a build holds those).
 - `GET /api/calibration/coverage?source_start=...&source_end=...`: read-only file
   preflight. Optional `night_start` and `night_end` request a night check. Returns
   `available`, named `windows` with timestamped `issues`, and `checked_at`.
@@ -466,7 +467,8 @@ intercepts every non-GET API call. It submits no live calibration jobs.
   explicitly opts in to the family's night data. The request saves the checked
   coverage; later checks still use current files.
 - `POST /api/calibration/import-reference`: diagnostic-only ledger reference.
-- `GET /api/calibration/builds/{tag}`: recipe, jobs, results and artifact catalog.
+- `GET /api/calibration/builds/{tag}`: recipe, jobs without results, `actions`
+  with results, and artifact catalog.
 - `POST /api/calibration/builds/{tag}/actions`: inspect, phase (legacy), transit,
   history or grid. `transit.compare_amplitudes=true` adds all available saved
   amplitude profiles on one matched five-hour transit; outputs include dynamic

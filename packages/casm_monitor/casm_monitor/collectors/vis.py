@@ -291,7 +291,7 @@ def input_corr(layout_path: str | os.PathLike[str] | None = None) -> dict[int, i
     return {int(row["packet_idx"]): int(rowmap.layout_corr_input(row)) for row in layout if _cached(row)}
 
 
-def input_table(layout_path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]:
+def input_table(layout_path: str | os.PathLike[str] | None = None, settings: Any = None) -> list[dict[str, Any]]:
     """One row per input :func:`rowmap.carried`, including layout-recorded
     SNAP/slot/ADC wiring and its visibility-file input (``corr_input``,
     ``None`` when the correlator drops it).
@@ -300,10 +300,13 @@ def input_table(layout_path: str | os.PathLike[str] | None = None) -> list[dict[
     provisional id as ``antenna`` with ``provisional: true``, ``pol`` and
     ``map_source`` from the layout, and ``label`` and ``station`` such as
     ``N21E2 P2 · A ADC 3`` (the layout's ``input_label``, else row and col,
-    then slot and ADC) or ``J ADC 0`` for an input with no antenna: the id is
-    never an antenna number.
+    then slot and ADC) or ``J ADC 0`` for an input with no antenna, and
+    ``element`` (``N21E2``) or ``None``: the id is
+    never an antenna number. Its element, pol and position are those of the
+    array layout where that describes the current array
+    (:func:`rowmap.read_inputs`; ``settings`` outside the web process).
     """
-    layout = rowmap.read_layout(layout_path)
+    layout = rowmap.read_inputs(layout_path, settings)
     out = []
     for row in layout:
         if not rowmap.carried(row):
@@ -336,7 +339,7 @@ def input_table(layout_path: str | os.PathLike[str] | None = None) -> list[dict[
             # uniquely and keeps its slot and ADC.
             named = (row.get("input_label") or "").strip() or label
             name = f"{f'{named} · ' if named else ''}{item['slot'] or '?'} ADC {item['adc']}"
-            item.update(provisional=True, plank=(row.get("plank") or "").strip() or None,
+            item.update(provisional=True, element=label, plank=(row.get("plank") or "").strip() or None,
                         pol=(row.get("pol") or "").strip() or None,
                         map_source=(row.get("map_source") or "").strip() or None,
                         label=name, station=name)
@@ -735,7 +738,7 @@ class VisCollector(Collector):
         ordered = sorted(int(i) for i in inputs)
         layout = rowmap.array_layout(self.settings)
         corr = input_corr(layout)
-        names = {r["packet_idx"]: r for r in input_table(layout)}
+        names = {r["packet_idx"]: r for r in input_table(layout, self.settings)}
         file_inputs = [corr[p] if p in corr else rowmap.corr_input(p) for p in ordered]
         if None in file_inputs:
             raise ValueError(f"input(s) {[p for p, c in zip(ordered, file_inputs) if c is None]} are not correlated")
@@ -894,7 +897,7 @@ class VisCollector(Collector):
         earlier metadata."""
         layout = rowmap.array_layout(self.settings)
         try:
-            names = {r["packet_idx"]: r for r in input_table(layout)}
+            names = {r["packet_idx"]: r for r in input_table(layout, self.settings)}
             corr = input_corr(layout)
         except OSError:
             return {}

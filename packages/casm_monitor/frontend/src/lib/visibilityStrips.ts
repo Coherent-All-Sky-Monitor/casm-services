@@ -1,16 +1,31 @@
+import stripColours from './stripColours.json';
 import {movieFloats} from './movieFloats';
+import type {LinkFlow} from './linkFlow';
 import type {NightTemplate} from '../components/vis/nightTemplate';
 import type {DelayFit} from '../components/vis/delayModel';
 
 /** Page waterfall strips: fixed display codes from `/api/science/array/strip`.
  * Pure functions and caches; the React hook lives in useStripWaterfalls. */
-export const TABLE_VERSION=3;
+export const TABLE_VERSION=4;
+/** A table as the page uses it: with the colours, which the page carries itself
+ * (stripColours.json, written by scripts/make_strip_fixtures.py), and the
+ * frequency of every channel, sent as first, step and count (`freq_axis`). */
+export function fullTable(m:any):StripManifest{
+  const {freq_axis,...table}=m;
+  if(freq_axis){const [first,step,count]=freq_axis;table.freq_mhz=Array.from({length:count},(_,k)=>first+k*step);}
+  return {...table,palettes:PALETTES,scales:stripColours.scales};
+}
+const PALETTES:Record<string,number[][]>=Object.fromEntries(Object.entries(stripColours.palettes).map(([name,hex])=>
+  [name,Array.from({length:hex.length/6},(_,i)=>[0,2,4].map(k=>parseInt(hex.slice(6*i+k,6*i+k+2),16)))]));
 /** Strip formats this page decodes: 3 compact codes, coarse steps (default);
- * 2 compact codes, fine steps; 1 float32 values. Steps come in each strip header. */
-export const STRIP_FORMATS=[1,2,3];
-/** Format 1 phase bins (uint16) and format 2 halved bins (uint8): no data. */
+ * 2 compact codes, fine steps; 1 float32 values; 4 sketches (coarser steps,
+ * sampled integrations). Steps come in each strip header. */
+export const STRIP_FORMATS=[1,2,3,4];
+/** Format 1 phase bins (uint16): no data. */
 export const PHASE_MISSING=0xffff;
-export const PHASE_MISSING8=0xff;
+/** One byte phase codes (formats 2 to 4) have this many levels unless the
+ * header says otherwise; the code after the last level is no data. */
+export const PHASE_LEVELS=255;
 /** Not-yet-loaded integrations; distinct from the dark missing-data colour. */
 export const LOADING_RGB=[206,211,218];
 
@@ -24,18 +39,22 @@ export type StripChunk={first:number;count:number;url:string;v:string;source:str
 export type StripManifest={version:number;id:string;inputs:number[];pairs:[number,number][];mode:string;reference_input:number|null;reference:string;
   times:number[];first:number;end:number;window_start:number;hours:number;integration_s:number;freq_mhz:number[];channel_width_mhz:number;
   chunks:StripChunk[];strip_rows:number;palettes:Record<string,number[][]>;scales:Record<string,string>;missing_rgb:number[];
-  format:number;codes:{phase_missing:number;phase_missing8:number};night?:NightTemplate;delay?:DelayFit};
+  format:number;codes:{phase_missing:number;phase_missing8:number};night?:NightTemplate;delay?:DelayFit;
+  /** Strips of every `step`-th integration, one per 32-integration bucket, drawn until the full strips arrive. */
+  sketch?:{step:number;times:number[];chunks:StripChunk[]};
+  /** This table lists sketch strips (sketchTable). */
+  sampled?:boolean};
 /** Decoded value of every uint16 code of one (factor, signedness, step), as float32. */
-export type CodeTable={values:Float32Array;bits:Uint32Array};
-/** Formats 2 and 3: amplitude, power, real and imaginary strips hold uint16 log codes
- * (`codes`, decoded per pair through `tables`); phase strips hold halved colour
- * bins (`bins8`, drawn as bin 2*code+1: zero phase stays exact). Format 1: float32 values (`floats`, `bits` viewing the same
+export type CodeTable={values:Float32Array;bits:Uint32Array;factor:number;signed:boolean;step:number;origin:number};
+/** Formats 2 to 4: amplitude, power, real and imaginary strips hold uint16 log codes
+ * (`codes`, decoded per pair through `tables`); phase strips hold one byte codes
+ * (`bins8`) of `levels` levels (phaseBin: zero phase stays exact). Format 1: float32 values (`floats`, `bits` viewing the same
  * words) and phase bins as two byte lanes, most significant first (`lanes`).
  * `finite`: cells with a finite visibility per pair and row [pair*count + row],
  * from the header; `source` is the table chunk's. */
 export type Strip={url:string;v:string;source?:string;encoding:StripEncoding;code:'f32'|'bin16'|'log16'|'bin8';times:number[];targets:number[];
   pairs:number;channels:number;count:number;cells:number;finite:Uint16Array;lanes?:Uint8Array;floats?:Float32Array;bits?:Uint32Array;
-  codes?:Uint16Array;tables?:CodeTable[];bins8?:Uint8Array;bytes:number;wire?:number};
+  codes?:Uint16Array;tables?:CodeTable[];bins8?:Uint8Array;levels?:number;bytes:number;wire?:number};
 /** One pair's hover values [time][channel], float32 as the tile's hover companion. */
 export type HoverStrip={times:number[];channels:number;values:Float32Array};
 
@@ -63,14 +82,13 @@ export function codeTable(factor:number,signed:boolean,step:number,origin:number
       const negative=signed&&c>=0x8000,m=signed?c&0x7fff:c;
       values[c]=c===0||m<2&&negative?NaN:m===1?0:(negative?-1:1)*10**((origin+(m-2)*step)/factor);
     }
-    t={values,bits:new Uint32Array(values.buffer)};tables.set(key,t);
+    t={values,bits:new Uint32Array(values.buffer),factor,signed,step,origin};tables.set(key,t);
   }
   return t;
 }
 
-/** Undo the server's channel residuals in place: layout [pair][channel][time]. */
-function undoChannelResiduals(out:Uint16Array|Uint8Array,pairs:number,channels:number,count:number,zigzag:boolean){
-  const mask=zigzag?0xffff:0xff;
+/** Undo the server's channel residuals (modulo `mask` + 1) in place: layout [pair][channel][time]. */
+function undoChannelResiduals(out:Uint16Array|Uint8Array,pairs:number,channels:number,count:number,zigzag:boolean,mask:number){
   for(let p=0;p<pairs;p++){
     const base=p*channels*count;
     for(let ch=0;ch<channels;ch++){
@@ -106,6 +124,8 @@ export function decodeStrip(buffer:ArrayBuffer,m:StripManifest,k:number,encoding
     ||phase&&h.bins!==m.palettes.twilight_shifted?.length||format>=2&&h.predictor!=='channel'
     ||code==='log16'&&(!Array.isArray(h.steps)||h.steps.length!==pairs||!(h.db_factor>0)||typeof h.signed!=='boolean'||!Number.isFinite(h.origin_db))
     ||buffer.byteLength-offset!==cells*width)throw new Error('Waterfall strip does not match this snapshot');
+  const levels=h.levels??PHASE_LEVELS;
+  if(code==='bin8'&&levels!==PHASE_LEVELS&&levels!==63)throw new Error('Waterfall strip does not match this snapshot');
   const finite=finiteCounts(h.finite,pairs,count,channels);
   if(!finite)throw new Error('Waterfall strip does not match this snapshot');
   const strip:Strip={url,v:ref.v,source:ref.source,encoding,code,times:h.times,targets:m.pairs.map(p=>p[0]),pairs,channels,count,cells,finite,
@@ -118,10 +138,10 @@ export function decodeStrip(buffer:ArrayBuffer,m:StripManifest,k:number,encoding
   }else if(code==='log16'){
     const L=new Uint8Array(buffer,offset,2*cells),codes=new Uint16Array(cells);
     for(let i=0;i<cells;i++)codes[i]=(L[i]<<8)|L[cells+i];
-    undoChannelResiduals(codes,pairs,channels,count,true);
+    undoChannelResiduals(codes,pairs,channels,count,true,0xffff);
     strip.codes=codes;strip.tables=(h.steps as number[]).map(step=>codeTable(h.db_factor,h.signed,step,h.origin_db));
   }else if(code==='bin8'){
-    const bins=new Uint8Array(buffer.slice(offset));undoChannelResiduals(bins,pairs,channels,count,false);strip.bins8=bins;
+    const bins=new Uint8Array(buffer.slice(offset));undoChannelResiduals(bins,pairs,channels,count,false,levels);strip.bins8=bins;strip.levels=levels;
   }else strip.lanes=new Uint8Array(buffer,offset,cells*width);
   return strip;
 }
@@ -129,14 +149,22 @@ export function decodeStrip(buffer:ArrayBuffer,m:StripManifest,k:number,encoding
 /** Hover view of a scale kind: the tile hover companion's quantity. */
 export const hoverView=(kind:ScaleKind,quantity:string)=>kind==='signed'?quantity:kind;
 
+/** What a hover read needs of a strip. */
+export type HoverSource=Pick<Strip,'url'|'v'|'times'|'count'|'channels'>;
+/** A table's strip and pair for hover values, whether or not the strip has arrived. */
+export function hoverSource(m:StripManifest,k:number,encoding:StripEncoding,antenna:number):{strip:HoverSource;pair:number}|undefined{
+  const c=m.chunks[k],pair=m.pairs.findIndex(p=>p[0]===antenna);
+  return c&&pair>=0?{strip:{url:`${c.url}&encoding=${encoding}`,v:c.v,times:m.times.slice(c.first,c.first+c.count),count:c.count,channels:m.freq_mhz.length},pair}:undefined;
+}
+
 /** Address of one pair's hover values for the rows of a strip. */
-export function hoverUrl(strip:Strip,pair:number,view:string){
+export function hoverUrl(strip:HoverSource,pair:number,view:string){
   const u=new URL(strip.url,'http://strip');
   u.searchParams.set('encoding','hover');u.searchParams.set('view',view);u.searchParams.set('pair',String(pair));
   return u.pathname+u.search;
 }
 
-export function decodeHover(buffer:ArrayBuffer,strip:Strip,pair:number,view:string):HoverStrip{
+export function decodeHover(buffer:ArrayBuffer,strip:HoverSource,pair:number,view:string):HoverStrip{
   const {h,offset}=header(buffer);
   if(h.version!==2||h.v!==strip.v||h.encoding!=='hover'||h.pair!==pair||h.view!==view||h.code!=='f32'||h.layout!=='time,channel'
     ||!same(h.shape,[strip.count,strip.channels])||!same(h.times,strip.times)
@@ -269,8 +297,10 @@ export function colourWords(palette:number[][],missing:number[]):Uint32Array{
   return new Uint32Array(rgba.buffer);
 }
 
-/** Column sources of one antenna: strip and pair per manifest chunk, or none while loading. */
-export type Source={strip:Strip;pair:number}|undefined;
+/** Column sources of one antenna: strip and pair per manifest chunk, or none
+ * while loading. `rows`: the strip row drawn for each integration of the chunk
+ * (a sketch); without it they are the strip's own. */
+export type Source={strip:Strip;pair:number;rows?:Int32Array}|undefined;
 /** Columns map to manifest rows (first + window sample); spans[2k], spans[2k+1]
  * bound the columns of chunk k. Manifests of other antenna sets with the same
  * saved times share the signature, so their pixels line up. */
@@ -312,12 +342,13 @@ export const LUT_LIMIT=256;
 const luts=new Map<string,Uint16Array>(),tableIds=new Map<CodeTable,number>();
 export const lutCount=()=>luts.size;
 
-/** Colour bins exactly as science_array.colour_indices, for columns [c0, c1).
- * Returns palette indices (n = missing, n+1 = loading), channel-major rows. */
-export function colourBins(r:Raster,m:StripManifest,sources:Source[],kind:ScaleKind,[lo,hi]:[number,number],n:number,c0:number,c1:number):Uint16Array{
-  const C=m.freq_mhz.length,w=c1-c0,out=new Uint16Array(w*C);
+/** Colour bin (of `n`) a one byte phase code is drawn as; `n` for no data. */
+export const phaseBin=(code:number,levels:number,n:number)=>code===levels?n:Math.floor((2*code+1)*n/(2*levels));
+
+/** Colour bin (of `n`) of a value exactly as science_array.colour_indices; `n` for no data. */
+export function valueBin(kind:ScaleKind,[lo,hi]:[number,number],n:number){
   const llo=Math.log10(lo),lhi=Math.log10(hi),span=kind==='amp'?lhi-llo:hi-lo;
-  const bin=(v:number)=>{
+  return (v:number)=>{
     if(!Number.isFinite(v))return n;
     let x:number;
     // Float64 arithmetic on the float32 value, in the tile's order of operations.
@@ -327,29 +358,44 @@ export function colourBins(r:Raster,m:StripManifest,sources:Source[],kind:ScaleK
     // fmax(x, 0) maps NaN to 0, then fmin(x, 1); truncate; top value in the top bin.
     x=x>0?x:0;x=x<1?x:1;const b=(x*n)|0;return b<n?b:n-1;
   };
-  // Code strips: one bin per code value, computed once per code table and scale.
-  const binsOf=(t:CodeTable)=>{
-    let id=tableIds.get(t);if(id===undefined){id=tableIds.size;tableIds.set(t,id);}
-    const key=`${id}|${kind}|${lo}|${hi}|${n}`;let b=luts.get(key);
-    if(b){luts.delete(key);luts.set(key,b);return b;}
-    b=new Uint16Array(65536);for(let c=0;c<65536;c++)b[c]=bin(t.values[c]);
-    luts.set(key,b);while(luts.size>LUT_LIMIT)luts.delete(luts.keys().next().value!);
-    return b;
-  };
+}
+/** The bin of every code of a code table, computed once per table and scale. */
+export function codeBins(t:CodeTable,kind:ScaleKind,limits:[number,number],n:number):Uint16Array{
+  let id=tableIds.get(t);if(id===undefined){id=tableIds.size;tableIds.set(t,id);}
+  const key=`${id}|${kind}|${limits[0]}|${limits[1]}|${n}`;let b=luts.get(key);
+  if(b){luts.delete(key);luts.set(key,b);return b;}
+  const bin=valueBin(kind,limits,n);
+  b=new Uint16Array(65536);for(let c=0;c<65536;c++)b[c]=bin(t.values[c]);
+  luts.set(key,b);while(luts.size>LUT_LIMIT)luts.delete(luts.keys().next().value!);
+  return b;
+}
+/** The bin of every one byte phase code. */
+export const phaseBins=(levels:number,n:number)=>Uint16Array.from({length:levels+1},(_,code)=>phaseBin(code,levels,n));
+
+/** Colour bins exactly as science_array.colour_indices, for columns [c0, c1).
+ * Returns palette indices (n = missing, n+1 = loading), channel-major rows. */
+export function colourBins(r:Raster,m:StripManifest,sources:Source[],kind:ScaleKind,[lo,hi]:[number,number],n:number,c0:number,c1:number):Uint16Array{
+  const C=m.freq_mhz.length,w=c1-c0,out=new Uint16Array(w*C),bin=valueBin(kind,[lo,hi],n);
+  let phases:Uint16Array|undefined,levels=0;
   for(let c=c0;c<c1;c++){
     const j=c-c0,sample=r.columns[c];
     if(sample<0){for(let ch=0;ch<C;ch++)out[ch*w+j]=n;continue;}
     const row=r.first+sample,k=r.chunkOf[row],src=sources[k];
     if(!src){for(let ch=0;ch<C;ch++)out[ch*w+j]=n+1;continue;}
-    const s=src.strip,T=s.count,N=s.cells,base=src.pair*C*T+(row-m.chunks[k].first);
+    const at=row-m.chunks[k].first,s=src.strip,T=s.count,N=s.cells,base=src.pair*C*T+(src.rows?src.rows[at]:at);
     if(kind==='phase'){
-      if(s.bins8){const B=s.bins8;for(let ch=0;ch<C;ch++){const code=B[base+ch*T];out[ch*w+j]=code===PHASE_MISSING8?n:2*code+1;}continue;}
+      if(s.bins8){
+        const B=s.bins8;
+        if(!phases||levels!==s.levels){levels=s.levels!;phases=phaseBins(levels,n);}
+        for(let ch=0;ch<C;ch++)out[ch*w+j]=phases[B[base+ch*T]];
+        continue;
+      }
       const L=s.lanes!;
       for(let ch=0;ch<C;ch++){const i=base+ch*T,code=(L[i]<<8)|L[N+i];out[ch*w+j]=code===PHASE_MISSING?n:code;}
       continue;
     }
     if(s.codes){
-      const codes=s.codes,lut=binsOf(s.tables![src.pair]);
+      const codes=s.codes,lut=codeBins(s.tables![src.pair],kind,[lo,hi],n);
       for(let ch=0;ch<C;ch++)out[ch*w+j]=lut[codes[base+ch*T]];
       continue;
     }
@@ -437,6 +483,32 @@ export function coverage(m:StripManifest,encoding:StripEncoding,selected:number[
   return {sources,missing};
 }
 
+type Sketch={table:StripManifest;chunkOf:Int32Array;rows:Int32Array[]};
+const sketches=new WeakMap<StripManifest,Sketch>();
+/** A table's sketch strips as a table of their own, with the sketch strip of
+ * each full strip (`chunkOf`) and the sketch row nearest in time to each of its
+ * integrations (`rows`). Undefined for a table without one. */
+export function sketchOf(m:StripManifest):Sketch|undefined{
+  if(!m.sketch?.chunks.length)return undefined;
+  let s=sketches.get(m);
+  if(!s){
+    const {times,chunks}=m.sketch,chunkOf=new Int32Array(m.chunks.length),rows:Int32Array[]=[];
+    let p=0;
+    m.chunks.forEach((c,k)=>{
+      // Both lists are in time order, and a full strip lies in one bucket.
+      while(p+1<chunks.length&&times[chunks[p+1].first]<=m.times[c.first])p++;
+      const own=chunks[p];chunkOf[k]=p;
+      rows.push(Int32Array.from({length:c.count},(_,j)=>{
+        const t=m.times[c.first+j];let best=0;
+        for(let i=1;i<own.count;i++)if(Math.abs(times[own.first+i]-t)<Math.abs(times[own.first+best]-t))best=i;
+        return best;
+      }));
+    });
+    s={table:{...m,id:`${m.id}|sketch`,times,chunks,first:0,sketch:undefined,sampled:true},chunkOf,rows};sketches.set(m,s);
+  }
+  return s;
+}
+
 /** Window segments of one antenna, from its column sources. */
 export function segmentsOf(m:StripManifest,sources:Source[]):Segment[]{
   const out:Segment[]=[];
@@ -454,12 +526,21 @@ export type Activity={busy:()=>boolean;last:()=>number};
 /** Waits before a failed strip is tried again (ms); the last one repeats. */
 export const STRIP_RETRY_MS=[5_000,15_000,30_000,60_000];
 
-/** Where strips download (extra tunnels): '' is the page's own origin. `of`
- * picks a URL's origin; `limit` is an extra origin's foreground concurrency and
+/** Joined downloads: one request for several strips. `size` is how many strips
+ * the request that starts with `url` may hold, `same` whether two strips can
+ * share one (0 and false until joining works in this browser). `load` hands
+ * each strip to `arrived` as it comes and settles when the request ends; the
+ * strips it did not bring are asked for one by one. */
+export type StripGroups={size:(url:string)=>number;same:(a:string,b:string)=>boolean;
+  load:(urls:string[],signal:AbortSignal,background:boolean,origin:string,arrived:(url:string,strip:Strip)=>void)=>Promise<void>};
+
+/** Where strips download (the page's other loopback name, extra tunnels): '' is
+ * the page's own origin. `of` picks a URL's origin, `live` lists the extra ones
+ * (a joined request takes the one with the most free connections); `limit` is an extra origin's foreground concurrency and
  * `total` the foreground concurrency over all origins; `fault` records a failed
  * download on an extra origin and returns true when the strip should be tried
  * on the page's origin at once; `ok` records a success there. */
-export type StripOrigins={of:(url:string)=>string;limit:(origin:string)=>number;total:number;fault:(origin:string,error:Error)=>boolean;ok:(origin:string)=>void};
+export type StripOrigins={of:(url:string)=>string;live?:()=>string[];limit:(origin:string)=>number;total:number;fault:(origin:string,error:Error)=>boolean;ok:(origin:string)=>void};
 
 /** Concurrency-limited strip downloads: foreground first, then at most one
  * background prefetch. A hidden tab starts no download; requests already
@@ -473,30 +554,40 @@ export type StripOrigins={of:(url:string)=>string;limit:(origin:string)=>number;
  * foreground limit (`concurrency` for the page's origin) in the same priority
  * order, under one total; the background connection, pacing and byte cap stay
  * global. A strip whose extra origin fails goes back to the page's origin at
- * once when `origins.fault` says so. */
+ * once when `origins.fault` says so. With `groups`, neighbours in the order that
+ * can share a request do; concurrency then counts requests, not strips. `flow`
+ * lowers the total to what the link carries (LinkFlow). */
+type StripRequest={controller:AbortController;background:boolean;origin:string;urls:Set<string>;at:number;wire:number};
 export class StripLoader {
-  private pending=new Map<string,{controller:AbortController;background:boolean;origin:string}>();
-  private foreground:string[]=[];private background:string[]=[];
+  /** Every strip on its way and the request that brings it. */
+  private pending=new Map<string,StripRequest>();
+  private foreground:string[]=[];private background:string[]=[];private quietFrom=Infinity;
   /** Failures: attempts so far and the earliest retry (ms clock; Infinity: none). */
   private failed=new Map<string,{error:Error;attempts:number;at:number}>();
   /** Strips sent back to the page's origin after a fault elsewhere; at most the wanted strips. */
   private home=new Set<string>();
+  /** Strips a joined request did not bring: asked for by themselves. */
+  private alone=new Set<string>();
   private busy=false;private stopped=false;private lastForeground=-Infinity;private reads=0;private cap=Infinity;
   private spent:{at:number;bytes:number}[]=[];private wake:number|null=null;
   constructor(private cache:StripCache,private load:(url:string,signal:AbortSignal,background:boolean,origin:string)=>Promise<Strip>,private changed:(url:string)=>void,
-    private options:{concurrency:number;prefetch:boolean;hidden:()=>boolean;estimate:(url:string)=>number;keep:()=>Set<string>;
-      pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins}){}
+    private options:{concurrency:number;quiet?:number;prefetch:boolean;paused:()=>boolean;unseen?:()=>boolean;elsewhere?:()=>boolean;estimate:(url:string)=>number;keep:()=>Set<string>;
+      flow?:LinkFlow;pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins;groups?:StripGroups}){}
   private now(){return this.options.pacing?.now?.()??Date.now();}
   private originOf(url:string){return this.home.has(url)?'':this.options.origins?.of(url)??'';}
   private limit(origin:string){return origin?this.options.origins?.limit(origin)??0:this.options.concurrency;}
   /** Ordered foreground and background wants. Requests no longer wanted are
-   * cancelled, or with `abort` false left to complete into the cache. */
-  plan(foreground:string[],background:string[],abort=true){
-    this.foreground=foreground;this.background=background;
+   * cancelled, or with `abort` false left to complete into the cache. From
+   * `quietFrom` on the foreground is for views not open yet: it starts only while
+   * the page reads nothing else, and at most `quiet` requests run then, so
+   * little is queued ahead of the reply to the next click. On another page
+   * (`elsewhere`) they run one at a time and wait for every read of that page. */
+  plan(foreground:string[],background:string[],abort=true,quietFrom=Infinity){
+    this.foreground=foreground;this.background=background;this.quietFrom=quietFrom;
     const wanted=new Set([...foreground,...background]);
-    if(abort)for(const [url,p] of this.pending)if(!wanted.has(url))p.controller.abort();
+    if(abort)for(const p of this.requests)if(![...p.urls].some(u=>wanted.has(u)))p.controller.abort();
     for(const url of this.failed.keys())if(!wanted.has(url))this.failed.delete(url);
-    for(const url of this.home)if(!wanted.has(url))this.home.delete(url);
+    for(const set of [this.home,this.alone])for(const url of set)if(!wanted.has(url))set.delete(url);
     for(const url of foreground){const p=this.pending.get(url);if(p)p.background=false;}
     this.pump();
   }
@@ -504,11 +595,12 @@ export class StripLoader {
    * again where `origins.of` now sends them. */
   leave(origin:string){
     if(!origin)return;
-    for(const [url,p] of this.pending)if(p.origin===origin){p.controller.abort();this.pending.delete(url);}
+    for(const p of this.requests)if(p.origin===origin){p.controller.abort();for(const url of p.urls)this.pending.delete(url);}
     this.pump();this.changed('');
   }
-  /** Running requests per origin (tests). */
-  activeOn(origin:string){return [...this.pending.values()].filter(p=>p.origin===origin).length;}
+  private get requests(){return [...new Set(this.pending.values())];}
+  /** Running requests per origin. */
+  activeOn(origin:string){return this.requests.filter(p=>p.origin===origin).length;}
   /** Most foreground strips at once over all origins (All pairs: MATRIX_CONCURRENCY);
    * running ones over a lowered cap complete. */
   setCap(cap:number){if(cap!==this.cap){this.cap=cap;this.pump();}}
@@ -528,10 +620,10 @@ export class StripLoader {
     this.pump();
   }
   stop(){this.stopped=true;for(const p of this.pending.values())p.controller.abort();this.pending.clear();}
-  get active(){return this.pending.size;}
+  get active(){return this.requests.length;}
   /** Background strips and tracked prefetch reads running now. */
-  get backgroundActive(){return [...this.pending.values()].filter(p=>p.background).length+this.reads;}
-  private get foregroundActive(){return [...this.pending.values()].filter(p=>!p.background).length;}
+  get backgroundActive(){return this.requests.filter(p=>p.background).length+this.reads;}
+  private get foregroundActive(){return this.requests.filter(p=>!p.background).length;}
   /** Prefetch wire bytes over the last minute. */
   get recentPrefetchBytes(){const since=this.now()-60_000;this.spent=this.spent.filter(e=>e.at>since);return this.spent.reduce((a,e)=>a+e.bytes,0);}
   /** Prefetch bytes read outside strips (tables, snapshot) count against the cap. */
@@ -541,25 +633,52 @@ export class StripLoader {
     this.reads++;
     return read.finally(()=>{this.reads--;if(!this.stopped){this.changed('');this.pump();}});
   }
-  private start(url:string,background:boolean,origin:string){
-    const controller=new AbortController();this.pending.set(url,{controller,background,origin});
-    void this.load(url,controller.signal,background,origin).then(strip=>{
-      if(controller.signal.aborted)return;
+  private start(urls:string[],background:boolean,origin:string,quiet=background){
+    const controller=new AbortController(),request:StripRequest={controller,background,origin,urls:new Set(urls),at:this.now(),wire:0},{groups,flow}=this.options;
+    flow?.asked(request.at);
+    for(const url of urls)this.pending.set(url,request);
+    const release=(url:string)=>{request.urls.delete(url);if(this.pending.get(url)===request)this.pending.delete(url);};
+    const arrived=(url:string,strip:Strip)=>{
+      const wire=strip.wire??strip.bytes;
+      flow?.arrived(this.now(),wire,request.at,!request.wire);request.wire+=wire;
+      if(controller.signal.aborted||!request.urls.has(url))return;
       if(origin)this.options.origins?.ok(origin);
-      if(this.pending.get(url)?.background)this.spend(strip.wire??strip.bytes);
-      this.failed.delete(url);this.home.delete(url);this.cache.put(url,strip,this.options.keep());
-    }).catch(e=>{
-      if(controller.signal.aborted)return;
+      if(request.background)this.spend(wire);
+      this.failed.delete(url);this.home.delete(url);this.alone.delete(url);this.cache.put(url,strip,this.options.keep());
+      // No longer on its way: a new plan must not cut the reply that brought it.
+      release(url);this.changed(url);
+    };
+    const joined=groups&&this.joinable(urls[0]);
+    const read=joined?groups.load(urls,controller.signal,quiet,origin,arrived)
+      :this.load(urls[0],controller.signal,quiet,origin).then(strip=>arrived(urls[0],strip));
+    void read.then(()=>{if(request.urls.size)throw new Error('Waterfall strips missing from a joined reply');}).catch(e=>{
+      const missing=[...request.urls];
+      if(controller.signal.aborted||!missing.length)return;
       // A transport failure on an extra origin: the page's origin next, at once.
-      if(origin&&this.options.origins?.fault(origin,e as Error)){this.home.add(url);return;}
-      const error=e as Error,attempts=(this.failed.get(url)?.attempts??0)+1;
+      if(origin&&this.options.origins?.fault(origin,e as Error)){for(const u of missing){this.home.add(u);if(joined)this.alone.add(u);}return;}
+      if(joined){for(const u of missing)this.alone.add(u);return;}
+      const url=urls[0],error=e as Error,attempts=(this.failed.get(url)?.attempts??0)+1;
       const at=this.options.retryable?.(error)??true?this.now()+STRIP_RETRY_MS[Math.min(attempts,STRIP_RETRY_MS.length)-1]:Infinity;
       this.failed.set(url,{error,attempts,at});
     }).finally(()=>{
-        const own=this.pending.get(url);
-        if(own?.controller===controller){this.pending.delete(url);if(!own.background)this.lastForeground=this.now();}
-        if(!this.stopped){this.changed(url);this.pump();}
+        for(const url of [...request.urls])release(url);
+        flow?.ended(request.wire,this.requests.length);
+        if(!request.background)this.lastForeground=this.now();
+        if(!this.stopped){this.changed(urls[0]);this.pump();}
       });
+  }
+  private joinable(url:string){return !!this.options.groups?.size(url)&&!this.alone.has(url);}
+  /** The strips to ask for with `list[from]`: the next open ones that can share its request. */
+  private group(list:string[],from:number,now:number,to=list.length){
+    const first=list[from],out=[first],groups=this.options.groups;
+    if(!groups||!this.joinable(first))return out;
+    const size=groups.size(first);
+    for(let i=from+1;i<Math.min(to,list.length)&&out.length<size;i++){
+      const url=list[i];if(!this.open(url,now))continue;
+      if(!this.joinable(url)||!groups.same(first,url))break;
+      out.push(url);
+    }
+    return out;
   }
   /** Pump and notify again at `at` (ms clock), once. */
   private later(at:number){
@@ -577,11 +696,12 @@ export class StripLoader {
   private prefetchAt(now:number){
     const foregroundWork=this.busy||this.foregroundActive>0||this.foreground.some(u=>this.open(u,now))||!!this.options.activity?.busy();
     if(foregroundWork)this.lastForeground=now;
-    if(foregroundWork||this.options.hidden()||!this.options.prefetch||this.backgroundActive>=1)return Infinity;
+    if(foregroundWork||this.options.paused()||!this.options.prefetch||this.backgroundActive>=1)return Infinity;
     const pacing=this.options.pacing;
     if(!pacing)return now;
     const last=Math.max(this.lastForeground,this.options.activity?.last()??-Infinity);
-    if(now-last<pacing.idleMs)return last+pacing.idleMs;
+    // Nobody can click in a tab that is not seen.
+    if(now-last<pacing.idleMs&&!this.options.unseen?.())return last+pacing.idleMs;
     if(this.recentPrefetchBytes>=pacing.bytesPerMinute)return this.spent[0].at+60_000;
     return now;
   }
@@ -596,22 +716,20 @@ export class StripLoader {
   pump(){
     if(this.stopped)return;
     const now=this.now();
-    if(!this.options.hidden()){
-      if(!this.options.origins)for(const url of this.foreground){
-        if(this.foregroundActive>=Math.min(this.options.concurrency,this.cap))break;
-        if(this.open(url,now))this.start(url,false,'');
-      }else{
-        // Each origin takes the first open strips assigned to it, in priority order, up to the total.
-        const active=new Map<string,number>();
-        let total=0;
-        for(const p of this.pending.values())if(!p.background){active.set(p.origin,(active.get(p.origin)??0)+1);total++;}
-        for(const url of this.foreground){
-          if(total>=Math.min(this.options.origins.total,this.cap))break;
-          if(!this.open(url,now))continue;
-          const origin=this.originOf(url),n=active.get(origin)??0;
-          if(n>=this.limit(origin))continue;
-          active.set(origin,n+1);total++;this.start(url,false,origin);
-        }
+    if(!this.options.paused()){
+      // Each origin takes the first open strips assigned to it, in priority order, up to the total.
+      const {origins,concurrency,flow}=this.options,active=new Map<string,number>(),most=Math.min(origins?.total??concurrency,this.cap,flow?.limit()??Infinity);
+      const room=(origin:string)=>this.limit(origin)-(active.get(origin)??0);
+      let total=0;const elsewhere=!!this.options.elsewhere?.(),quietly=elsewhere?1:this.options.quiet??most;
+      for(const p of this.requests)if(!p.background){active.set(p.origin,(active.get(p.origin)??0)+1);total++;}
+      for(let i=0;i<this.foreground.length&&total<most;i++){
+        const url=this.foreground[i];
+        if(!this.open(url,now))continue;
+        const quiet=i>=this.quietFrom;
+        if(quiet&&(this.busy||total>=quietly||elsewhere&&this.options.activity?.busy()))break;
+        const origin=this.joinable(url)?['',...origins?.live?.()??[]].reduce((a,b)=>room(b)>room(a)?b:a):this.originOf(url);
+        if(room(origin)<=0)continue;
+        active.set(origin,(active.get(origin)??0)+1);total++;this.start(this.group(this.foreground,i,now,quiet?undefined:this.quietFrom),false,origin,quiet);
       }
     }
     // Next retry of a failure still wanted.
@@ -622,9 +740,11 @@ export class StripLoader {
     // Paused: no new prefetch starts; one already running completes.
     const at=this.prefetchAt(now);
     if(at>now){if(at<Infinity)this.later(at);return;}
-    const next=this.background.find(u=>this.open(u,now));
-    if(!next||this.cache.bytes+this.options.estimate(next)>this.cache.limit)return;
-    this.start(next,true,this.originOf(next));
+    const next=this.background.findIndex(u=>this.open(u,now));
+    if(next<0)return;
+    const urls=this.group(this.background,next,now);
+    while(urls.length&&this.cache.bytes+urls.reduce((n,u)=>n+this.options.estimate(u),0)>this.cache.limit)urls.pop();
+    if(urls.length)this.start(urls,true,this.joinable(urls[0])?'':this.originOf(urls[0]));
   }
 }
 

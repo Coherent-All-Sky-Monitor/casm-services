@@ -9,6 +9,7 @@ import {useDelayedBusy,usePreparedView} from '../components/RefreshState';
 import {SearchConfiguration} from '../components/SearchConfiguration';
 import {SearchOverview,SearchPlot,searchPanelTitles} from '../components/SearchPlot';
 import type {SearchPanel} from '../components/searchHoverModel';
+import {ROLLING_POLL_MS,rollingQuery} from '../lib/rollingSearch';
 
 const searchImages=(data:Json)=>[data.plot_url??`/api/t1/plot.png?${new URLSearchParams({t0:data.t0,t1:data.t1,time_tz:data.time_tz})}`];
 
@@ -31,7 +32,7 @@ export default function T1Page() {
   const [zone,setZone]=useTabState(selectionKey+'.zone',params.get('time_tz')==='UTC'?'UTC':LOCAL),[rolling,setRolling]=useTabState(selectionKey+'.rolling',!params.has('t0'));
   const [zoom,setZoom]=useState<{url:string;query:string;data:Json;panel?:SearchPanel['kind']}|null>(null);
   const requested=new URLSearchParams({t0:isoInput(window.t0),t1:isoInput(window.t1),time_tz:zone}).toString();
-  const {data:loaded,error:readError,busy:reading,refresh:load}=useCachedResource('/api/t1?'+requested,0,{maxAge:300000,debounce:150,keepPrevious:rolling});
+  const {data:loaded,error:readError,busy:reading,refresh:load}=useCachedResource('/api/t1?'+(rolling?rollingQuery(zone):requested),rolling?ROLLING_POLL_MS:0,{maxAge:rolling?ROLLING_POLL_MS:300000,debounce:150,keepPrevious:rolling});
   const {shown:data,preparing,error:imageError}=usePreparedView(loaded,searchImages);
   const busy=reading||preparing,updating=useDelayedBusy(busy),error=readError||imageError;
   const status=useCachedResource('/api/t1/status',30000,{allowStale:false,staleAfter:120000});

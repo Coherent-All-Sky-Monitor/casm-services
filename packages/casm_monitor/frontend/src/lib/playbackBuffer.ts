@@ -18,37 +18,6 @@ export class PlaybackCache<T> {
   }
 }
 
-/** Request slots shared by several loaders (the History boards): at most
- * `size` at once. A free slot goes to the waiting request with the lowest
- * priority value when the slot frees (a board on screen first), then the oldest. */
-export class SlotPool {
-  private active=0;private order=0;
-  private queue:{priority:()=>number;order:number;grant:()=>void}[]=[];
-  constructor(public readonly size:number){}
-  get running(){return this.active;}
-  get waiting(){return this.queue.length;}
-  /** Resolves with a release function once a slot is free; an abort while waiting rejects. */
-  acquire(priority:()=>number,signal?:AbortSignal):Promise<()=>void>{
-    return new Promise((resolve,reject)=>{
-      const cancel=()=>{const i=this.queue.indexOf(entry);if(i>=0)this.queue.splice(i,1);reject(signal?.reason??new DOMException('Cancelled','AbortError'));};
-      const entry={priority,order:this.order++,grant:()=>{
-        signal?.removeEventListener('abort',cancel);this.active++;
-        let done=false;resolve(()=>{if(done)return;done=true;this.active--;this.next();});
-      }};
-      if(signal?.aborted){reject(signal.reason??new DOMException('Cancelled','AbortError'));return;}
-      signal?.addEventListener('abort',cancel,{once:true});
-      this.queue.push(entry);this.next();
-    });
-  }
-  private next(){
-    while(this.active<this.size&&this.queue.length){
-      let best=0,rank=this.queue[0].priority();
-      for(let i=1;i<this.queue.length;i++){const r=this.queue[i].priority();if(r<rank){best=i;rank=r;}}
-      this.queue.splice(best,1)[0].grant();
-    }
-  }
-}
-
 /** HTTP status 0 means no response: network failure or a stalled transfer. */
 export class PlaybackRequestError extends Error {
   constructor(message:string,public status=0){super(message);this.name='PlaybackRequestError';}
@@ -76,8 +45,10 @@ export const HEADER_WAIT_MS=180000;
  * for `stallMs`: a slow link that keeps delivering never times out, a silent
  * one does. Before them, allow `headerMs`. The race also releases callers when
  * a transport ignores abort. */
-/** `wire` is the reply's Content-Length (compressed size), else the body size. */
-export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:number,fetcher:typeof fetch=fetch,headerMs=HEADER_WAIT_MS):Promise<{status:number;ok:boolean;bytes:ArrayBuffer;wire:number}>{
+/** `wire` is the reply's Content-Length (compressed size), else the body size.
+ * With `sink`, the body of a successful reply goes there part by part as it
+ * arrives, and `bytes` is empty. */
+export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:number,fetcher:typeof fetch=fetch,headerMs=HEADER_WAIT_MS,sink?:(part:Uint8Array)=>void):Promise<{status:number;ok:boolean;bytes:ArrayBuffer;wire:number}>{
   return new Promise((resolve,reject)=>{
     const controller=new AbortController();
     let settled=false,timer:ReturnType<typeof setTimeout>|undefined;
@@ -93,11 +64,12 @@ export function readWithStall(url:string,signal:AbortSignal|undefined,stallMs:nu
     (async()=>{
       const response=await fetcher(url,{signal:controller.signal});arm();
       const parts:Uint8Array[]=[];let size=0;
+      const take=(part:Uint8Array)=>{size+=part.byteLength;if(sink&&response.ok)sink(part);else parts.push(part);};
       if(response.body){
         const reader=response.body.getReader();
-        for(;;){const {done,value}=await reader.read();if(settled)return;if(done)break;parts.push(value);size+=value.byteLength;arm();}
-      }else{const whole=new Uint8Array(await response.arrayBuffer());parts.push(whole);size=whole.byteLength;}
-      const out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.byteLength;}
+        for(;;){const {done,value}=await reader.read();if(settled)return;if(done)break;take(value);arm();}
+      }else take(new Uint8Array(await response.arrayBuffer()));
+      const out=new Uint8Array(parts.reduce((n,p)=>n+p.byteLength,0));let offset=0;for(const p of parts){out.set(p,offset);offset+=p.byteLength;}
       finish(null,{status:response.status,ok:response.ok,bytes:out.buffer,wire:Number(response.headers?.get('content-length'))||size});
     })().catch(e=>finish(e instanceof TypeError?new PlaybackRequestError('Connection to the monitor was interrupted'):e));
   });

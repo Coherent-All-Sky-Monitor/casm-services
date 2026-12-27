@@ -1,8 +1,9 @@
 """Cross-origin strip reads through extra loopback tunnels.
 
 A page opened at ``http://127.0.0.1:<port>`` or ``http://localhost:<port>``
-(an SSH forward) may download waterfall strips through further local ports
-that forward to the same server over separate SSH connections. Only the routes
+(an SSH forward) may download waterfall strips under the other of the two names,
+for more connections in the same tunnel, and through further local ports that
+forward to the same server over separate SSH connections. Only the routes
 in ``PATHS`` take part: a GET with exactly one ``Origin`` header, a loopback
 origin, gets ``Access-Control-Allow-Origin`` set to that origin, and every
 reply of those routes gets ``Vary: Origin`` (added to any existing ``Vary``).
@@ -23,7 +24,7 @@ from starlette.datastructures import Headers, MutableHeaders
 # the same id as the page's own origin.
 INSTANCE_ID = secrets.token_hex(16)
 IDENTITY_PATH = '/api/instance'
-PATHS = frozenset({IDENTITY_PATH, '/api/science/array/strip'})
+PATHS = frozenset({IDENTITY_PATH, '/api/science/array/strip', '/api/science/array/strip-group'})
 LOOPBACK_ORIGIN = re.compile(r'http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}')
 
 

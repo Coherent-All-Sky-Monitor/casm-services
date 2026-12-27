@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -19,9 +20,13 @@ from pydantic import BaseModel
 
 from ..observation import cache_dir
 from ..collectors import rowmap
+from .pictures import PICTURES
 from .snaps import build_router as snap_router, _time_arg, db_to_linear, STREAM_FULL, STREAM_SUB, SUB_SPAN_S
 
 _LOCK = threading.Lock()
+# One acquisition reads the boards one after another within seconds of each
+# other; the board figure is prepared once, after the last of them.
+READS_SETTLED_S = 8
 
 
 class Selection(BaseModel):
@@ -38,18 +43,14 @@ def build_router(settings, reader):
     spectra = spectra_router(settings, reader)
     router.include_router(spectra)
     router.prepare_history = spectra.prepare_history
-    router.prewarm = spectra.prewarm
     # Keep the existing history contract as the single data-loading implementation.
     history = next(r.endpoint for r in snap_router(settings, reader).routes if r.path == '/api/snaps/history')
 
-    @router.get('/api/snap-workspace/board-overview')
-    def board_overview():
-        """Restyle the latest stored board spectra; never contact hardware."""
-        if settings.observation_cache_root is None:
-            raise HTTPException(403, 'Explicit isolated artifact root required')
-        from ..figures.snap_figures import render_kind
+    held = {}  # the prepared board figure, by identity, until a visitor asks for it
+
+    def board_view():
+        """The latest stored board spectra and the figure's identity and directory."""
         from ..jobs.snap_read import latest_reads
-        from .science import PLOT_LOCK
         from .snaps import snap_inventory
 
         boards = snap_inventory(settings)
@@ -66,22 +67,60 @@ def build_router(settings, reader):
         out = root / identity
         if root.is_symlink() or out.is_symlink():
             raise HTTPException(403, 'Symlink artifact directories forbidden')
+        return identity, out, boards, snapshots, code
+
+    def render_board(identity, boards, snapshots, code):
+        from ..figures.snap_figures import render_kind
+        from .science import PLOT_LOCK
+        with PLOT_LOCK:
+            pngs, info = render_kind(reader, settings, 'spectra_board', 'all12', boards=boards, dark=True)
+        body = dict(id=identity, selection={'source': 'Saved 4096-channel board spectra'},
+                    images=[dict(url=f'/api/snap-workspace/{identity}/spectrum.png', label='SNAP spectra · power (dB) vs frequency (MHz)')],
+                    metadata_url=f'/api/snap-workspace/{identity}/metadata.json',
+                    provenance=dict(renderer='casm_monitor.figures.snap_figures.render_spectra_board', code=code, boards=snapshots, **info),
+                    warnings=['Each input has its own power scale. Shading marks the transmitted band.',
+                              'Acquisition timestamps are per board; a new render does not mean a new acquisition.'])
+        return pngs['2x'], body
+
+    @router.get('/api/snap-workspace/board-overview')
+    def board_overview():
+        """Restyle the latest stored board spectra; never contact hardware."""
+        if settings.observation_cache_root is None:
+            raise HTTPException(403, 'Explicit isolated artifact root required')
+        identity, out, boards, snapshots, code = board_view()
         with _LOCK:
             if not (out / 'metadata.json').exists():
-                with PLOT_LOCK:
-                    pngs, info = render_kind(reader, settings, 'spectra_board', 'all12', boards=boards, dark=True)
+                png, body = held.pop(identity, None) or render_board(identity, boards, snapshots, code)
                 out.mkdir(parents=True, exist_ok=True)
-                (out / 'spectrum.png').write_bytes(pngs['2x'])
-                body = dict(id=identity, selection={'source': 'Saved 4096-channel board spectra'},
-                            images=[dict(url=f'/api/snap-workspace/{identity}/spectrum.png', label='SNAP spectra · power (dB) vs frequency (MHz)')],
-                            metadata_url=f'/api/snap-workspace/{identity}/metadata.json',
-                            provenance=dict(renderer='casm_monitor.figures.snap_figures.render_spectra_board', code=code, boards=snapshots, **info),
-                            warnings=['Each input has its own power scale. Shading marks the transmitted band.',
-                                      'Acquisition timestamps are per board; a new render does not mean a new acquisition.'])
+                (out / 'spectrum.png').write_bytes(png)
                 temp = out / 'metadata.tmp'
                 temp.write_text(json.dumps(body, indent=2))
                 temp.replace(out / 'metadata.json')
             return json.loads((out / 'metadata.json').read_text())
+
+    def prepare():
+        """Fill the live SNAP caches with new reads, then draw their board
+        figure. The figure stays in memory: one nobody asks for leaves no file."""
+        spectra.prewarm()
+        if settings.observation_cache_root is None:
+            return
+        try:
+            identity, out, boards, snapshots, code = board_view()
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return  # no saved reads yet
+            raise
+        newest = max((s['ts'] or 0 for s in snapshots), default=0)
+        if time.time() - newest < READS_SETTLED_S or identity in held or (out / 'metadata.json').exists():
+            return
+        with _LOCK:
+            if not (out / 'metadata.json').exists():
+                figure = render_board(identity, boards, snapshots, code)
+                held.clear()
+                held[identity] = figure
+                PICTURES.submit(figure[0])
+
+    router.prepare = prepare
 
     @router.post('/api/snap-workspace/render')
     def render(req: Selection):

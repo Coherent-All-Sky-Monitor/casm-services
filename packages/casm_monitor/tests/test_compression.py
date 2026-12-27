@@ -1,9 +1,9 @@
 import gzip
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
-from casm_monitor.web.compression import TextCompression
+from casm_monitor.web.compression import TextCompression, static_file
 
 
 def test_text_compression_preserves_binary_and_existing_gzip():
@@ -67,3 +67,35 @@ def test_saved_float_movies_compress_losslessly_without_compressing_other_binary
                 assert response.content == raw and 'content-encoding' not in response.headers
                 assert 'Accept-Encoding' in response.headers['vary']
         assert 'content-encoding' not in client.get('/other-binary').headers
+
+
+def test_page_files_use_the_copies_compressed_at_build_time(tmp_path):
+    app = FastAPI()
+    app.add_middleware(TextCompression)
+    script = b'console.log("page");' * 500
+    (tmp_path / 'page.js').write_bytes(script)
+    (tmp_path / 'page.js.gz').write_bytes(gzip.compress(script, 9))
+    (tmp_path / 'page.js.br').write_bytes(b'brotli bytes')
+    (tmp_path / 'plain.js').write_bytes(script)
+
+    @app.get('/{name}')
+    def file(request: Request, name: str):
+        return static_file(request, tmp_path / name, {'Cache-Control': 'no-cache'})
+
+    with TestClient(app) as client:
+        def raw(name, coding, **headers):
+            with client.stream('GET', f'/{name}', headers={'Accept-Encoding': coding, **headers}) as reply:
+                return reply.headers, b''.join(reply.iter_raw())
+
+        headers, body = raw('page.js', 'gzip, deflate, br, zstd')
+        assert body == b'brotli bytes' and headers['content-encoding'] == 'br'
+        assert 'javascript' in headers['content-type'] and headers['cache-control'] == 'no-cache'
+        assert headers['vary'] == 'Accept-Encoding'
+        headers, body = raw('page.js', 'gzip, br;q=0')
+        assert headers['content-encoding'] == 'gzip' and gzip.decompress(body) == script
+        assert len(body) == (tmp_path / 'page.js.gz').stat().st_size
+        for headers, body in (raw('page.js', 'identity'), raw('page.js', 'br', Range='bytes=0-99999')):
+            assert 'content-encoding' not in headers and body == script
+        # A build without copies is still compressed on request.
+        headers, body = raw('plain.js', 'gzip, br')
+        assert headers['content-encoding'] == 'gzip' and gzip.decompress(body) == script

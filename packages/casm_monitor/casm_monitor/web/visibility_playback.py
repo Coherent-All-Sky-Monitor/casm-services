@@ -41,6 +41,7 @@ from .movie_transport import IMMUTABLE, accepts_gzip, etag_matches, movie_respon
 from .visibility_cache import ReadThrough, RowCache, manifest_identity
 
 from .. import vis_ops
+from ..collectors import rowmap
 from ..collectors.vis import DT_S, STREAM_AVG8, STREAM_FULL
 from ..store.shards import ensure_contained
 from . import delay_model as delay_models, night_mean
@@ -61,9 +62,10 @@ MANIFEST_BYTES = 128 * 1024**2  # cap on retained manifest descriptions
 MAX_TIMES = 5500  # seven playback days plus one day of preceding context
 MAX_CHUNK_TIMES = 48  # a bucket holds 32 or 33 on the grid; re-syncs can add one
 MAX_CHUNK_ROWS = 64  # shards overlapping one bucket: 33 native or 6 averaged
-MAX_PAIR_CHANNELS = 528 * 384  # per integration: 32-input matrix averaged, 66 native pairs
+MAX_PAIR_CHANNELS = 78 * 3072  # per integration: every native pair of a 12-input board, a 32-input matrix averaged
 MAX_INPUTS = 32  # inputs per manifest and chunk
 EDGE_MARGIN_S = 1800.  # skip data that retention deletes within this time
+HOLD_ROWS_S = 60.  # boards of one History window share the shard list and axes read within this time
 AXES_MEMO = 256  # chunk positions whose validated shard axes are held, keyed by the shards' identities
 READY_HEARTBEAT_S = 5.  # whitespace interval while fixed scales are prepared
 ENCODE_SLOTS = 2  # concurrent pack+gzip runs; each holds 3-4 times its cube outside the budget
@@ -117,6 +119,7 @@ class ChunkSpec:
     delay: str | None = None  # delay model subtracted (delay_model.MODELS); fringe-stopped crosses only
     fit: tuple | None = None  # (start, end) of the delay model fit window, Unix s, with ``delay`` only
     fit_digest: str | None = None  # identity of the fit window's shards, with ``delay`` only
+    step: int = 1  # every step-th saved integration from t0 on; t1 is the last one taken
 
     @property
     def stream(self):
@@ -128,17 +131,18 @@ class ChunkSpec:
 
     @property
     def params(self):
-        # The night window, delay model and their identities are appended only when set, so other chunks keep their validators.
+        # The night window, delay model, their identities and the step are appended only when set, so other chunks keep their validators.
         base = (self.resolution, self.bucket, self.t0, self.t1, list(self.inputs), self.mode,
                 self.reference_input, self.reference, self.fmin, self.fmax)
         return (base + ((list(self.night), self.estimator) if self.night else ())
-                + (('delay', self.delay, list(self.fit), self.fit_digest) if self.delay else ()))
+                + (('delay', self.delay, list(self.fit), self.fit_digest) if self.delay else ())
+                + (('step', self.step) if self.step > 1 else ()))
 
     @property
     def key(self):
         return (self.resolution, self.bucket, self.t0, self.t1, self.inputs, self.mode,
                 self.reference_input, self.reference, self.fmin, self.fmax, self.v, self.night, self.estimator,
-                self.delay, self.fit, self.fit_digest)
+                self.delay, self.fit, self.fit_digest, self.step)
 
     def query(self):
         """Canonical order and shortest round-trip floats: equal content, equal URL."""
@@ -152,17 +156,20 @@ class ChunkSpec:
         if self.delay:
             items += [('delay_model', self.delay), ('delay_window', night_mean.window_query(self.fit)),
                       ('delay_digest', self.fit_digest)]
+        if self.step > 1:
+            items.append(('step', self.step))
         items.append(('v', self.v))
         return urlencode(items, safe=',')
 
 
 def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, resolution, fmin, fmax, v, night=None,
-                night_estimator=None, delay_model=None, delay_window=None, delay_digest=None):
+                night_estimator=None, delay_model=None, delay_window=None, delay_digest=None, step=1):
     """Validate a user-supplied chunk address with the manifest's bounds.
     ``night`` (``start,end``) with ``night_estimator`` (``mean`` or ``median``)
     asks for the night template subtracted (native crosses only). ``delay_model``
     (``linear`` or ``phasor``) with its fit window and the window's shard digest
-    asks for the delay model subtracted (fringe-stopped native crosses only)."""
+    asks for the delay model subtracted (fringe-stopped native crosses only).
+    ``step`` takes every step-th saved integration (native only)."""
     try:
         ids = tuple(int(s) for s in inputs.split(',')) if 0 < len(inputs) <= 160 else ()
     except ValueError:
@@ -172,6 +179,7 @@ def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, res
             or mode == 'cross' and (reference_input is None or not 0 <= reference_input < 256)
             or not np.isfinite([t0, t1, fmin, fmax]).all() or not 0 < fmin < fmax < 1000
             or not t0 <= t1 or bucket_of(t0) != bucket or bucket_of(t1) != bucket
+            or not 1 <= step <= CHUNK_SIZE or step > 1 and resolution != 'full'
             or not re.fullmatch(r'[0-9a-f]{24}', v or '')):
         raise HTTPException(400, 'Invalid playback chunk address')
     window = estimator = None
@@ -195,7 +203,7 @@ def parse_chunk(*, bucket, t0, t1, inputs, mode, reference_input, reference, res
         digest = delay_models.parse_digest(delay_digest)
     return ChunkSpec(resolution, int(bucket), float(t0), float(t1), ids, mode,
                      int(reference_input) if mode == 'cross' else None, reference, float(fmin), float(fmax), v, window,
-                     estimator, model, fit, digest)
+                     estimator, model, fit, digest, step)
 
 
 def overlapping(rows, t0, t1):
@@ -283,6 +291,10 @@ def sidereal_times(stamps):
         return [None] * len(stamps)
 
 
+def movie_gzip(body):
+    return gzip.compress(body, compresslevel=1, mtime=0)
+
+
 def encode_chunk(meta, values, shuffle=False):
     return pack(meta, values, shuffle)
 
@@ -318,6 +330,7 @@ class PlaybackStore:
         self.encoded_limit = min(self.budget_bytes//4 - self.manifest_limit, 512*1024**2)
         self.geometries = OrderedDict()
         self.axes = OrderedDict()  # (stream, t0, t1, shard identities): row_axes of one chunk position
+        self.listed = OrderedDict()  # (stream, t0, t1): (monotonic time, shard_state, shards, row_axes) of a movie's span
         self.wired = OrderedDict()  # dated layout file version: wired positions by packet ID
         self.available = {}
         self.chunk_path = CHUNK_PATH
@@ -392,7 +405,6 @@ class PlaybackStore:
             self.stop_event.wait(2)
 
     def availability(self, stream=STREAM_AVG8):
-        from ..collectors import rowmap
         clause, args = rowmap.epoch_sql(self.settings)
         row = self.reader.query('SELECT MIN(t0) AS start, MAX(t1) AS end FROM shards WHERE stream=?' + clause,
                                 (stream, *args))[0]
@@ -441,8 +453,7 @@ class PlaybackStore:
         from .science import geometry, select_layout
         layout = select_layout(t0, t1)
         try:
-            stat = os.stat(layout['path'])
-            key = (layout['path'], stat.st_mtime_ns, stat.st_size)
+            key = rowmap.layout_version(layout['path'])
         except (OSError, TypeError, KeyError):
             key = None
         with self.meta_lock:
@@ -478,7 +489,8 @@ class PlaybackStore:
 
     def manifest(self, *, inputs, mode='auto', reference_input=8, reference='raw',
                  span_days=1, window_hours=24., end=None, fmin=390.625, fmax=484.375, resolution="avg8", include_context=True, reuse_id=None,
-                 defer_limits=False, buffer_bytes=None, encoding='complex'):
+                 defer_limits=False, buffer_bytes=None, encoding='complex', hold=False):
+        """``hold``: the shard list and axes may be those read for another board just before (span_rows)."""
         if (resolution not in ('avg8','full') or mode not in ('auto', 'cross', 'matrix') or reference not in vis_ops.FRINGE_REFERENCES
                 or span_days not in (1, 2, 3, 4, 7) or not np.isfinite([window_hours, fmin, fmax]).all()
                 or not .1 <= window_hours <= 24 or not 0 < fmin < fmax < 1000
@@ -488,7 +500,6 @@ class PlaybackStore:
             raise HTTPException(400, 'Choose 1–32 distinct wired inputs, 1/2/3/4/7 days, a 0.1–24 h window and increasing MHz bounds')
         if buffer_bytes is not None and (not 1 <= buffer_bytes <= 2*1024**3 or encoding not in ('power', 'complex')):
             raise HTTPException(400, 'Invalid browser buffer budget or encoding')
-        from ..collectors import rowmap
         if end is not None and rowmap.ARRAY.get('index') is not None and end <= rowmap.ARRAY['index']:
             raise HTTPException(409, rowmap.ARRAY['refusal'])  # an explicit end at or before the origin
         if reuse_id and end is not None:
@@ -523,13 +534,14 @@ class PlaybackStore:
         if context > end:
             raise HTTPException(404, 'No saved integrations in the playback period')
         layout, antennas = self.dated_geometry(context, end)
-        antennas.sort(key=lambda a: (-a['position_enu_m'][1], a['position_enu_m'][0]) if a['position_enu_m'] else (math.inf, math.inf))
-        from .science import UNKNOWN_POSITIONS, placed
+        from .science import placed, require_positions, station_order
+        antennas = station_order(antennas)
         wired = set(placed(antennas))
         if not set(inputs) <= wired or mode == 'cross' and reference_input not in wired:
             raise HTTPException(400, 'Selected inputs and reference must be wired in the dated layout')
-        if reference != 'raw' and any(a['position_enu_m'] is None for a in antennas if a['packet_idx'] in wired):
-            raise HTTPException(409, UNKNOWN_POSITIONS)
+        if reference != 'raw':
+            require_positions({a['packet_idx']: a['position_enu_m'] for a in antennas},
+                              {*inputs, *([reference_input] if mode == 'cross' else [])})
         membership = beamforming_membership(self.settings, self.reader, antennas)
         antennas = [dict(a, beamforming=a['packet_idx'] in membership['inputs'] if membership['status']=='complete' else None) for a in antennas]
         selected = [a['packet_idx'] for a in antennas if a['packet_idx'] in inputs]
@@ -539,10 +551,7 @@ class PlaybackStore:
         # It never crosses the layout epoch or the retention boundary.
         epoch = datetime_epoch(layout)
         lo = max(bucket_of(context)*GRID_S, retained, epoch)
-        rows = VisStore(self.settings, self.reader).shards.list(stream, t0=lo, t1=end)
-        if not rows:
-            raise HTTPException(404, 'No saved visibility integrations in this interval')
-        nchan, top, bw, times = row_axes(rows, resolution, self.settings.store_root, lo, end)
+        rows, (nchan, top, bw, times) = self.span_rows(stream, lo, end, resolution, hold)
         if len(times) > MAX_TIMES or len(rows) > MAX_TIMES:
             raise HTTPException(400, 'Saved sequence exceeds the playback read budget')
         if not len(times) or times[-1] < start:
@@ -605,7 +614,7 @@ class PlaybackStore:
                               requested_start=start, native_available_start=available["start"],
                               retained_start=retained, layout=layout, membership=membership,
                               source_shards=[r['id'] for r in rows], availability=available,
-                              **rebuilt_fields(self.settings, layout),
+                              **rebuilt_fields(self.settings, layout, reference),
                               **({'layout_start': boundary, 'window_note': note} if clipped else {}))
                 public.update(prepared=False, limits=[], lst=[], palettes={})
                 entry = dict(public=public, specs=specs, cost=manifest_cost(public))
@@ -713,21 +722,19 @@ class PlaybackStore:
         return view
 
     def wired_positions(self, t0, t1):
-        """ENU positions of the wired inputs of the dated layout, built once per layout file version."""
-        from .science import select_layout
+        """ENU position, or None, of the wired inputs of the dated layout, built once per layout file version."""
+        from .science import placed, select_layout
         layout = select_layout(t0, t1)
         try:
-            stat = os.stat(layout['path'])
-            key = (layout['path'], stat.st_mtime_ns, stat.st_size)
+            key = rowmap.layout_version(layout['path'])
         except (OSError, TypeError, KeyError):
             key = None
         with self.meta_lock:
             positions = self.wired.get(key) if key else None
         if positions is None:
             _, antennas = self.dated_geometry(t0, t1)
-            # A layout without positions keeps its inputs, position None.
-            positions = ({a['packet_idx']: a['position_enu_m'] for a in antennas if a['position_enu_m'] is not None}
-                         or {a['packet_idx']: None for a in antennas})
+            wired = set(placed(antennas))
+            positions = {a['packet_idx']: a['position_enu_m'] for a in antennas if a['packet_idx'] in wired}
             if key:
                 with self.meta_lock:
                     self.wired[key] = positions
@@ -759,6 +766,32 @@ class PlaybackStore:
                 while len(self.axes) > AXES_MEMO:
                     self.axes.popitem(last=False)
         return axes
+
+    def span_rows(self, stream, t0, t1, resolution, hold=False):
+        """Shards of a movie's span and their row_axes. ``hold``: as read up to
+        HOLD_ROWS_S ago for another board, unless a saved shard changed since
+        (or renew_rows dropped them)."""
+        key = (stream, t0, t1)
+        state = self.reader.shard_state(stream, t0, t1) if hold else None
+        with self.meta_lock:
+            read, seen, rows, axes = self.listed.get(key, (-math.inf, None, None, None))
+        if hold and time.monotonic() - read < HOLD_ROWS_S and seen == state:
+            return rows, axes
+        rows = VisStore(self.settings, self.reader).shards.list(stream, t0=t0, t1=t1)
+        if not rows:
+            raise HTTPException(404, 'No saved visibility integrations in this interval')
+        axes = row_axes(rows, resolution, self.settings.store_root, t0, t1)
+        if hold:
+            with self.meta_lock:
+                self.listed[key] = (time.monotonic(), state, rows, axes)
+                while len(self.listed) > 4:
+                    self.listed.popitem(last=False)
+        return rows, axes
+
+    def renew_rows(self):
+        """Saved data changed: read the shard lists again."""
+        with self.meta_lock:
+            self.listed.clear()
 
     def chunk_source(self, spec):
         """chunk_rows plus the night template window's shards and identities
@@ -812,6 +845,11 @@ class PlaybackStore:
             raise HTTPException(422, f'{night_mean.UNAVAILABLE}: {night_mean.OTHER_CHANNELS}')
         if spec.delay and self.held_axes(spec.stream, *spec.fit, fit_rows, fit_ids, spec.resolution)[:3] != axes[:3]:
             raise HTTPException(422, f'{delay_models.UNAVAILABLE}: {delay_models.OTHER_CHANNELS}')
+        if spec.step > 1:
+            if (len(times) - 1) % spec.step:
+                raise HTTPException(409, CHANGED)
+            times = times[::spec.step]
+            rows = [r for r in rows if np.any((times >= r['t0']) & (times <= r['t1']))]
         return rows, positions, times, night_rows, night_ids, fit_rows, fit_ids
 
     def night_templates(self, spec, pairs, night_rows, night_ids):
@@ -897,11 +935,16 @@ class PlaybackStore:
         rows, positions, stamps, night_rows, night_ids, fit_rows, fit_ids = self.chunk_source(spec)
         store = VisStore(self.settings, self.reader)
         pairs = [tuple(sorted(pair)) for pair in spec.pairs]
+        # The full strips read the same integrations again: sampled reads leave the row cache to them.
+        row_cache = self.rows if spec.step == 1 else ReadThrough(self.rows)
         try:
             z, t, f, _ = store.series(spec.stream, spec.t0, spec.t1, pairs, allow_full_fallback=False, rows=rows,
-                                      row_cache=self.rows, cache_start=self.row_window(spec.stream))
+                                      row_cache=row_cache, cache_start=self.row_window(spec.stream))
         except Exception as exc:
             raise HTTPException(410, 'Saved visibility shard unavailable; reopen history') from exc
+        if spec.step > 1:  # a shard can hold integrations between the sampled ones
+            taken = np.isin(t, stamps)
+            z, t = z[taken], t[taken]
         if len(t) != len(stamps) or not np.array_equal(t, stamps):
             raise HTTPException(409, 'Saved timestamps changed; reopen history')
         mask = (f >= spec.fmin) & (f <= spec.fmax)
@@ -1027,8 +1070,8 @@ class PlaybackStore:
         if encoding == 'power' and spec.mode != 'auto':
             raise HTTPException(400, 'Power encoding requires autocorrelations')
 
-    def batch(self, spec, encoding, shuffle=False, compress=False, packer=None, slots=None, level=1):
-        """Packed chunk bytes, gzipped at ``level`` when asked; packing waits for an encode slot.
+    def batch(self, spec, encoding, shuffle=False, compress=False, packer=None, slots=None, zipper=movie_gzip):
+        """Packed chunk bytes, gzipped by ``zipper`` when asked; packing waits for an encode slot.
 
         ``packer(spec, z, stamps)`` replaces the movie encodings (page strips);
         ``encoding`` then only names the cached reply. ``slots`` bounds the cube read.
@@ -1038,7 +1081,7 @@ class PlaybackStore:
         z, stamps = self.cube(spec, slots)  # read outside the encode slot so reads overlap
         with self.encode_slots:
             body = packer(spec, z, stamps) if packer else self._pack(spec, z, stamps, encoding, shuffle)
-            return gzip.compress(body, compresslevel=level, mtime=0) if compress else body
+            return zipper(body) if compress else body
 
     def _pack(self, spec, z, stamps, encoding, shuffle):
         if encoding == 'preview':
@@ -1052,7 +1095,7 @@ class PlaybackStore:
                     shape=list(values.shape), times=stamps, pairs=[list(p) for p in spec.pairs])
         return encode_chunk(meta, values, shuffle)
 
-    def wire(self, spec, encoding, shuffle, packer=None, slots=None, level=1):
+    def wire(self, spec, encoding, shuffle, packer=None, slots=None, zipper=movie_gzip):
         """Gzip bytes of one chunk; concurrent requests for one URL share one encode."""
         key = (spec.key, encoding, shuffle)
         with self.cache_lock:
@@ -1067,7 +1110,7 @@ class PlaybackStore:
         if not owner:
             return flight.result()
         try:
-            value = self.batch(spec, encoding, shuffle, compress=True, packer=packer, slots=slots, level=level)
+            value = self.batch(spec, encoding, shuffle, compress=True, packer=packer, slots=slots, zipper=zipper)
             with self.cache_lock:
                 old = self.encoded.pop(key, None)
                 self.encoded_bytes -= len(old) if old is not None else 0

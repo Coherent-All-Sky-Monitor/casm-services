@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_delay_model import decode, read  # noqa: E402
 from measure_night_mean_browser import own  # noqa: E402
 from casm_monitor.web import delay_model, night_mean  # noqa: E402
+from casm_monitor.web.visibility_strips import full_axis  # noqa: E402
 
 DEFAULT_INPUTS = '31,8,9,35,25,14,23,22,21,18,44,43,41,39,37'
 
@@ -78,7 +79,7 @@ def main():
     off = table(base, inputs, args.reference_input, args.source, args.end)
     fit = linear['delay']
     server = {tuple(b['pair']): b for b in fit['baselines']}
-    f = np.asarray(off['freq_mhz'], float)
+    f = np.asarray(full_axis(off)['freq_mhz'], float)
     v, t = window_values(base, off, fit['start'], fit['end'])
     minimum = night_mean.minimum((fit['start'], fit['end']))
     result = dict(source=args.source, reference_input=args.reference_input, window=[fit['start'], fit['end']],

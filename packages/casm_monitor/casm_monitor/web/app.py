@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
@@ -48,6 +48,7 @@ from .observation import build_router as build_observation_router
 from .science import build_router as build_science_router
 from .snap_workspace import build_router as build_snap_workspace_router
 from .review import build_router as build_review_router
+from .ready import ReadyReplies, Step
 from .t1 import build_router as build_t1_router
 from .commissioning import build_router as build_commissioning_router
 from .source_history import build_router as build_source_history_router
@@ -155,20 +156,23 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
         history = _app.state.visibility_playback
         if os.environ.get('CASM_MONITOR_HISTORY_PREWARM') == '1':
             history.start()
-        # One pass over the saved SNAP live view (5 boards, no hardware) so
-        # the first SNAPs/Overview visit after a restart is not the cold one.
-        snap_prewarm = None
-        if workspace and os.environ.get('CASM_MONITOR_SNAP_PREWARM', '1') != '0':
-            def run_snap_prewarm():
-                try:
-                    snap_workspace.prewarm()
-                except Exception:
-                    log.warning("SNAP live-view prewarm failed", exc_info=True)
-            snap_prewarm = threading.Thread(target=run_snap_prewarm, name='snap-prewarm', daemon=True)
-            snap_prewarm.start()
+        # The replies pages open with, ready as the data arrives. The short
+        # intervals only look for new data; the Search views are rolling
+        # windows, rebuilt before the saved copy expires.
+        ready = None
+        if workspace and os.environ.get('CASM_MONITOR_READY_REPLIES', '1') != '0':
+            ready = ReadyReplies([
+                Step('visibilities', 15, science_router.prepare_opening_view),
+                Step('activity', 90, lambda: t1_router.prepare(activity_only=True)),
+                Step('search', 240, lambda: t1_router.prepare(activity_only=False)),
+                Step('SNAP', 15, snap_workspace.prepare),
+                Step('calibration', 900, calibration_router.prepare),
+                Step('waterfall', 5, science_router.prepare_sketches),
+            ])
+            ready.start()
         yield
-        if snap_prewarm is not None:
-            snap_prewarm.join(timeout=10)
+        if ready is not None:
+            ready.stop()
         history.stop()
         if refresher is not None:
             refresher.stop()
@@ -188,8 +192,10 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
             calibration_store.close()
 
     app = FastAPI(title="casm_monitor", version=__version__, lifespan=lifespan)
-    from .compression import TextCompression
+    from .compression import TextCompression, static_file
+    from .pictures import PictureCompression
     app.add_middleware(TextCompression)
+    app.add_middleware(PictureCompression)
     app.state.settings = settings
     app.state.reader = reader
     app.state.writer = writer
@@ -247,7 +253,8 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
     app.include_router(build_cal_router(reader, writer, settings))
     if calibration_store is not None:
         from .calibration_workspace import build_router as build_calibration_workspace_router, review_gate, export_stage_gate
-        app.include_router(build_calibration_workspace_router(calibration_settings, calibration_store))
+        calibration_router = build_calibration_workspace_router(calibration_settings, calibration_store)
+        app.include_router(calibration_router)
         app.include_router(build_cal_router(calibration_store, calibration_store, calibration_settings,
                            prefix='/api/calibration/deployment', review_gate=review_gate, stage_gate=export_stage_gate))
     app.include_router(build_search_router(reader, settings))
@@ -260,7 +267,8 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
     app.include_router(snap_workspace)
     app.state.visibility_playback.prepare_snaps = snap_workspace.prepare_history
     app.include_router(build_review_router(settings))
-    app.include_router(build_t1_router(reader, settings))
+    t1_router = build_t1_router(reader, settings)
+    app.include_router(t1_router)
     app.include_router(build_commissioning_router(settings))
     app.include_router(build_source_history_router())
     app.include_router(build_calibration_reference_router(settings))
@@ -480,7 +488,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
         return index_response()
 
     @app.get("/{path:path}", include_in_schema=False, response_model=None)
-    def spa_catch_all(path: str) -> Response:
+    def spa_catch_all(request: Request, path: str) -> Response:
         if path.startswith("api/") or path.startswith("ws/"):
             return JSONResponse({"detail": "not found"}, status_code=404)
         candidate = (STATIC_DIR / path).resolve()
@@ -493,7 +501,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
             # refreshes (including the 4.9 MB photo), never mutable HTML or APIs.
             fingerprinted = re.fullmatch(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+", path)
             policy = "public, max-age=31536000, immutable" if fingerprinted else "no-cache"
-            return FileResponse(candidate, headers={"Cache-Control": policy})
+            return static_file(request, candidate, {"Cache-Control": policy})
         return index_response()
 
     return app

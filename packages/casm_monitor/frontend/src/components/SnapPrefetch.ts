@@ -9,7 +9,7 @@ const PREFETCH_DELAY_MS = 5000;
 let started = false;
 
 /** Once per page load, read the SNAPs tab's live spectra into the session read
- * cache (one request, ~0.7 MB gzip, ~4.4 MB cache estimate) so that tab opens
+ * cache (one request, ~0.5 MB for 10 boards) so that tab opens
  * with data and then revalidates. A failed prefetch leaves no error behind.
  */
 export function useSnapPrefetch() {

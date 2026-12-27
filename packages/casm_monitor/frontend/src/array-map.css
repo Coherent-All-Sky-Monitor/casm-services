@@ -1,0 +1,59 @@
+/* The array map (ArrayMap): light by default, dark on the Visibilities page. */
+.array-plan {--ground:#fff;--soft:#f0f3f7;--line:#d5dde7;--ink:#1d2736;--quiet:#5d6b7d;--mark:#4f88bd;--ring:#0f1b2d;--dim:.35;
+  display:flex;flex-wrap:wrap;gap:20px 32px;color:var(--ink);font-size:14px;line-height:1.45;}
+.array-layout-panel .array-plan,.vis-movie-settings .array-plan {--ground:#0d131c;--soft:#141d29;--line:#263548;--ink:#e6edf5;--quiet:#93a3b6;--mark:#5e93c0;--ring:#fff;--dim:.38;}
+.array-plan p {margin:2px 0 0;color:var(--quiet);max-width:none;}
+.array-plan i {flex:none;width:10px;height:10px;border-radius:50%;background:var(--mark);}
+.array-plan .snap-A {--mark:#5aa9e6;}
+.array-plan .snap-B {--mark:#8ccf7e;}
+.array-plan .snap-C {--mark:#e6b450;}
+.array-plan .snap-D {--mark:#c792ea;}
+.array-plan .snap-E {--mark:#5fd0c5;}
+.array-plan .snap-F {--mark:#ef8a80;}
+.array-plan .snap-J {--mark:#a9b6c6;}
+
+.plan-map {position:relative;flex:none;}
+.plan-map svg {position:absolute;inset:0;overflow:visible;}
+.plan-map>span {position:absolute;color:var(--quiet);font-size:13px;line-height:20px;white-space:nowrap;}
+.plan-map>.plan-column {top:8px;transform:translateX(-50%);}
+.plan-map>.plan-row {left:0;width:44px;text-align:right;transform:translateY(-50%);}
+.plan-map>.plan-far {font-size:12px;transform:translateY(-50%);}
+.plan-north path,.plan-north text {fill:var(--quiet);}
+.plan-north text {font-size:11px;}
+.plan-gap {stroke:var(--quiet);stroke-width:1.5;stroke-dasharray:1.5 5;stroke-linecap:round;}
+.plan-pair {stroke:var(--ring);stroke-width:2;}
+.plan-mark::before {content:'';width:28px;height:28px;border-radius:50%;background:var(--mark);transition:opacity .15s;}
+.plan-mark.dim::before {opacity:var(--dim);}
+.array-plan .plan-mark:is(:hover,:focus-visible)::before {opacity:1;outline:2px solid var(--quiet);outline-offset:3px;}
+.array-plan .plan-mark.picked::before {outline:2.5px solid var(--ring);outline-offset:3px;}
+
+.plan-side {flex:1 1 190px;min-width:180px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;}
+.plan-card {min-height:196px;}
+/* The settings of History are a narrow panel. */
+.vis-movie-settings .array-plan {gap:16px;}
+.vis-movie-settings .plan-side {min-width:150px;}
+.plan-card strong {display:block;font-size:22px;font-weight:600;line-height:1.3;color:var(--ink);}
+.plan-card>p {font-size:15px;}
+.plan-card .plan-hint {margin-top:10px;}
+.plan-card .plan-baseline {font-size:17px;color:var(--ink);margin-bottom:8px;}
+.plan-card table {border-collapse:collapse;margin:8px 0;font-variant-numeric:tabular-nums;}
+.plan-card :is(th,td) {padding:4px 18px 4px 0;border:0;background:none;text-align:left;font-size:14px;white-space:nowrap;color:var(--ink);}
+.plan-card th {font-weight:400;color:var(--quiet);}
+.plan-foot {display:grid;gap:9px;justify-items:start;}
+.plan-key {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:24px;color:var(--quiet);font-size:12px;}
+.plan-key>* {display:flex;align-items:center;gap:5px;}
+
+/* The pages style every button, also under the pointer: the repeated class comes before them. */
+.array-plan.array-plan.array-plan button:not(:disabled) {
+  all:unset;box-sizing:border-box;cursor:pointer;
+  &:focus-visible {outline:2px solid var(--ring);outline-offset:3px;border-radius:4px;}
+  &.plan-row {position:absolute;left:0;width:44px;text-align:right;transform:translateY(-50%);color:var(--quiet);font-size:13px;line-height:28px;}
+  /* Wider than the mark it draws, up to its neighbours. */
+  &.plan-mark {position:absolute;width:35px;height:44px;transform:translate(-50%,-50%);display:grid;place-items:center;outline:0;}
+  &.plan-all {margin-top:14px;padding:6px 12px;border:1px solid var(--line);border-radius:7px;font-size:13px;}
+  .plan-key & {display:flex;align-items:center;gap:5px;padding:2px 0;}
+  &.plan-colour {padding:4px 12px;border-radius:7px;background:var(--soft);color:var(--quiet);font-size:13px;}
+  &.plan-colour:is(:hover,[aria-pressed=true]) {background:var(--line);color:var(--ink);}
+  &.plan-all:hover,&.plan-row:is(:hover,[aria-pressed=true]),.plan-key &:is(:hover,[aria-pressed=true]) {color:var(--ink);text-decoration:underline;text-underline-offset:3px;}
+}
+@media(prefers-reduced-motion:reduce) {.plan-mark::before {transition:none;}}

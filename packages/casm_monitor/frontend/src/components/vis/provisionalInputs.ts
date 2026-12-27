@@ -80,23 +80,26 @@ export function boardBlocks(chosen:readonly number[],inputs:readonly Input[],lim
 export type BlockSight={near:boolean;visible:boolean;seen:boolean};
 /** What a block may load: nothing before it first comes near; near, its reads
  * run (visible blocks first, priority 0); out of range again it is parked: its
- * drawn view stays, it reads nothing and holds no connection. */
-export function blockLoad(s:BlockSight){
-  const on=s.seen||s.near;
-  return {on,parked:on&&!s.near,priority:s.visible?0:s.near?1:2};
+ * drawn view stays, it reads nothing and holds no connection. `ahead`: its turn
+ * to load before it comes near (nextBlock); `sketch`: out of range it reads
+ * its sketch only (`sketchOnly`); `begun` stays true from either on. */
+export function blockLoad(s:BlockSight,ahead=false,begun=ahead,sketch=false){
+  const on=s.seen||s.near||begun||sketch,reads=s.near||ahead;
+  return {on,parked:on&&!reads&&!sketch,sketchOnly:on&&!reads&&sketch,priority:s.visible?0:s.near?1:2};
 }
 
-/** History blocks buffered at once: near blocks in priority order (visible
- * first, then page order) while their movies fit `budget` bytes together; the
- * first near block always, so one oversized board streams as before. A block
- * whose size is unknown (no manifest yet) waits. */
-export function admitBlocks(blocks:readonly {key:string;priority:number;bytes:number|null}[],budget:number){
-  const out=new Set<string>();let used=0;
-  for(const b of [...blocks].filter(b=>b.priority<2&&b.bytes!==null).sort((a,b)=>a.priority-b.priority)){
-    if(out.size&&used+b.bytes!>budget)continue;
-    out.add(b.key);used+=b.bytes!;
-  }
-  return out;
+/** The board to load in the background, one at a time from the top: none until
+ * the strips of every board in range have arrived. A failed board is passed over. */
+export function nextBlock(reports:readonly ({held:boolean;error:string;near:boolean}|undefined)[]){
+  if(reports.some(r=>!r||r.near&&!r.held&&!r.error))return -1;
+  return reports.findIndex(r=>!r!.held&&!r!.error);
+}
+
+/** Whether boards out of range may read their sketches: every board in range has
+ * its picture (or an error). */
+export function sketchBlocks(reports:readonly ({pictured:boolean;error:string;near:boolean}|undefined)[]){
+  const near=reports.filter(r=>r?.near);
+  return near.length>0&&near.every(r=>r!.pictured||!!r!.error);
 }
 
 type Rebuilt={provisional?:{date?:string|null;note?:string|null;order_note?:string|null}|null;selection_note?:string;positions_note?:string;

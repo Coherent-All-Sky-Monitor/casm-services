@@ -1,5 +1,6 @@
 """Extra loopback tunnels: the identity route and the strip CORS rule, through the full app."""
 import re
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,6 +60,15 @@ def test_strip_replies_echo_a_loopback_origin_and_keep_their_caching(client, ori
     plain = get(client, url, 'amp', headers={'Origin': origin, 'Accept-Encoding': 'identity'})
     assert plain.status_code == 200 and 'content-encoding' not in plain.headers
     assert vary(plain) == ['Accept-Encoding', 'Origin'] and plain.headers['access-control-allow-origin'] == origin
+
+
+def test_joined_strip_replies_echo_a_loopback_origin(client):
+    q = dict(parse_qsl(urlsplit(table(client)['chunks'][-1]['url']).query))
+    part = ','.join(q.pop(k) for k in ('bucket', 't0', 't1', 'v'))
+    url = '/api/science/array/strip-group?' + urlencode(dict(q, encoding='amp', part=part))
+    r = client.get(url, headers={'Origin': 'http://127.0.0.1:18062'})
+    assert r.status_code == 200 and r.headers['access-control-allow-origin'] == 'http://127.0.0.1:18062'
+    assert 'access-control-allow-origin' not in client.get(url, headers={'Origin': 'http://example.org'}).headers
 
 
 @pytest.mark.parametrize('origin', REFUSED)

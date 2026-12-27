@@ -3,13 +3,13 @@
  * (previous path; set this to revert). */
 export const PAGE_WATERFALLS:'strips'|'tiles'='strips';
 /** Views drawn from strips (dynamic spectrum, All pairs) read the array snapshot
- * without spectra (spectra=none: about 40 kB on the wire instead of 0.6-1.5 MB);
+ * without spectra (spectra=none: about 20 kB on the wire instead of 0.1-0.3 MB);
  * false reads the full snapshot in every view. */
 export const LIGHT_SNAPSHOT=true;
 /** In a strip view (light snapshot), read the Spectrum view's snapshot
  * (statistic latest only) as prefetch work, at most once per
  * SPECTRUM_PREFETCH_MS, so a switch to Spectrum draws at once and then
- * refreshes; false disables it. 1.5 MB per read for 15 cross antennas. */
+ * refreshes; false disables it. 0.3 MB per read for 84 cross inputs. */
 export const SPECTRUM_PREFETCH=true;
 /** When it starts in Dynamic spectrum. 'frame': once the view's frame is drawn
  * (its strip table read), while no snapshot read and no strip download runs.
@@ -55,6 +55,14 @@ export const STRIP_SPLIT_MIN_PARTS=4;
  * so this keeps the split at 4 MB/s and drops it from 8 MB/s up, where it made
  * the whole view 20-120% later. */
 export const STRIP_SPLIT_MAX_RATE=4e6;
+/** A view first loads its sketch (every channel of every fourth integration, a
+ * sixth of the bytes) when at least this many full strips are missing: a
+ * refresh misses one or two. */
+export const SKETCH_MIN_PARTS=8;
+/** Downloads at once for views that are not open yet (sketches of the next
+ * clicks, boards further down): few, because their bytes wait in the SSH tunnel
+ * ahead of the reply to a click. */
+export const STRIP_QUIET_CONCURRENCY=3;
 /** Prefetch starts only after this long without foreground downloads or reads. */
 export const STRIP_PREFETCH_IDLE_MS=10_000;
 /** Prefetch wire bytes per rolling minute; one strip in flight can exceed it once. */
@@ -66,8 +74,30 @@ export const STRIP_CACHE_BYTES=384*1024**2;
 export const BOARD_CACHE_BYTES=640*1024**2;
 /** A board block loads once it is within this many viewport heights of the screen. */
 export const BOARD_NEAR_SCREENS=1;
-/** Foreground strip downloads; the browser allows six connections per host. */
-export const STRIP_CONCURRENCY=4;
+/** While the Visibilities page shows spectra, download the strips of its first
+ * board (or of the whole selection, if it fits one page), and in Dynamic spectrum
+ * the boards further down once those in range are drawn. false: only what is in range. */
+export const STRIP_AHEAD=true;
+/** Foreground strip downloads from the page's own origin; the browser allows
+ * six connections per host name, so the sixth stays free for other reads. */
+export const STRIP_CONCURRENCY=5;
+/** Loopback names of the page's own port. The one the page was not opened at
+ * takes STRIP_NAME_CONCURRENCY more downloads over the same SSH tunnel once it
+ * answers as the same server; an empty list keeps every request on the page's
+ * origin. */
+export const STRIP_LOOPBACK_NAMES=['localhost','127.0.0.1'];
+export const STRIP_NAME_CONCURRENCY=5;
+/** Joined strip downloads (stripGroups.ts): one request holds strips of about
+ * this many cells (0.4 MB of amplitude), at most STRIP_GROUP_MAX, so a slow
+ * link waits fewer round trips; 0 asks for every strip by itself. The newest
+ * PROVISIONAL_S, which set the first colours, always come one by one. */
+export const STRIP_GROUP_CELLS=1_000_000;
+export const STRIP_GROUP_MAX=16;
+/** Strips the browser keeps across reloads (stripStore.ts): the Cache API name
+ * and at most this many antenna strips (5-20 kB each; 84 antennas at 24 h are
+ * 6,700). Joined downloads need this store. */
+export const STRIP_STORE='casm-monitor.strips';
+export const STRIP_STORE_ANTENNAS=24_000;
 /** Extra local ports a page at 127.0.0.1 or localhost tries for strip downloads
  * (scripts/casm-monitor-tunnels forwards them to the server over separate SSH
  * connections). A port is used only when it reaches the page's own server. */
@@ -76,12 +106,24 @@ export const STRIP_EXTRA_PORTS=[18062,18063,18064,18065];
 export const STRIP_EXTRA_TUNNELS=true;
 /** Foreground strip downloads per live extra port, and over all origins. */
 export const STRIP_EXTRA_CONCURRENCY=3;
-export const STRIP_TOTAL_CONCURRENCY=8;
-/** Extra-port probes: reply deadline, re-probe of a live port and first retry of
+export const STRIP_TOTAL_CONCURRENCY=10;
+/** Strip downloads at once by what the link carries (LinkFlow): at least 3, 4 until
+ * it is measured, up to STRIP_TOTAL_CONCURRENCY. */
+export const STRIP_FLOW={least:3,most:STRIP_TOTAL_CONCURRENCY,first:4,gain:2,windowMs:3000,keep:12};
+/** How long the wants of a view that closed still count (ms): the view a click
+ * opens often wants the same strips, a few renders later. */
+export const STRIP_LINGER_MS=1000;
+/** How long strip downloads go on once nobody looks: in a hidden tab, and for a
+ * History window that was closed or left for another page. They end earlier when
+ * all that was asked for is here. */
+export const STRIP_AWAY_MS=10*60_000;
+/** Extra-port probes: reply deadline (a busy tunnel holds a reply for seconds) and
+ * first retry after none came, re-probe of a live port and first retry of
  * a closed one, longest retry wait (a probe of a closed port is one browser
  * console error), and the shortest gap between probes from online, shown-tab or
  * window-focus events, which probe only once some port has been live (ms). */
-export const STRIP_PROBE_TIMEOUT_MS=1500;
+export const STRIP_PROBE_TIMEOUT_MS=15_000;
+export const STRIP_PROBE_SILENT_MS=5_000;
 export const STRIP_PROBE_INTERVAL_MS=60_000;
 export const STRIP_PROBE_MAX_INTERVAL_MS=15*60_000;
 export const STRIP_PROBE_EVENT_MS=30_000;

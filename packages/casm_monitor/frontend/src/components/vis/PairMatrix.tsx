@@ -1,7 +1,8 @@
 import {baselineDescription} from './baselineGeometry';
 import {antennaTag} from './provisionalInputs';
+import {byStation} from './stations';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Antenna, axisLabel, clock, location, Quantity, Snapshot, Tile, wiringLabel } from "./ArrayPlots";
+import { Antenna, axisLabel, clock, Quantity, Snapshot, Tile, wiringLabel } from "./ArrayPlots";
 import {prepareImages,useDelayedBusy} from '../RefreshState';
 import {Pointer,pointerAt,TileReadout} from './DynamicHover';
 import {requestWithDeadline} from '../../lib/monitorApi';
@@ -29,10 +30,8 @@ type MatrixProps={data:Snapshot;selected:number[];quantity:Quantity;zone?:string
   nightEstimator?:NightEstimator;nightWindow?:NightWindow;delayModel?:DelayModel;
   onSelect:(a:Antenna,b:Antenna,p:PairTile,data:Snapshot,quantity:Quantity,processing:Processing)=>void;onBusy?:(busy:boolean)=>void;
   onNight?:(t:NightTemplate|null)=>void;onDelay?:(d:DelayFit|null)=>void;onProcessing?:(p:Processing|null)=>void;onError?:(message:string)=>void};
-/** Antennas in matrix order: north to south, then west to east. */
-const matrixOrder=(data:Snapshot,selected:number[])=>data.inputs.filter(a=>selected.includes(a.packet_idx)).sort((a,b)=>a.provisional||b.provisional
-  ?(a.slot??'').localeCompare(b.slot??'')||(a.adc??0)-(b.adc??0)||a.packet_idx-b.packet_idx
-  :location(b).row-location(a).row||location(a).col-location(b).col);
+/** Inputs in matrix order: north to south, then west to east, then pol. */
+const matrixOrder=(data:Snapshot,selected:number[])=>data.inputs.filter(a=>selected.includes(a.packet_idx)).sort(byStation);
 type Batch = {panels:ServerTile[];t0:number;t1:number;freq_mhz:number[];quantity:Quantity;night?:NightTemplate;delay?:DelayFit};
 const windows=new Map<string,Map<string,ServerTile>>();
 /** The night window and delay model fit each processed entry of `windows` names. */

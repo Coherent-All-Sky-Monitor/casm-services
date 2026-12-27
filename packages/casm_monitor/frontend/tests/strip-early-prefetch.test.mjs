@@ -30,7 +30,7 @@ function rig({enabled=true,refreshMs=900_000,retryMs=60_000,inputMs=1_800_000,it
   const c=clock(),cache=new lib.StripCache(1e9),activity={busy:false,last:-Infinity};
   const pending=new Map(),started=[],marked=new Set(),snaps=new Map();let hidden=false,early,snapshotReads=0,input=0;
   const loader=new lib.StripLoader(cache,url=>new Promise((resolve,reject)=>{started.push(url);pending.set(url,{resolve,reject});}),()=>early?.update(),
-    {concurrency:4,prefetch:true,hidden:()=>hidden,estimate:()=>100,keep:()=>new Set(),activity:{busy:()=>activity.busy,last:()=>activity.last},
+    {concurrency:4,prefetch:true,paused:()=>hidden,estimate:()=>100,keep:()=>new Set(),activity:{busy:()=>activity.busy,last:()=>activity.last},
       pacing:{idleMs:10_000,bytesPerMinute:1000,now:()=>c.now,schedule:c.schedule}});
   // As readTable: a marked read is tracked on the background connection and its bytes counted.
   const tables=new lib.StripTables(url=>{
@@ -126,7 +126,7 @@ test('while a Visibilities page is mounted the early download leaves the shared 
     if(!contexts.has(url))return Promise.reject(new PlaybackRequestError('Waterfall strip is not in the current table',410));
     started.push(url);
     return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{aborted.push(url);reject(new DOMException('Cancelled','AbortError'));}));
-  },()=>early?.update(),{concurrency:4,prefetch:true,hidden:()=>false,estimate:()=>1,keep:()=>keep,
+  },()=>early?.update(),{concurrency:4,prefetch:true,paused:()=>false,estimate:()=>1,keep:()=>keep,
     pacing:{idleMs:10_000,bytesPerMinute:1e9,now:()=>c.now,schedule:c.schedule}});
   const tables=new lib.StripTables(async url=>table(url.split('/').at(-1)),()=>early?.update(),{limit:12,errorMs:30_000,now:()=>c.now,schedule:c.schedule});
   const snaps=new Map([['/snap',{data:{},at:0}]]);
@@ -228,8 +228,7 @@ test('activity: fetches count until their timing entry, a failure or the body wa
 
 test('the page\'s snapshot address and strip inputs come from shared helpers',()=>{
   const D=selection.VIS_DEFAULTS;
-  // The page's former inline snapshot address for its defaults.
-  assert.equal(selection.arraySnapshotUrl(D),'/api/science/array?resolution=full&statistic=latest&mode=auto&reference=raw&reference_input=8&hours=24&fmin=390.625&fmax=484.375&images=none');
+  assert.equal(selection.arraySnapshotUrl(D),'/api/science/array?resolution=full&statistic=latest&mode=auto&reference=raw&reference_input=8&hours=24&fmin=390.625&fmax=484.375&images=none&spectra=real&matrix=none');
   assert.match(selection.arraySnapshotUrl({...D,mode:'cross',view:'dynamic',referenceInput:9}),/statistic=latest&mode=cross&reference=raw&reference_input=9/);
   const data={inputs:[{packet_idx:8},{packet_idx:9},{packet_idx:31}],default_inputs:[31,8,40]};
   assert.deepEqual(selection.stripInputsOf(null,data),[31,8],'the beamforming preset, wired only');

@@ -201,35 +201,42 @@ def select_baselines(
 
 
 # -- layout, positions, cal --------------------------------------------
-_positions_cache: dict[tuple[str, float], dict[int, tuple[float, float, float]]] = {}
+_positions_cache: dict[tuple, dict[int, tuple[float, float, float]]] = {}
 
 
 def input_positions(layout_path: str | Path | None = None) -> dict[int, tuple[float, float, float]]:
-    """packet_idx -> ENU position in metres, from ``AntennaMapping``.
+    """packet_idx -> ENU position in metres, from ``AntennaMapping``; for a
+    provisional map, from the array layout (:func:`rowmap.read_inputs`).
 
-    Cached on (path, mtime) so a fringe-stop request does not re-parse the layout
-    every time, while a re-pointed ``current`` symlink still takes effect.
+    Cached on the identity of the files read (:func:`rowmap.layout_version`) so
+    a fringe-stop request does not re-parse the layout every time, while a
+    re-pointed ``current`` symlink still takes effect.
     """
     from casm_io.correlator.mapping import AntennaMapping
 
     path = Path(layout_path if layout_path is not None else rowmap.array_layout())
     try:
-        key = (str(path.resolve()), path.stat().st_mtime)
+        key = rowmap.layout_version(path)
     except OSError as exc:
         raise HTTPException(status_code=503, detail=f"layout unreadable: {exc}") from exc
     cached = _positions_cache.get(key)
     if cached is not None:
         return cached
-    mapping = AntennaMapping.load(str(path))
-    df = mapping.dataframe
+    inputs = rowmap.read_inputs(path)
+    if any(rowmap.is_provisional(row) for row in inputs):
+        # AntennaMapping needs an antenna number and a pol in every row.
+        rows = [(row.get("packet_idx"), [row.get(axis) for axis in "xyz"]) for row in inputs]
+    else:
+        table = AntennaMapping.load(str(path)).dataframe
+        rows = [(row["packet_index"], [row.get(axis) for axis in ("x_m", "y_m", "z_m")]) for _, row in table.iterrows()]
     out: dict[int, tuple[float, float, float]] = {}
-    for _, row in df.iterrows():
+    for packet_idx, values in rows:
         try:
-            xyz = (float(row["x_m"]), float(row["y_m"]), float(row["z_m"]))
-        except (KeyError, TypeError, ValueError):
+            x, y, z = (float(value) for value in values)
+        except (TypeError, ValueError):
             continue
-        if all(np.isfinite(xyz)):  # blank = position unknown
-            out[int(row["packet_index"])] = xyz
+        if np.isfinite([x, y, z]).all():  # blank = position unknown
+            out[int(packet_idx)] = (x, y, z)
     _positions_cache.clear()
     _positions_cache[key] = out
     return out
@@ -242,6 +249,8 @@ def positions_array(inputs: Sequence[int]) -> np.ndarray:
     if missing and not table:
         raise HTTPException(status_code=409, detail="Antenna positions are unknown for the rebuilt array; "
                             "fringe-stopping needs them. Use ref=raw.")
+    if missing and rowmap.ARRAY.get("layout") is not None:
+        raise HTTPException(status_code=409, detail=f"No antenna position for input(s) {missing}; fringe-stopping needs it")
     if missing:
         raise HTTPException(
             status_code=503,

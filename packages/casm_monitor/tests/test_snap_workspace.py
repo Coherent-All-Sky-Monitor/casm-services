@@ -85,6 +85,39 @@ def test_board_overview_reuses_dark_renderer_and_invalidates_on_acquisition(work
     assert artifact(first['id'], 'spectrum.png').path.read_bytes() == b'fixturePNG'
 
 
+def test_prepared_board_figure_waits_for_the_last_read_and_for_a_visitor(workspace, monkeypatch):
+    settings, store, calls, source, render, artifact = workspace
+    from types import SimpleNamespace
+    from casm_monitor.figures import snap_figures
+    from casm_monitor.jobs import snap_read
+    from casm_monitor.web import snap_spectra
+    reads = {'fixture': {'ts': 100, 'shard_id': 7}}
+    monkeypatch.setattr(snap_read, 'latest_reads', lambda reader: reads)
+    monkeypatch.setattr('casm_monitor.web.snaps.snap_inventory', lambda settings: [{'ip': 'fixture', 'role': 'antenna', 'feng_id': 0}])
+    monkeypatch.setattr(snap_figures, 'render_kind', lambda *a, **k: calls.append(k) or ({'2x': b'fixturePNG'}, {}))
+    spectra = snap_spectra.build_router(settings, store)
+    spectra.prewarm = lambda: None
+    monkeypatch.setattr(snap_spectra, 'build_router', lambda *a: spectra)
+    now = 100 + module.READS_SETTLED_S - 1
+    monkeypatch.setattr(module, 'time', SimpleNamespace(time=lambda: now))
+    router = module.build_router(settings, store)
+    route = next(r.endpoint for r in router.routes
+                 if isinstance(r, APIRoute) and r.path == '/api/snap-workspace/board-overview')
+    router.prepare()
+    assert not calls  # another board may still be read
+    now += 1
+    router.prepare()
+    router.prepare()
+    assert len(calls) == 1
+    views = module.cache_dir(settings) / 'snap_views'
+    assert not views.exists() or not list(views.iterdir())
+    shown = route()
+    assert len(calls) == 1
+    assert artifact(shown['id'], 'spectrum.png').path.read_bytes() == b'fixturePNG'
+    router.prepare()  # already on disk
+    assert len(calls) == 1
+
+
 def test_reuses_history_and_power_conversion(workspace):
     settings, store, calls, source, render, artifact = workspace
     shard_id = register(store, [2, 1, 3])

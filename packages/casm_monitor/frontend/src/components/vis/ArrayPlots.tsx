@@ -12,24 +12,28 @@ import {ElevationStrip} from './ElevationStrip';
 import {rasterPlace} from './rasterPlace';
 import {elevationLines,stripHeight,SKY_SOURCES} from './skyEvents';
 import type {SkyEvents,SkySource} from './skyEvents';
+import type {CodeScale} from '../../lib/spectrumCodes';
 import {baselineComponents,baselineDescription,baselineMetres} from './baselineGeometry';
-import {boards,isProvisional} from './provisionalInputs';
+import {boards} from './provisionalInputs';
+import {isPlaced,location,noPositions,stationRows} from './stations';
 
 export type Quantity = "amp" | "real" | "imag" | "phase";
-/** `provisional`: a provisional-layout input; `station` is its full label, `antenna` is no antenna number and `position_enu_m` is null. */
+/** `provisional`: a provisional-layout input; `station` is its full label, `antenna` is no antenna number and `position_enu_m` is null when the array layout does not list it. */
 export type Antenna = {packet_idx:number; antenna:number; station:string; position_enu_m:number[]; snap?:number|null; slot?:string|null; adc?:number|null; beamforming?:boolean|null;
-  provisional?:boolean; label?:string; plank?:string|null; pol?:string|null};
+  provisional?:boolean; label?:string; plank?:string|null; pol?:string|null; corr_input?:number|null};
 export function wiringLabel(a:Antenna) {return `SNAP ${a.snap??'?'} · SLOT ${a.slot??'?'} · ADC ${a.adc??'?'}`;}
 export function BaselineLabel({antenna,reference}:{antenna:Antenna;reference:Antenna|undefined}){
-  if(antenna.packet_idx===reference?.packet_idx||antenna.provisional)return null;
+  if(antenna.packet_idx===reference?.packet_idx||[antenna,reference].some(a=>a&&!isPlaced(a)))return null;
   const b=baselineComponents(antenna,reference);
   return <small className="baseline-label" title={baselineDescription(antenna,reference)} data-reference={reference?.packet_idx}>
     <span>NS {baselineMetres(b?.ns)} m</span><span>EW {baselineMetres(b?.ew)} m</span>
   </small>;
 }
 export type Tile = {src:string;scale:string;min:number;max:number;log:boolean;width:number;height:number;time_start?:number;time_end?:number;hover_url?:string};
-export type Panel = {input:number;pair:number[];is_auto:boolean;valid_fraction:number;spectra:Record<Quantity,{latest:(number|null)[];mean:(number|null)[]}>;images:Partial<Record<Quantity,Tile>>;power_images?:Partial<Record<PowerScale,Tile>>};
-export type Snapshot = {native_resolution?:boolean;channel_width_mhz?:number;preview_channel_width_mhz?:number;preview_channels?:number;inputs:Antenna[];default_inputs:number[];membership:{status:string;product_id:string|null};reference_input:number;reference:string;reference_altitude?:ReferenceAltitude;mode:string;panels:Panel[];freq_mhz:number[];t0:number;t1:number;samples:number;integration_s:number;matrix:Record<Quantity,(number|null)[][]>;provenance:Record<string,unknown>;
+export type Panel = {input:number;pair:number[];is_auto:boolean;valid_fraction:number;
+  /** The quantity asked for, as codes (lib/spectrumCodes.ts). */
+  spectra:Partial<Record<Quantity,{latest?:string;mean?:string}>>;images:Partial<Record<Quantity,Tile>>;power_images?:Partial<Record<PowerScale,Tile>>};
+export type Snapshot = {native_resolution?:boolean;channel_width_mhz?:number;preview_channel_width_mhz?:number;preview_channels?:number;inputs:Antenna[];default_inputs:number[];membership:{status:string;product_id:string|null};reference_input:number;reference:string;reference_altitude?:ReferenceAltitude;mode:string;panels:Panel[];freq_mhz:number[];t0:number;t1:number;samples:number;integration_s:number;spectrum_codes?:CodeScale;provenance:Record<string,unknown>;
   /** Provisional layout only (rebuiltLines). */
   provisional?:{date?:string|null;note?:string|null;id?:string}|null;positions_note?:string;selection_note?:string;
   not_correlated?:{packet_idx:number;label?:string|null;note:string}[];rewired?:{ts:number;note?:string|null}|null;reindexed?:{ts:number;note?:string|null}|null;frequency_note?:string|null;
@@ -38,12 +42,12 @@ export type Snapshot = {native_resolution?:boolean;channel_width_mhz?:number;pre
 export const QUANTITIES: [Quantity,string][] = [["amp","|V|"],["real","Real(V)"],["imag","Imag(V)"],["phase","Phase"]];
 export function number(v:number|null|undefined) {if(v==null||!Number.isFinite(v))return "N/A";if(v===0)return "0";return Math.abs(v)>=1e4||Math.abs(v)<.01?v.toExponential(1):Number(v.toPrecision(3)).toString();}
 export {clock};
-export function location(a:Antenna) {const m=/N(\d+)E(\d+)/.exec(a.station??"");return {row:m?Number(m[1]):0,col:m?Number(m[2]):1};}
+export {location};
 
 export function LayoutMap({inputs,selected,reference,mode,onToggle}:{inputs:Antenna[];selected:number[];reference:number;mode:string;onToggle:(p:number)=>void}) {
-  if(isProvisional(inputs))return <InputMap inputs={inputs} selected={selected} reference={reference} mode={mode} onToggle={onToggle}/>;
-  const rows=[...new Set(inputs.map(a=>location(a).row))].sort((a,b)=>b-a);
-  return <div className="array-map" aria-label="Antenna layout. North is up; east is right."><div className="array-map-heading"><span>North ↑</span><span>East →</span></div><div className="array-map-grid"><span/>{[1,2,3,4,5,6].map(c=><span className="map-col" key={c}>E{c}</span>)}{rows.map(row=><div className="array-map-row" key={row}><span className="map-row">N{String(row).padStart(2,"0")}</span>{[1,2,3,4,5,6].map(col=>{const a=inputs.find(i=>location(i).row===row&&location(i).col===col);return a?<button type="button" key={col} aria-pressed={selected.includes(a.packet_idx)} aria-label={`${a.station}, antenna ${a.antenna}`} title={`${a.station} · ant ${a.antenna} · ${a.beamforming===true?'Beamforming':a.beamforming===false?'Wired, outside beamforming':'Membership unknown'} · ${selected.includes(a.packet_idx)?'shown':'hidden'}${mode==='cross'&&a.packet_idx===reference?' · reference':''}`} className={`map-antenna ${a.beamforming?'beamforming':''} ${selected.includes(a.packet_idx)?'selected':''} ${mode==='cross'&&a.packet_idx===reference?'reference':''}`} onClick={()=>onToggle(a.packet_idx)}>{a.antenna}</button>:<span key={col} className="map-empty" title={`N${String(row).padStart(2,"0")}E${col}: no wired antenna`} aria-label={`N${String(row).padStart(2,"0")}E${col}: no wired antenna`}>×</span>;})}</div>)}</div><p>Green: beamforming · blue: other wired · dashed: hidden · × empty</p></div>;
+  if(noPositions(inputs))return <InputMap inputs={inputs} selected={selected} reference={reference} mode={mode} onToggle={onToggle}/>;
+  const {rows}=stationRows(inputs);
+  return <div className="array-map" aria-label="Antenna layout. North is up; east is right."><div className="array-map-heading"><span>North ↑</span><span>East →</span></div><div className="array-map-grid"><span/>{[1,2,3,4,5,6].map(c=><span className="map-col" key={c}>E{c}</span>)}{rows.map(({name,cells})=><div className="array-map-row" key={name}><span className="map-row">{name}</span>{cells.map(([a],i)=>{const col=i+1;return a?<button type="button" key={col} aria-pressed={selected.includes(a.packet_idx)} aria-label={`${a.station}, antenna ${a.antenna}`} title={`${a.station} · ant ${a.antenna} · ${a.beamforming===true?'Beamforming':a.beamforming===false?'Wired, outside beamforming':'Membership unknown'} · ${selected.includes(a.packet_idx)?'shown':'hidden'}${mode==='cross'&&a.packet_idx===reference?' · reference':''}`} className={`map-antenna ${a.beamforming?'beamforming':''} ${selected.includes(a.packet_idx)?'selected':''} ${mode==='cross'&&a.packet_idx===reference?'reference':''}`} onClick={()=>onToggle(a.packet_idx)}>{a.antenna}</button>:<span key={col} className="map-empty" title={`${name}E${col}: no wired antenna`} aria-label={`${name}E${col}: no wired antenna`}>×</span>;})}</div>)}</div><p>Green: beamforming · blue: other wired · dashed: hidden · × empty</p></div>;
 }
 
 const ADCS=[0,1,2,3,4,5,6,7,8,9,10,11];
@@ -64,13 +68,13 @@ export const quantityLabel = (q:Quantity) => QUANTITIES.find(([key])=>key===q)![
 export const quantityUnits = (q:Quantity) => q==='phase'?'rad':'counts';
 export const axisLabel = (q:Quantity) => `${quantityLabel(q)} (${quantityUnits(q)})`;
 
-export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{values:(number|null)[];freq:number[];quantity:Quantity;log?:boolean;range?:[number,number];powerScale?:PowerScale}) {
+export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{values:(number|null)[]|Float32Array;freq:number[];quantity:Quantity;log?:boolean;range?:[number,number];powerScale?:PowerScale}) {
   const [hover,setHover]=useState<number|null>(null);
   const target=useRef<SVGSVGElement>(null),clip=useId().replace(/:/g,'');
   const label=powerScale?powerLabel(powerScale):axisLabel(quantity);
   const base=useMemo(()=>{
     const transform=(v:number|null)=>powerScale?powerValue(v,powerScale):v==null||!Number.isFinite(v)||(log&&v<=0)?null:log?Math.log10(v):v;
-    const data=values.map(transform),finite=data.filter((v):v is number=>v!==null);
+    const data=Array.from(values,transform),finite=data.filter((v):v is number=>v!==null);
     let lo=range?transform(range[0])??0:Math.min(...finite),hi=range?transform(range[1])??1:Math.max(...finite);
     if(quantity==='phase'){lo=-Math.PI;hi=Math.PI;}
     else if(!Number.isFinite(lo)||!Number.isFinite(hi)){lo=0;hi=1;}
@@ -120,7 +124,7 @@ export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{valu
       <path d={chart.path} clipPath={`url(#${clip})`}/>
     </svg>
     <RangeGesture target={target} region={[64/324,12/192,244/324,137/192]} nav={nav} onStart={()=>setHover(null)}/>
-    <span className="spectrum-readout">{hover!==null?`${freq[hover].toFixed(3)} MHz · ${number(powerScale?powerValue(values[hover],powerScale):values[hover])} ${powerScale==='db'?'dB':quantityUnits(quantity)}`:powerScale==='db'&&values.some(v=>v!==null&&Number.isFinite(v)&&v<=0)?'Non-positive power is blank in dB · use Linear':nav.context?.mode==='box'?'Drag to zoom · hover for values':'Hover for values'}</span>
+    <span className="spectrum-readout">{hover!==null?`${freq[hover].toFixed(3)} MHz · ${number(powerScale?powerValue(values[hover],powerScale):values[hover])} ${powerScale==='db'?'dB':quantityUnits(quantity)}`:powerScale==='db'&&Array.from(values).some(v=>v!==null&&Number.isFinite(v)&&v<=0)?'Non-positive power is blank in dB · use Linear':nav.context?.mode==='box'?'Drag to zoom · hover for values':'Hover for values'}</span>
   </div>;
 }
 

@@ -2,6 +2,7 @@ import gzip
 import json
 import math
 import threading
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import numpy as np
@@ -56,7 +57,7 @@ def native(monkeypatch, settings, store, shard_writer):
 def table(client, mode='cross', inputs='2,8,18', **extra):
     r = client.get('/api/science/array/strips', params=dict(inputs=inputs, mode=mode, reference_input=8, **extra))
     assert r.status_code == 200, r.text
-    return r.json()
+    return strips.full_axis(r.json())
 
 
 def decode(body):
@@ -67,7 +68,7 @@ def decode(body):
     if meta['code'] == 'f32':
         return meta, data.reshape(4, -1).T.copy().view('<f4').reshape(meta['shape'])
     if meta['code'] == 'bin8':
-        return meta, (np.cumsum(data.reshape(meta['shape']).astype(np.int64), axis=1) & 0xFF).astype(np.uint32)
+        return meta, (np.cumsum(data.reshape(meta['shape']).astype(np.int64), axis=1) & meta.get('levels', 0xFF)).astype(np.uint32)
     lanes = data.reshape(2, -1).astype(np.int64)
     codes = ((lanes[0] << 8) | lanes[1]).reshape(meta['shape'])
     if meta['code'] == 'log16':
@@ -114,9 +115,9 @@ def sun_stopped(z, times, freq, rows, source='sun'):
 
 
 def test_table_covers_window_in_strips_of_at_most_eight(native):
-    client, _, _, _, times = native
+    client, _, manifests, _, times = native
     m = table(client, hours=24)
-    assert m['version'] == strips.TABLE_VERSION == 3 and m['format'] == strips.STRIP_FORMAT == 3
+    assert m['version'] == strips.TABLE_VERSION == 4 and m['format'] == strips.STRIP_FORMAT == 3
     assert m['times'] == times.tolist()
     assert m['first'] == 0 and m['end'] == times[-1] and m['integration_s'] == DT_S
     assert m['pairs'] == [[2, 8], [8, 8], [18, 8]] and len(m['freq_mhz']) == NCHAN
@@ -126,9 +127,25 @@ def test_table_covers_window_in_strips_of_at_most_eight(native):
         assert 1 <= c['count'] <= strips.STRIP_ROWS
         assert len({(math.floor(t/movie.GRID_S), strips.strip_part(t)) for t in part}) == 1
         assert f"format={strips.STRIP_FORMAT}" in c['url'] and c['url'].count('v=' + c['v']) == 1
-    names = strips.PALETTES
-    assert all(m['palettes'][n] == colour_table(n)[1][:colour_table(n)[0]].tolist() for n in names)
+    assert m['freq_mhz'] == manifests.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24.,
+                                               end=None, fmin=390.625, fmax=484.375)['freq_mhz']
     assert m['missing_rgb'] == list(colour_table('magma')[1][-1])
+
+
+def test_the_page_carries_the_colours_of_the_server():
+    held = json.loads((Path(strips.__file__).parents[2] / 'frontend/src/lib/stripColours.json').read_text())
+    assert held == strips.colours()
+    for name in strips.PALETTES:
+        n, rgb = colour_table(name)
+        assert held['palettes'][name] == ''.join(f'{c:02x}' for row in rgb[:n].tolist() for c in row)
+
+
+def test_a_table_keeps_frequencies_that_are_not_evenly_spaced():
+    even, uneven = dict(id='a', freq_mhz=[484.375 - k * .030517578125 for k in range(3072)]), dict(id='a', freq_mhz=[3., 2., .5])
+    assert strips.short_axis(even) == dict(id='a', freq_axis=[484.375, -.030517578125, 3072])
+    assert strips.short_axis(uneven) == strips.full_axis(uneven) == uneven
+    assert strips.full_axis(strips.short_axis(even)) == even
+    assert strips.short_axis(dict(freq_mhz=[400.])) == dict(freq_axis=[400., 0., 1])
 
 
 def test_short_window_starts_at_its_first_integration_and_keeps_whole_strips(native):
@@ -186,7 +203,7 @@ def test_format3_is_the_default_with_coarser_steps_and_format2_still_served(nati
     """A new format number: new URLs and ETags, so cached format 2 strips never mix in."""
     client, playback, _, _, _ = native
     m = table(client)
-    assert strips.FORMATS == (1, 2, 3) and all('&format=3' in c['url'] for c in m['chunks'])
+    assert strips.FORMATS == (1, 2, 3, 4) and all('&format=3' in c['url'] for c in m['chunks'])
     for encoding in ('amp', 'power', 'real', 'imag'):
         two, three = strips.LOG_CODES[2][encoding], strips.LOG_CODES[3][encoding]
         assert two[:2] == three[:2] and three[2] >= two[2] and three[3] >= two[3]
@@ -202,14 +219,184 @@ def test_format3_is_the_default_with_coarser_steps_and_format2_still_served(nati
     np.testing.assert_array_equal(p3[1], p2[1])
 
 
-def test_strip_replies_are_gzipped_at_the_strip_level(native, monkeypatch):
-    client, playback, _, _, _ = native
+def test_sketch_holds_every_fourth_integration_of_every_channel(native):
+    """The picture drawn first: rows and channels of the full strips, in coarser fixed steps."""
+    client, _, _, z, times = native
     m = table(client)
-    levels = []
-    original = gzip.compress
-    monkeypatch.setattr(movie.gzip, 'compress', lambda body, compresslevel=9, mtime=None: levels.append(compresslevel) or original(body, compresslevel, mtime=mtime))
+    sketch = m['sketch']
+    buckets = [math.floor(t / movie.GRID_S) for t in times]
+    expected = [t for b in sorted(set(buckets)) for t in [t for t, k in zip(times.tolist(), buckets) if k == b][::4]]
+    assert sketch['step'] == strips.SKETCH_STEP == 4 and sketch['times'] == expected
+    assert len(sketch['chunks']) == len(set(buckets)) and sum(c['count'] for c in sketch['chunks']) == len(expected)
+    for c in sketch['chunks']:
+        stamps = sketch['times'][c['first']:c['first'] + c['count']]
+        rows = [times.tolist().index(t) for t in stamps]
+        assert '&step=4' in c['url'] and '&format=4' in c['url']
+        for encoding, quantity in (('amp', np.abs), ('real', np.real), ('imag', np.imag)):
+            meta, codes = fetch(client, c, encoding)
+            assert meta['version'] == 4 and meta['times'] == stamps and meta['shape'] == [3, NCHAN, len(rows)]
+            for k, target in enumerate((2, 8, 18)):
+                exact = quantity(target_values(z, rows, target).T).astype(np.float32).astype(float)
+                got, seen = code_values(meta, codes[k], k), np.isfinite(exact) & (exact != 0)
+                np.testing.assert_array_equal(np.isnan(got), ~np.isfinite(exact))
+                error = np.abs(meta['db_factor'] * np.log10(np.abs(got[seen]) / np.abs(exact[seen])))
+                assert error.max(initial=0) <= meta['steps'][k] / 2 + 1e-9
+        meta, codes = fetch(client, c, 'phase')
+        n, levels = meta['bins'], meta['levels']
+        assert levels == 63 and codes.max() <= levels
+        for k, target in enumerate((2, 8, 18)):
+            bins = colour_indices(phase(target_values(z, rows, target)).T.astype(np.float32), -np.pi, np.pi, False, n)
+            drawn = np.where(codes[k] == levels, n, (2 * codes[k] + 1) * n // (2 * levels))
+            np.testing.assert_array_equal(drawn == n, bins == n)
+            assert np.abs(drawn.astype(int) - bins.astype(int)).max() <= 5
+    # Zero phase stays the palette's middle bin in both codings.
+    assert [(2 * (255 * L // 510) + 1) * 510 // (2 * L) for L in strips.PHASE_LEVELS.values()] == [255] * 3
+
+
+def test_only_the_newest_sketch_strip_changes_with_time(native):
+    client, _, _, _, times = native
+    urls = {end: [c['url'] for c in table(client, end=times[end])['sketch']['chunks']] for end in (-1, -2, -9)}
+    assert urls[-1][:-1] == urls[-9][:len(urls[-1]) - 1]
+    # Between sampled integrations the newest strip keeps its address too.
+    newest = [t for t in times if math.floor(t / movie.GRID_S) == math.floor(times[-1] / movie.GRID_S)]
+    assert (urls[-1] == urls[-2]) == bool((len(newest) - 1) % 4)
+
+
+def test_sketch_addresses_are_checked(native):
+    client, _, _, _, _ = native
+    m = table(client)
+    full, sketch = m['chunks'][0]['url'], m['sketch']['chunks'][0]['url']
+    assert get(client, sketch.replace('format=4', 'format=3'), 'amp').status_code == 400
+    assert get(client, full.replace('format=3', 'format=4'), 'amp').status_code == 400
+    assert get(client, sketch.replace('step=4', 'step=2'), 'amp').status_code == 400
+    assert get(client, sketch, 'hover', pair=0, view='amp').status_code == 400
+    # Another first integration is another sample: refused, never drawn at the wrong time.
+    t1 = m['sketch']['times'][m['sketch']['chunks'][0]['count'] - 1]
+    assert get(client, sketch.replace(f't1={t1!r}', f't1={t1 + DT_S!r}'), 'amp').status_code == 409
+
+
+def test_sketches_with_a_source_reference_match_the_full_strips(native):
+    client, _, _, z, times = native
+    m = table(client, reference='sun')
+    c = m['sketch']['chunks'][0]
+    rows = [times.tolist().index(t) for t in m['sketch']['times'][:c['count']]]
+    stopped = sun_stopped(z, times, m['freq_mhz'], rows)
+    meta, codes = fetch(client, c, 'real')
+    got, exact = code_values(meta, codes[0], 0), np.real(stopped[:, 0]).T
+    seen = np.abs(exact) > 1e-3
+    assert np.abs(20 * np.log10(np.abs(got[seen] / exact[seen]))).max() <= .5 + 1e-3
+
+
+def history(client, mode='cross', inputs='2,8,18', **extra):
+    r = client.get('/api/science/array/history-strips', params=dict(inputs=inputs, mode=mode, reference_input=8, **extra))
+    assert r.status_code == 200, r.text
+    return strips.full_axis(r.json())
+
+
+@pytest.mark.parametrize('mode', ('auto', 'cross'))
+def test_history_tables_name_the_live_tables_strips(native, mode):
+    client, _, _, _, times = native
+    live, m = table(client, mode, end=times[-1]), history(client, mode, end=times[-1])
+    assert [c['url'] for c in m['chunks']] == [c['url'] for c in live['chunks']]
+    assert [c['url'] for c in m['sketch']['chunks']] == [c['url'] for c in live['sketch']['chunks']]
+    assert m['times'] == live['times'] == times.tolist() and m['pairs'] == live['pairs']
+    # An older period names the same strips, the newest aside.
+    older = history(client, mode, end=times[-9])
+    assert [c['url'] for c in older['chunks']][:-1] == [c['url'] for c in m['chunks']][:len(older['chunks']) - 1]
+
+
+def test_a_history_table_describes_its_movie(native):
+    client, playback, _, _, times = native
+    ask = dict(end=times[-1], window_hours=.5, fmin=400., fmax=470.)
+    m = history(client, **ask)
+    movie_ = m['movie']
+    old = playback.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, resolution='full', **ask)
+    for name in ('first_frame', 'data_first_frame', 'start', 'end', 'window_s', 'lst', 'inputs', 'id'):
+        assert movie_[name] == old[name], name
+    assert len(movie_['lst']) == len(m['times']) and m['freq_mhz'] == old['freq_mhz']
+    assert movie_['selection']['window_hours'] == .5 and movie_['native_resolution']
+    fetch(client, m['chunks'][0], 'amp')
+
+
+def test_history_tables_cover_the_window_before_the_period(native, shard_writer):
+    client, _, _, z, times = native
+    # One more integration a day after the 20th: the last day starts there, shown with 20 min before it.
+    end = float(times[20] + 86400.)
+    shard_writer.write(STREAM_FULL, z[:1], t0=end, t1=end, meta=dict(t=[end], inputs=[2, 8, 18], nchan=NCHAN, freq_top_mhz=484.25, chan_bw_mhz=1.953125))
+    m = history(client, end=end, window_hours=1/3)
+    first, before = m['movie']['first_frame'], m['movie']['data_first_frame']
+    assert m['times'][first] == times[20] and before < first
+    assert times[20] - 1200 <= m['times'][before] < times[20] - 1200 + 2*DT_S
+    bare = history(client, end=end, window_hours=1/3, include_context=False)
+    assert bare['times'][bare['movie']['first_frame']] == times[20]
+
+
+def test_a_whole_board_fits_an_all_pairs_history(native):
+    # 12 inputs with every pair of them at the array's 3,072 channels.
+    assert 78 * 3072 <= movie.MAX_PAIR_CHANNELS
+    client = native[0]
+    m = history(client, 'matrix')
+    assert m['pairs'] == [[2, 2], [2, 8], [2, 18], [8, 8], [8, 18], [18, 18]]
+    fetch(client, m['chunks'][0], 'amp')
+
+
+def test_boards_of_one_page_share_a_shard_list_until_a_strip_is_refused(native, store, monkeypatch):
+    client, playback, _, _, times = native
+    reads = []
+    real = movie.row_axes
+    monkeypatch.setattr(movie, 'row_axes', lambda *a, **k: reads.append(1) or real(*a, **k))
+    history(client, inputs='2,8', end=times[-1])
+    m = history(client, inputs='18', end=times[-1])
+    assert len(reads) == 1
+    store.execute('DELETE FROM shards WHERE t0 <= ?', (times[m['chunks'][0]['count'] - 1],))
+    assert get(client, m['chunks'][0]['url'], 'amp').status_code == 410
+    fresh = history(client, inputs='18', end=times[-1])
+    assert len(reads) == 2 and len(fresh['times']) < len(m['times'])
+
+
+def test_history_parameters_are_checked(native):
+    client = native[0]
+    for change in (dict(mode='sideways'), dict(span_days=5), dict(window_hours=25), dict(inputs='2,x'), dict(reference='mars'), dict(fmin=480., fmax=400.)):
+        assert client.get('/api/science/array/history-strips', params=dict(inputs='2,8', mode='cross', reference_input=8) | change).status_code == 400
+
+
+def test_ready_sketches_are_held_before_a_visit(native):
+    _, playback, manifests, _, times = native
+    view = dict(inputs=[dict(packet_idx=i, slot='A', adc=k) for k, i in enumerate((2, 8, 18))], default_inputs=[2, 8, 18],
+                reference_input=8, t1=times[-1])
+    ready = strips.ReadySketches(manifests, playback, lambda: gzip.compress(json.dumps(view).encode(), mtime=0))
+    ready.prepare()
+    m = manifests.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24., end=times[-1],
+                           fmin=390.625, fmax=484.375)
+    held = {(strips.strip_spec(c['url']).key, f'strip4-{e}', False) for c in m['sketch']['chunks'] for e in ('amp', 'phase')}
+    assert held <= set(playback.encoded) and len(ready.specs) == 3 * len(m['sketch']['chunks'])
+    playback.encoded.clear(); playback.encoded_bytes = 0
+    ready.prepare()  # dropped replies are made again without new data
+    assert held <= set(playback.encoded)
+
+    def nothing_saved():
+        raise strips.HTTPException(404, 'no visibilities')
+    strips.ReadySketches(manifests, playback, nothing_saved).prepare()
+
+
+def test_page_sets_follow_the_page():
+    inputs = [dict(packet_idx=p, slot='BA'[p // 40], adc=p % 40) for p in range(80)]
+    assert strips.page_sets(inputs, {5, 3, 41}) == [[3, 5, 41]]
+    assert strips.page_sets(inputs, set(range(80))) == [list(range(40, 72)), list(range(72, 80)), list(range(32)), list(range(32, 40))]
+    assert strips.page_sets(inputs, set()) == []
+
+
+def test_strip_replies_match_runs_only(native):
+    """Channel differences of noisy codes: fewer bytes than gzip level 4, the same strip."""
+    client, _, _, _, _ = native
+    m = table(client)
     r = get(client, m['chunks'][0]['url'], 'amp', headers={'Accept-Encoding': 'gzip'})
-    assert r.status_code == 200 and levels == [strips.STRIP_GZIP_LEVEL] == [4]
+    assert r.status_code == 200 and r.headers['content-encoding'] == 'gzip'
+    codes = np.random.default_rng(3).normal(100, 6, size=(4, 3072, 8)).astype(np.uint16)
+    for body in (strips.lanes(strips.channel_residuals(codes, 16), 2), strips.channel_residuals(codes, 8).tobytes()):
+        packed = strips.strip_gzip(body)
+        assert gzip.decompress(packed) == body and packed == strips.strip_gzip(body)
+        assert len(packed) < .97 * len(gzip.compress(body, compresslevel=4))
 
 
 def test_coarse_log_codes_round_trip_within_half_a_step():
@@ -491,6 +678,57 @@ def test_validator_gives_304_409_and_410(native, store):
     assert get(client, oldest['url'], 'real').status_code == 410
 
 
+def group_url(m, chunks, encoding='amp'):
+    """Address of several strips of one table as one request, as the page builds it."""
+    split = urlsplit(chunks[0]['url'])
+    shared = [(k, v) for k, v in parse_qsl(split.query) if k not in ('bucket', 't0', 't1', 'v')]
+    parts = [('part', ','.join(dict(parse_qsl(urlsplit(c['url']).query))[k] for k in ('bucket', 't0', 't1', 'v'))) for c in chunks]
+    return f'{split.path}-group?' + urlencode([*shared, ('encoding', encoding), *parts])
+
+
+def frames(body):
+    """The gzip strips of a joined reply."""
+    out = []
+    while body:
+        size = int.from_bytes(body[:4], 'little')
+        out.append(body[4:4+size])
+        body = body[4+size:]
+    return out
+
+
+@pytest.mark.parametrize('encoding', ['amp', 'phase'])
+def test_a_joined_reply_holds_the_same_strips_in_the_order_asked(native, encoding):
+    client = native[0]
+    m = table(client)
+    chunks = m['chunks'][::-1][:3]
+    r = client.get(group_url(m, chunks, encoding))
+    assert r.status_code == 200 and r.headers['cache-control'] == 'no-store'
+    assert [gzip.decompress(f) for f in frames(r.content)] == [get(client, c['url'], encoding).content for c in chunks]
+
+
+def test_a_joined_request_is_checked_before_reads(native, monkeypatch):
+    client = native[0]
+    m = table(client)
+    url = group_url(m, m['chunks'][:1])
+    monkeypatch.setattr(movie.PlaybackStore, '_read_cube', lambda *a: pytest.fail('read'))
+    bare = url[:url.index('&part=')]
+    part = url[url.index('&part='):]
+    for bad in (bare, bare + '&part=1,2,3', bare + '&part=a,b,c,d', bare + part*(strips.GROUP_STRIPS+1),
+                url.replace('encoding=amp', 'encoding=hover')):
+        assert client.get(bad).status_code == 400, bad
+
+
+def test_a_strip_that_fails_in_a_joined_reply_gives_its_status_first_or_ends_the_reply(native, store):
+    client, playback, _, _, times = native
+    m = table(client)
+    oldest, newest = m['chunks'][0], m['chunks'][-1]
+    store.execute('DELETE FROM shards WHERE t0 <= ?', (times[oldest['count'] - 1],))
+    assert client.get(group_url(m, [oldest, newest])).status_code == 410
+    r = client.get(group_url(m, [newest, oldest]))
+    assert r.status_code == 200
+    assert [gzip.decompress(f) for f in frames(r.content)] == [get(client, newest['url'], 'amp').content]
+
+
 def test_strips_share_the_playback_reply_budget_and_one_read(native, monkeypatch):
     client, playback, _, _, _ = native
     m = table(client)
@@ -539,7 +777,7 @@ def test_table_reply_is_the_fastapi_json_encoded_once(native):
     assert plain.headers['vary'] == packed.headers['vary'] == 'Accept-Encoding'
     selection = dict(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24., end=None,
                      fmin=390.625, fmax=484.375)
-    assert plain.content == packed.content == JSONResponse(manifests.manifest(**selection)).body
+    assert plain.content == packed.content == JSONResponse(strips.short_axis(manifests.manifest(**selection))).body
     # Encoded once while the table is held; dropped with it.
     assert manifests.reply(**selection) is manifests.reply(**selection)
     for k in range(strips.MANIFEST_ENTRIES):
@@ -558,7 +796,10 @@ def test_snapshot_without_spectra_is_the_full_reply_less_spectra(native, setting
     assert full['panels'] and all(p['spectra'] for p in full['panels'])
     assert light == dict(full, panels=[dict(p, spectra={}) for p in full['panels']])
     assert read(images='none') == full  # the full body is still served beside the light one
-    for extra in (dict(images='amp', spectra='none'), dict(images='none', spectra='some')):
+    bare = read(images='none', spectra='none', matrix='none')
+    assert light['matrix'] and bare == {k: v for k, v in light.items() if k != 'matrix'}
+    for extra in (dict(images='amp', spectra='none'), dict(images='none', spectra='some'), dict(images='amp', spectra='amp'),
+                  dict(images='amp', matrix='none'), dict(images='none', matrix='some')):
         with pytest.raises(HTTPException) as e:
             read(**extra)
         assert e.value.status_code == 400
@@ -571,6 +812,29 @@ def test_snapshot_without_spectra_is_the_full_reply_less_spectra(native, setting
                                                                 statistic='latest', images='none', spectra='none'))
     assert r.status_code == 200 and r.json() == light
     assert TestClient(app).get('/api/science/array', params=dict(images='amp', spectra='none')).status_code == 400
+
+
+@pytest.mark.parametrize('mode', ['auto', 'cross'])
+@pytest.mark.parametrize('statistic', ['latest', 'mean'])
+def test_snapshot_of_one_quantity_holds_its_spectra_in_steps(native, settings, store, mode, statistic):
+    from tests.test_spectrum_codes import decode
+
+    def read(**extra):
+        return json.loads(gzip.decompress(science_array.snapshot(
+            settings, store, hours=24, mode=mode, reference_input=8, resolution='full', statistic=statistic, images='none', **extra)))
+    full = read()
+    for quantity in science_array.QUANTITIES:
+        coded = read(spectra=quantity)
+        scale = coded.pop('spectrum_codes')
+        for old, new in zip(full['panels'], coded['panels']):
+            assert list(new['spectra']) == [quantity]
+            assert list(new['spectra'][quantity]) == (['latest', 'mean'] if statistic == 'mean' else ['latest'])
+            for kind, text in new['spectra'][quantity].items():
+                want, out = np.array(old['spectra'][quantity][kind], dtype=float), decode(text, scale)
+                assert out.shape == (NCHAN,) and np.array_equal(np.isnan(out), np.isnan(want))
+                close = np.isclose(out, want, rtol=0 if quantity == 'phase' else 1.2e-3, atol=9e-4 if quantity == 'phase' else 0)
+                assert (close | np.isnan(want)).all()
+        assert dict(coded, panels=[dict(p, spectra={}) for p in coded['panels']]) == science_array.without_spectra(full)
 
 
 def test_table_requests_with_an_end_skip_the_playback_manifest_until_a_strip_is_refused(native, monkeypatch):

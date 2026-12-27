@@ -99,11 +99,11 @@ def main():
         movie=page.locator('.vis-movie')
         assert movie.locator('canvas[data-power-scale=linear]').count()==16
         index=movie.get_by_label('Visibility saved time').input_value()
-        count=sum('/array/playback?' in url for url in requests)
+        count=sum('/array/history-strips?' in url for url in requests)
         scale('Power (dB)',movie)
         assert movie.get_by_label('Visibility saved time').input_value()==index
         assert movie.locator('canvas[data-power-scale=db]').count()==16
-        assert sum('/array/playback?' in url for url in requests)==count
+        assert sum('/array/history-strips?' in url for url in requests)==count
         movie.locator('.vis-movie-trigger').first.click()
         modal=page.locator('.figure-modal')
         scale('Linear',modal)

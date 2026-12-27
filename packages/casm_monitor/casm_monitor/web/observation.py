@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 
+from ..collectors import rowmap
 from ..collectors.rowmap import read_layout
 from ..observation import cache_dir, inspected_deployment, read_json
 from ..observation_state import observation_state, PROCESS_KEYS
@@ -80,6 +81,8 @@ def build_observation(settings, reader, *, now=None):
                            "geometry_source": "weights product"})
     except (OSError, ValueError, KeyError) as exc:
         error = str(exc)
+    rebuilt = rowmap.rebuild_ts(settings)
+    before_rebuild = rebuilt is not None and not rowmap.layout_describes_rebuild(settings.layout_csv, rebuilt)
     solar = read_json(cache_dir(settings) / "solar.json") or {"status": "unavailable", "caption": "No solar-context product rendered yet"}
     solar.setdefault("caption", "No solar-context product rendered yet; see availability detail.")
     end = parse_iso(solar.get("observed_end"))
@@ -101,7 +104,7 @@ def build_observation(settings, reader, *, now=None):
                                   "deployed_union": len(members) if matching else None},
                        "note": "Wired and intended are current-layout claims. Deployed is the recorded product's union; select a beam for its actual populated slots. Antenna IDs are layout-epoch specific; product coordinates are provided separately.",
                        **({"rebuild_note": "This is the layout of the array before the rebuild: it describes the deployed "
-                                           "weights, not the current inputs."} if getattr(settings, "snap_rewired_ts", None) is not None else {})},
+                                           "weights, not the current inputs."} if before_rebuild else {})},
             "deployment": deployment, "solar": solar,
             "injections": build_injection_overview(settings, now=datetime.fromtimestamp(now, timezone.utc))}
 

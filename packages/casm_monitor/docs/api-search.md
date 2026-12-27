@@ -75,15 +75,20 @@ Open **Search configuration** to check the saved DM/S/N limits, boxcar widths
 and flagging for the running streams. This panel stays current when you move
 the plots to a historical interval.
 
-The 8061 Search (T1) page uses `GET /api/t1?t0=...&t1=...&time_tz=...` for its
-dated plots and `GET /api/t1/status` for independent live stream boxes. The
-latter reads only the gulp ledger and includes current gulp count/rate, age,
-cap hits and ledger-read time; it does not build candidate arrays or plots.
+The 8061 Search (T1) page uses `GET /api/t1?time_tz=...` for the live rolling 24 h,
+`GET /api/t1?t0=...&t1=...&time_tz=...` for dated plots and `GET /api/t1/status`
+for independent live stream boxes. The rolling view names no times, so all
+visitors share one reply. The server rebuilds it every four minutes, the Overview
+activity strip every 90 s, and serves the previous copy until the next is
+complete. The page asks once a minute; an unchanged reply answers `304` without
+a body. The status request reads only the gulp ledger and includes current gulp
+count/rate, age, cap hits and ledger-read time; it does not build candidate
+arrays or plots.
 Empty-gulp fractions remain part of the full dated snapshot. Status checks run
-every 30 seconds while visible; plot windows roll every five minutes.
+every 30 seconds while visible.
 
-Exact-window results use an eight-entry, five-minute server LRU. Each entry
-also keeps its gzip reply, encoded once per set of plot keys (at most four per
+Results use an eight-entry server LRU and expire after five minutes, activity
+strips after two. Each entry also keeps its gzip reply, encoded once per set of plot keys (at most four per
 entry, 512 KiB each, so at most 16 MiB); simultaneous first requests wait for
 that one encode. A rebuilt entry renders again: its PNG is unchanged, but hover
 geometry can differ in the last floating-point bits when another worker thread

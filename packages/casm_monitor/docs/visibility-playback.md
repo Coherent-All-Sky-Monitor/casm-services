@@ -70,13 +70,14 @@ python scripts/check_night_mean.py --base http://localhost:8088 \
 
 ## Open and play history
 
-Open **History** from the **Visibilities** tab. One click opens the viewer, paused, with no
-intermediate page or separate Video playback button. Select the period and antennas,
-then wait for the preparation panel to finish. The panel first reports sequence
-preparation, then shows buffered batches and a calm, determinate progress bar.
-The bar advances only when data arrive; there is no sweeping or pulsing animation. No spectra appear and
-Play stays disabled until the complete selected movie is resident. Scrub, step or
-press Play after it is ready. Closing returns to Live, the default;
+Open **History** from the **Visibilities** tab. The viewer opens paused at the first
+integration of the period and draws at once: first a picture made of every 4th
+integration, then every integration over it. The status line says how far it is
+(`Every 4th integration drawn, filling in the others · 19 of 79 parts`). Every
+frequency channel is there from the first picture on. Colours settle in at most
+two steps: when the panel window is here, and when the period is. Play, step and
+scrub at any time; a part that is not here yet shows the loading shade, and Play
+waits only for the boards on screen. Closing returns to Live, the default;
 opening history stops the array page's minute refresh. The player initially
 uses the selected antennas, reference, quantity, band, processing, arrangement,
 spectrum statistic and panel window. The initial period is the last 24 hours
@@ -90,7 +91,7 @@ Play/pause, previous/next integration, timeline, 0.5-32× speed and Loop operate
 saved integrations only. 1× is one integration per second of playback, not
 real time. The speed menu includes an estimated full-movie duration based on
 the actual saved frame count; the adjacent label estimates time remaining.
-Buffering or slow rendering can extend both estimates. Faster speeds still
+Loading or slow rendering can extend both estimates. Faster speeds still
 visit every saved integration; SNAP playback speeds are unchanged.
 For example, 1,258 integrations spanning 48 hours take about 5m15s at 4×,
 1m19s at 16× or 39s at 32× before overhead.
@@ -100,43 +101,25 @@ OVRO local and mean LST simultaneously.
 LST uses the same offline Astropy/OVRO convention as Overview. If unavailable,
 it is labelled unavailable. No time samples are synthesized across gaps.
 
-Packed movie responses use lossless HTTP gzip when supported by the browser.
-This reduces transfer bytes without changing stored or displayed samples.
-
 History inherits the current live antenna selection, including All wired or a
 manual subset. The normal live preset follows deployed beamforming membership.
-Rapid selection changes settle for 150 ms before a cold manifest request.
-Cached manifests reopen immediately. Switching auto/cross keeps the selected plot view.
-A cross spectrum no longer starts a waterfall and loads an extra day.
-The cross-reference choice does not invalidate auto buffers. Latest-spectrum playback buffers only the requested period; the preceding
-moving-window context is loaded only for window means and dynamic spectra.
+A new choice keeps the last picture on screen, with its own times and labels,
+until the first picture of the new one is here. A cross spectrum does not load a
+waterfall or an extra day; the panel window before the period is loaded only for
+window means and dynamic spectra.
 
-Changing from a buffered longer period to a contained shorter period, such as
-48 to 24 hours, reuses its numeric chunks. The end time, antennas, reference,
-processing, band and panel window must match. The server returns only a small
-view description with new time bounds and recomputed scales. The parent chunk
-table and timestamp indices stay fixed, so the browser neither downloads nor
-copies the overlapping arrays. Colour strips are keyed by their limits too.
-`reuse_id` is an optional API hint; incompatible or expired hints fall back to
-normal loading. A hint whose parent no longer matches its source (409 or 410
-while computing the view) also falls back, and the server forgets that parent
-and its views. Renewals and **Reload saved sequence** send no hint and drop the
-cached parent in the browser. Concurrent requests for one view share a single
-scale computation. `data_first_frame` marks the view's earliest required context
-within the parent time axis. Both it and `first_frame` can fall inside a chunk.
-The server retains at most 16 subset descriptions; existing array limits remain.
+What is likely to come next loads ahead, after everything on screen: the first
+picture of History itself while the live page is idle or the pointer is on the
+**History** button, the other quantity (phase for |V|), the day before and the
+other periods. The browser keeps the parts it received, so a shorter or longer
+period, a later end and a return on another day download only what is new.
 
-Chunk URLs are content addressed, so other selections reuse buffered chunks
-too. Reopening the same selection, a later end time, and a longer or shorter
-period with the same antennas, reference, processing and band give identical
-URLs for every unchanged chunk. Only the newest chunk changes as new
-integrations arrive. The browser keys its buffer and colour strips by URL and
-decoded values, so a shared chunk is downloaded and coloured once.
-
-Requested buffering continues while the browser page is hidden. Playback pauses
-until the user returns and presses Play. Closing the viewer or changing its
-selection still cancels requests that are no longer needed. A suspended browser
-or sleeping laptop cannot continue work. Loading panels show the quiet,
+History goes on loading when nobody looks at it: in a hidden or covered browser
+tab, and after the window is closed or left for another monitor page (there one
+download at a time, after that page's own reads). It ends when everything the
+open view wants is here, or after 10 minutes (`STRIP_AWAY_MS`), and it reads no
+newer data meanwhile. Playing pauses when the tab is hidden. A suspended browser
+or sleeping laptop cannot continue. Loading panels show the quiet,
 source-labelled [Fun facts](loading-facts.md), including enlarged playback. Figures are currently
 disabled; the text wraps without a lone final word and adds no image requests.
 
@@ -172,13 +155,13 @@ SNAP order retains its viewport-fit sizing and sorts by
 the dated layout's SNAP/slot/ADC fields. Station grid preserves empty and hidden
 positions. The expandable antenna map distinguishes current recorded
 beamforming members from other wired inputs; it is not historical membership.
+On a provisional layout with positions it is the map of the live page
+([map](api-science.md)), without the signal levels, which are only for now.
 
 For reference R, cross panels show V(target, R), including R's auto if selected.
 Changing reference pauses, preserves the selected timestamp and options, and
-buffers the new baselines. Old-reference plots are never shown under the new
-reference label. Recently loaded references remain in a byte-bounded browser
-cache. Ordering and display-unit changes use buffered data. Switching from auto power
-to a complex quantity fetches the required complex encoding.
+loads the new baselines. Old-reference plots are never shown under the new
+reference label. Ordering and display-unit changes use the loaded data.
 Raw and fringe-stopped toward the Sun, Cyg A or Cas A are supported
 ([fringe-stop references](#fringe-stop-references)). No calibration or normalization is
 silently applied; the night template is subtracted only when the operator ticks
@@ -190,7 +173,7 @@ A movie also leaves out shards that retention deletes within the next 30 minutes
 starting at the following 32-integration grid boundary (`retained_start`). The
 notice, period buttons and gap list use that boundary. The oldest retained edge has a 30-to-103-minute margin under normal retention,
 depending on the grid phase. Newer chunks remain retained for longer. After that margin, the oldest
-chunks can return 410; the browser then renews the description, which starts later.
+parts can return 410; the browser then reads the table again, which starts later.
 A gap list gives times and durations between saved integrations.
 
 Auto-power spectra now have a visible **Y-axis** choice in the history grid and
@@ -208,33 +191,33 @@ The choice survives closing/reopening history within the page session. A change
 pauses playback at the same timestamp and resets any manual spectral zoom.
 Both Power (dB) and Linear support it. Axes, hover and downloads use the selected
 range; power values and normalization do not change. Switching ranges reuses
-buffered data and does not request another manifest or reread the store.
+loaded data and does not read the store again.
 Live plots, cross-correlations and dynamic colour scales are unchanged.
 
 Other axes stay fixed through the sequence. Fixed spectrum limits include all finite values
 in the playback period and preceding context, with padding; signed quantities
 have symmetric limits and phase is −π to π. Dynamic amplitude uses fixed
 2nd/98th percentiles, signed colours fixed symmetric 98th-percentile limits,
-and phase the fixed cyclic scale. Percentiles use a deterministic sample of
-at most 128 integrations across the loaded period, not each frame. Colour
-clipping is a display scale, not data normalization. Colourbars remain labelled.
+and phase the fixed cyclic scale. The browser counts them from every 4th integration
+of the period (`MovieScales`). A drawn spectrum that passes the axis widens it,
+so no line is cut. Colour clipping is a display scale, not data normalization.
+Colourbars remain labelled.
 
 Click any panel or matrix cell to pause and open the shared zoom/download viewer.
 The enlarged auto view labels its antenna once. Cross-correlations identify both antennas.
 The enlarged baseline has Play/Pause, speed, Loop, single-frame steps and its own
 timeline. Only that plot is drawn while it is open; the array grid resumes at the
 same saved time, paused, when it closes. The zoom stays open at the selected
-magnification while buffering or seeking. Download pauses playback first so
+magnification while loading or seeking. Download pauses playback first so
 the saved title, clocks and pixels describe the same integration, and is disabled
-until that frame is buffered. Existing cache and baselines are reused, without
-additional per-baseline manifests.
+until that frame is here. The loaded parts are reused.
 Box zoom, Pan, Back and Reset ranges redraw the selected plot locally, including
 its ticks and hover mapping. A range drag pauses playback. An explicit dynamic
 frame change resets its time/frequency range to the new moving window; spectral
 frequency/value ranges remain available while stepping. Colour limits and
 cached sample resolution do not change. Zoom does not request another day's
-history or start a science render. The first dynamic hover can still load its
-existing cached numeric preview; subsequent hover/range changes reuse it.
+history or start a science render. A hover reads the exact values of its pair and
+part once; subsequent hover/range changes reuse them.
 Enlarged dynamic spectra retain their 16:9 frame during playback and display
 zoom. Short windows scroll rather than compressing the plot vertically. This
 restores the proportions before the October 5 viewport-height override; the
@@ -248,6 +231,23 @@ Inspect data directly in the inline or enlarged plots, including history playbac
 
 `GET /api/science/array/history` reports saved start/end timestamps, integration duration and the safe `retained_start` boundary.
 The browser reads this metadata before choosing a period; it does not scan native array files.
+
+`GET /api/science/array/history-strips` gives the History window everything but the
+values: `inputs` (at most 32), `mode=auto|cross|matrix`, `reference_input`, `reference`,
+`span_days`, `window_hours`, `include_context`, `end`, `fmin`, `fmax`. The reply is a strip
+table ([page waterfall strips](#page-waterfall-strips)) over the whole period and the
+panel window before it, with the period's description under `movie` (first
+playable integration, saved LST, gaps, geometry, notes). Its strips and sketches have
+the same addresses as those of the live page, so a part that either has read
+serves both. The table is 32 kB on the wire for one board and 24 hours. The
+server keeps 64 encoded tables (`HISTORY_ENTRIES`).
+All boards of one window share the list of data files: it is read once and kept
+for up to 60 s (`HOLD_ROWS_S`), and every use checks it against the saved rows
+(5 ms for a day), so a rewritten file shows at once.
+
+The older movie endpoints below (`playback`, `playback-ready`, `playback-chunk`) stay
+for API clients and for pages opened before this version. The History window no
+longer uses them.
 
 `GET /api/science/array/playback` accepts comma-separated packet `inputs`,
 `mode=auto|cross|matrix`, `reference_input`, `reference=raw|sun|cyg-a|cas-a`, `span_days=1|2|3|4|7`,
@@ -272,8 +272,8 @@ starts at its bucket boundary, not at the context start, so a movie can begin
 with a few integrations before `data_first_frame`; it never crosses the layout
 epoch or `retained_start`. A manifest is refused with 409 if a bucket holds more
 than 48 integrations or overlaps more than 64 shards, and with 413 if pairs
-times stored channels exceed 202,752 per integration (66 native pairs, or a
-32-input averaged matrix).
+times stored channels exceed 239,616 per integration (78 native pairs: every pair
+of a 12-input board, or a 32-input averaged matrix).
 
 The server keeps manifests in a least-recently-used list bounded by estimated
 bytes, not by count: 128 B per integration, 64 B per frequency value, 3 KiB per
@@ -326,10 +326,8 @@ The header has `version: 2`, `v`, `bucket`, `encoding`, `dtype`, `shape`,
 `times` and `pairs`. The browser validates the version, validator, timestamps,
 pairs, shape and exact byte length against its chunk table before showing a chunk.
 
-Reads reuse VisStore and casm_io packet-to-baseline mapping. The UI explicitly
-requests `full`; legacy API clients retain the `avg8` default. Native movies use
-complex chunks for cross/signed/phase views and one-component power chunks for
-auto-power spectra and waterfalls. No frequency reduction occurs. The 8061 unit
+Reads reuse VisStore and casm_io packet-to-baseline mapping. Clients that want
+native channels ask for `full`; the default is `avg8`. The 8061 unit
 uses two preparation workers and a **combined** 4 GiB visibility retention budget.
 `CASM_MONITOR_PLAYBACK_CACHE_BYTES` controls that budget, up to 8 GiB.
 Half is for complex chunks. One quarter is for source rows, capped at 2 GiB.
@@ -351,29 +349,25 @@ Keys include shard identity and metadata, so replaced samples are read again.
 Row-cache pruning scans at most once per second when its retention boundary stays fixed.
 A changed boundary still prunes immediately.
 
-The browser requests `defer_limits=true` and supplies `buffer_bytes`, `encoding`
+A request can defer the scales with `defer_limits=true` and give `buffer_bytes`, `encoding`
 and `version=2`. A request with `buffer_bytes` but another version comes from a
 page loaded before the format changed; it gets 400 with "This page is out of
 date. Reload the browser page to open history.", which earlier pages display.
 API clients that omit `buffer_bytes` are unaffected.
 Oversized requests fail with HTTP 413 before native reads. Metadata arrive with `prepared=false`.
-The browser then downloads chunks while `GET /api/science/array/playback-ready?id=…` prepares fixed scales and LST.
-No plots or Play appear until both finish. Legacy clients still receive prepared manifests by default.
-Changing selection aborts the ready request. The server stops queued preparation at chunk boundaries.
+`GET /api/science/array/playback-ready?id=…` then prepares fixed scales and LST.
+A client that goes away ends the ready request. The server stops queued preparation at chunk boundaries.
 A preparation still running after 5 seconds streams one space every 5 seconds
 before the JSON manifest, so the browser can distinguish a busy server from a
 stalled link. Leading spaces are valid JSON. An error after streaming has begun
 arrives in the 200 body as `{"detail": ..., "status": ...}`.
 
-Recovery is automatic and bounded. A 409 or 410 from a chunk, or a 410 from
-`playback-ready` (an in-memory manifest forgotten by eviction or a restart),
-requests the same manifest again while the current one stays on screen; chunks
-already buffered under unchanged URLs are kept. Renewals wait 0, 1, 3 and 8
-seconds; the count resets once the movie is ready. Network failures, stalls and
-5xx replies retry the same request after 1, 3 and 8 seconds for chunks, or 1, 2,
-4 and 8 seconds for the manifest and preparation. **Playback unavailable** then
-appears with the server's reason text, together with the reload control.
-Explained refusals such as 400, 404 and 413 appear at once.
+Recovery in the History window is automatic and bounded. A 409 or 410 from a strip
+reads the table again while the current picture stays on screen; strips under
+unchanged addresses are kept. Renewals wait 0, 1, 3 and 8 seconds. Network
+failures, stalls and 5xx replies are tried again as on the live page. **Playback
+unavailable** then appears with the server's reason text, together with the
+reload control. Refusals such as 400, 404 and 413 appear at once.
 
 The web unit keeps `MemoryHigh=12G` and `MemoryMax=16G`.
 These limits include temporary arrays, other caches and charged file cache.
@@ -381,7 +375,6 @@ These limits include temporary arrays, other caches and charged file cache.
 The deployed `CASM_MONITOR_HISTORY_PREWARM=0` disables speculative 24/48-hour rebuilding.
 Setting it to 1 enables the optional worker, but is not recommended with the measured memory-pressure failure.
 Requested movies still fill and reuse the same caches. No telescope acquisition is involved.
-Cold large selections and slow remote connections can still exceed five seconds.
 
 The native local reader has a narrow fast path for the monitor writer's 2-D Zarr
 arrays: regular row or whole-array chunks, little-endian bytes and Zstd.
@@ -390,33 +383,23 @@ Missing chunks use the declared fill value; corrupt chunks fail visibly.
 Tests compare native complex values, missing chunks and repeated rows with Zarr.
 Format reference: [Zarr v3 specification](https://zarr-specs.readthedocs.io/en/latest/v3/core/).
 
-The browser has a 768 MiB numeric-buffer budget and downloads five chunks at a
-time. Browsers allow six HTTP/1.1 connections per host, so the sixth stays free
-for a manifest renewal or preparation request.
-It maps a frame to its chunk by binary search over the chunk table and counts
-each chunk's real integration count against the budget.
-It preloads the entire selected interval before displaying the first spectrum
-or enabling Play. Auto-power transport uses half the memory of complex transport;
-the available three-day, all-wired auto history fits this budget at native resolution.
-Pause, speed changes, seeks, replay and reopening reuse that complete buffer.
-Selections exceeding the browser limit show an explicit request to reduce the
-selection; they do not enable a movie that will repeatedly fetch during playback.
-Above 32 inputs the 768 MiB covers every board's movie together
-([all boards](#all-boards-on-one-page)), and the five chunk slots are shared.
-A changed period, band, antenna/reference selection or required data encoding
-prepares the new movie before showing its plots. Errors retain a retry control.
-Coloured canvas strips are cached separately, retaining at most two
-quantity/direction variants per baseline/chunk. Movies that share a chunk share its strips. Colour generation writes packed RGBA pixels without per-cell allocations.
-Log amplitude uses squared float32 components in float64 arithmetic. Numeric hover and source arrays remain unchanged. No integration is skipped.
-Requests have no fixed total deadline. Once headers arrive, a chunk is abandoned
-when no bytes arrive for 45 seconds; metadata and preparation use 30 seconds.
-Before the headers the wait is 180 seconds, because it includes queueing for a
-browser connection (other monitor tabs share them) and cold server work before
-the first byte. A slow link that keeps delivering bytes is never cut off.
-Forward-read failures expose retry instead of silently stopping prefetch.
-Hidden browser tabs continue requested buffering, with playback paused.
-Closing the viewer aborts its outstanding requests.
-There are no per-frame PNG requests, new persistent products or hardware calls.
+The browser draws History as it draws the live page: strips by address in one
+cache (640 MiB decoded while the window is open), the same loader and the same
+order of downloads (`frontend/src/components/vis/historyStrips.ts`, `useHistoryStrips.ts`).
+For a frame it needs the sketch of its window (drawn at once), then the strips of
+the window from the cursor on; then, ahead of the cursor, the pictures and
+strips that playing needs at the chosen speed (30 s of it), and while nothing
+else loads up to 80 more strips. Boards not on screen read their first picture only.
+A waterfall is drawn at the pixel size of its panel and at every channel in the
+enlarged view; colours are painted once per strip, quantity and scale. No
+integration is skipped while playing. There are no per-frame PNG requests, new
+persistent products or hardware calls.
+
+Measured with `scripts/check_history_browser.py` and a simulated link of 1.0 MB/s and
+0.29 s round trip, 84 crosses in seven boards, 24 hours: the window drew 0.5 to
+0.7 s after the click with the live page open for 25 s, 2.7 s when opened at
+once, and held every integration of the two boards on screen after 11 to 15 s. A
+step or a seek drew in 0.1 s, phase in 0.3 s and a board further down in 1.0 s.
 
 ### Numeric hover
 
@@ -427,7 +410,8 @@ linear/dB choice. Readouts use the numerical preview before colour clipping,
 not a value estimated from the colour. Gaps and undefined cells say No data /
 undefined. The readout updates at a stationary pointer during playback.
 
-Movies reuse their buffered values with no hover request. Live tiles carry an
+History reads the exact values of the pointed pair and part (`encoding=hover`, as the
+live strips). Tiles drawn by the server carry an
 immutable `hover_url` at `/api/science/array/hover?id=…`; the numerical companion
 is fetched only after hovering. Its binary header (same padded JSON convention
 as chunks) contains `version=1`, `[time,frequency]` shape, integration `times`
@@ -436,21 +420,14 @@ units. Server storage is a 256 MiB compressed in-memory cache, browser numeric
 storage is capped at 32 MiB, and expired companions return 410 explicitly.
 Ordinary page entry does not download every tile's numerical data.
 
-October 14, 2026 UTC regression: 91 backend tests and the playback/hover frontend
-tests pass. `scripts/check_visibility_hover_browser.py` checks Live/zoom, phase
-and auto-power readouts, delayed zoomed seeks retaining the previous frame and
-magnification, failed-forward-read recovery, and 101
-consecutive frames at 32× with 200 ms extra chunk-request latency. The saved run
-had no buffering events after playback started. This is a short local test with
-added latency, not a guarantee for every tunnel bandwidth or matrix size.
-Screenshots and timings:
-`<preview_dir>/visibility-hover-check/`.
-
-Tests: `tests/test_visibility_playback.py`,
+Tests: `tests/test_visibility_playback.py`, `tests/test_visibility_strips.py`,
+`frontend/tests/history-strips.test.mjs` (positions, plans, limits, window means),
+`frontend/tests/history-hook.test.mjs` (the window's hook under a fake React and a fake
+server: first picture, seeks, renewals, a hidden tab, a closed window),
 `frontend/tests/visibility-playback.test.mjs`, and the saved-data-only
-`scripts/check_visibility_playback_browser.py`. Browser cadence checks measure
-frame commits, not physical display refresh. This validates presentation and
-arithmetic, not array health or astrophysical interpretation.
+`scripts/check_history_browser.py` (every choice of the window, timed, over an
+optional slow link) and `scripts/check_visibility_hover_browser.py` (live hover). This
+validates presentation and arithmetic, not array health or astrophysical interpretation.
 
 ## Page waterfall strips
 
@@ -458,9 +435,9 @@ The Live page's dynamic spectra (Visibilities, Dynamic spectrum, autos and
 crosses) are coloured in the browser from immutable strips on the playback
 chunk grid, and so are the All pairs cells ([below](#all-pairs-from-strips)).
 The array snapshot then carries `images=none`, and in these two views also
-`spectra=none` (32 kB on the wire for 15 cross antennas instead of 1.54 MB;
-`LIGHT_SNAPSHOT=false` reads the full snapshot). A switch from Spectrum to a
-strip view draws from the same selection's full snapshot if it was read within
+`spectra=none&matrix=none` (about 20 kB on the wire for 84 inputs;
+`LIGHT_SNAPSHOT=false` reads the drawn quantity's spectra too). A switch from Spectrum to a
+strip view draws from the same selection's Spectrum snapshot if it was read within
 60 s, while its own light snapshot loads. So that a switch back to
 Spectrum still draws at once, a strip view reads the Spectrum view's snapshot
 (statistic latest) into the page's read cache as quiet prefetch work, at most
@@ -489,19 +466,23 @@ build`; the constants are compiled into the bundle); both tile paths are kept.
 `GET /api/science/array/strips` takes `inputs`, `mode=auto|cross`,
 `reference_input`, `reference=raw|sun|cyg-a|cas-a`, `hours` (0.1-24), optional Unix `end`
 and `fmin`/`fmax`. It derives from the native 24-hour playback manifest of the
-same selection (no context, deferred limits) and returns `version: 3`, `format`, `id`,
+same selection (no context, deferred limits) and returns `version: 4`, `format`, `id`,
 `inputs`, `pairs`, `times`, `first` (index of the first window integration),
-`end`, `window_start`, `freq_mhz`, `channel_width_mhz`, `strip_rows: 8`, the
-colour tables (`palettes`: the colormap byte tables the tiles index, `scales`:
-colourbar images), `missing_rgb`, `codes.phase_missing` (format 1),
-`codes.phase_missing8` (formats 2 and 3) and `chunks`. A chunk
+`end`, `window_start`, `freq_axis` (first channel, step, channel count), `channel_width_mhz`,
+`strip_rows: 8`, `missing_rgb`, `codes.phase_missing` (format 1),
+`codes.phase_missing8` (formats 2 and 3), `chunks` and `sketch`. The colour tables the
+tiles index and the colourbar images are part of the page
+(`frontend/src/lib/stripColours.json`, written by
+`scripts/make_strip_fixtures.py`). A chunk
 entry is `{first, count, url, v, source}` as in a playback manifest, but each bucket of
 32 integrations is split into four strips of at most 8 (by position in the
 bucket, so a re-sync can put more in one strip). `source` hashes the chunk's
 stamps, its source shards' identities, every parameter but the antenna set and,
 for a source reference (not `raw`), the dated layout's positions: tables of different
 antenna sets built from the same data give the same `source`. Strips wholly before the window
-are omitted; the first strip can start before `window_start`. The server keeps
+are omitted; the first strip can start before `window_start`. `sketch` is
+`{step: 4, times, chunks}`: one format 4 strip per bucket with every 4th integration
+of it. The server keeps
 128 derived tables (LRU, `MANIFEST_ENTRIES`: All pairs reads one per column and
 one subset table per column with added rows, up to 48 for 24 antennas, and twice
 that while a refresh overlaps; about 56 MB at most); the playback
@@ -517,15 +498,17 @@ gzip gets the JSON bytes.
 `GET <chunks[k].url>&encoding=amp|power|real|imag|phase|hover[&view=V&pair=N]`
 returns one strip. The URL is a playback chunk address plus `format=3` (the
 default, `STRIP_FORMAT` in `casm_monitor/web/visibility_strips.py`), `format=2`
-or `format=1`; the validator, 400/409/410/413 rules, single-flight encode, two
+or `format=1`, or `format=4&step=4` for a sketch; the validator, 400/409/410/413 rules, single-flight encode, two
 encode slots, compressed-reply budget, immutable caching and the weak ETag
 (`W/"<v>-strip3-<encoding>"`, `W/"<v>-strip-hover2-<view>-<pair>"`, where the
 hover number is `HOVER_VERSION`) are those of playback chunks. Strip replies
-are gzipped at level 4 (`STRIP_GZIP_LEVEL`; playback chunks keep level 1): on
-the last 20 strips of one board it cut 0.5 dB amplitude bodies from 1.93 to
-1.74 MB and 0.15 dB real bodies from 3.71 to 3.52 MB for 1 ms more per strip.
-The table `version` (`TABLE_VERSION`, now 3) changes with the default format,
-so a page built for formats 1 and 2 is told to reload instead of reading
+are gzipped matching runs of equal bytes only (`strip_gzip`, zlib's `Z_RLE`;
+playback chunks keep level 1). Channel differences are mostly noise, so longer
+matches cost more bits than they save: on two boards over 24 h every quantity
+came out 1-9% smaller than at level 4 (0.5 dB amplitude 8.2 to 7.5 MB, phase
+10.2 to 9.3 MB per 12 inputs), in about half the time.
+The table `version` (`TABLE_VERSION`, now 4) changes with the default format
+and the table's fields, so a page built for another one is told to reload instead of reading
 strips it cannot decode; immutable strips of different formats never share a
 URL or ETag. An address without `bucket`, `t0`, `t1` or a known `format`
 gets 400 asking to reload the page. Native resolution only; `power` only for
@@ -580,6 +563,13 @@ bytes. Real and imaginary of the reference
 autocorrelation keep 0.05 dB (one step under one palette level at the limit).
 Phase is unchanged.
 
+Format 4, the sketch, is what a waterfall draws first: every channel of every 4th
+integration, in steps of 1 dB for cross amplitude (0.1 dB for the reference
+autocorrelation), 0.05 dB for power, 1 dB for real and imaginary, and 63 phase
+steps (5.7°). It is about a sixth of the bytes of format 3. Each sketched
+integration stands for its bucket's four until their own strips arrive, and the
+finished picture is drawn from format 3 only.
+
 Format 2 steps are half the coarsest step that keeps every colour within one
 palette level of the tile on log and dB views and within two on linear views;
 power uses the coarsest passing step
@@ -621,9 +611,21 @@ resize or zoom settles. The zoom viewer draws the full raster (raster columns ×
 3072 channels); Download exports the figure through the existing exporter, as
 it did the tile image.
 
-Loading is newest first, four strips at a time on the page's origin (at most 8
-over all origins with extra tunnels, `STRIP_TOTAL_CONCURRENCY`), panels on
-screen first on a slow link. A view whose table misses every antenna in at
+Order of downloads (`downloadOrder` in `useStripWaterfalls.ts`): the sketches of the views on
+screen, then of the views near it, then of the quantity a click would show next
+(phase for |V|, |V| of the crosses on the autocorrelation page), then the full
+strips on screen, then those near it. Views that are not open yet come last:
+at most 3 at a time (`STRIP_QUIET_CONCURRENCY`) and only while the page reads nothing
+else, so little is queued in the tunnel ahead of the reply to the next click. A
+sketch is read when at least 8 full strips of a view are missing (`SKETCH_MIN_PARTS`); a
+refresh misses one or two and reads those. When a view closes, what it wanted
+counts for one more second (`STRIP_LINGER_MS`), because the view a click opens often
+wants the same strips.
+
+Downloads at once follow the link (`frontend/src/lib/linkFlow.ts`, `STRIP_FLOW`): two round
+trips of the measured rate plus one download, from 3 to 10, and 4 before a
+measurement. More would only wait in the tunnel. At most 5 run on the page's
+origin. Panels on screen come first on a slow link. A view whose table misses every antenna in at
 least 4 parts (`STRIP_SPLIT_MIN_PARTS`) loads as two antenna groups when the
 link is slow: the page link's measured rate, one connection, is under 4 MB/s
 (`STRIP_SPLIT_MAX_RATE`). A refresh of the view on screen never splits. Extra
@@ -687,17 +689,20 @@ chunk's own URL is used first; a cached strip of another antenna set at the same
 position serves its antennas only when its `source`, row count and stamps equal
 the chunk's. A late shard that inserts a stamp, or a republished shard with new
 values at the same stamps, changes `source`, so strips built before it are not
-reused once the new table is read. A hidden tab starts no strip download
-(running ones complete) and resumes when shown; leaving the page cancels running
-strip and table reads. After a view is complete the other correlation mode is prefetched
+reused once the new table is read. A hidden tab goes on with what the page wants,
+each finished download starting the next (browsers slow the timers of hidden
+tabs), for at most 10 minutes (`STRIP_AWAY_MS`, `frontend/src/lib/hiddenTab.ts`). It reads
+no newer snapshot, so it normally ends when the open view is complete. Leaving the
+page cancels running strip and table reads, except those of a
+[History window](#open-and-play-history) that was open (`CarriedHistory.tsx`). After a view is complete the other correlation mode is prefetched
 over one connection. A prefetch starts only after 10 s without foreground
 downloads or page reads (`STRIP_PREFETCH_IDLE_MS`), while the prefetch wire
 bytes finished in the last 60 s are under 6 MiB
-(`STRIP_PREFETCH_BYTES_PER_MINUTE`), the tab is visible and the strip fits the
-cache without eviction. One strip already started may exceed the cap, so the
+(`STRIP_PREFETCH_BYTES_PER_MINUTE`), and the strip fits the
+cache without eviction. A hidden tab does not wait the 10 s: nobody can click there. One strip already started may exceed the cap, so the
 worst case is 6 MiB plus one strip per minute (about 6.3 MiB for 15 antennas;
 a strip is 0.17-0.41 MB). The other mode's table read follows the same rules
-(idle time, visible tab, byte cap), shares the one background connection and
+(idle time, byte cap), shares the one background connection and
 its wire bytes count against the cap.
 `STRIP_PREFETCH=false` disables it.
 
@@ -720,7 +725,7 @@ dynamic spectrum within 7 days downloads nothing. Each view is its snapshot
 (`arraySnapshotUrl` of the recorded controls, into the page's read cache), then
 its recorded tables (all antennas, or the two groups of a recorded split) and
 strips, the next view once this one is held. The same rules apply (idle 10 s on
-that page, 6 MiB per minute, one connection, visible tab, never evicts). The
+that page, 6 MiB per minute, one connection, never evicts). The
 snapshot must still give the recorded view (same identity, every recorded input
 wired), else that view is skipped. After the first pass, a snapshot older than
 15 minutes (`STRIP_EARLY_REFRESH_MS`) is read again, then new strips, only if
@@ -728,23 +733,42 @@ the tab had pointer or key input within 30 minutes (`STRIP_EARLY_INPUT_MS`,
 `frontend/src/lib/userInput.ts`); an untouched tab stops refreshing and resumes
 at its next input. A failed snapshot read waits 60 s. Showing Visibilities
 pauses the queue (the page owns the loader); reads already running complete
-into the caches, and the page keeps any it wants. A hidden tab starts nothing.
+into the caches, and the page keeps any it wants. A hidden tab reads no snapshot.
 A failure is never shown as the page's error. `STRIP_EARLY_PREFETCH=false`
 disables it.
 
-Reuse across reloads and days uses the browser's HTTP cache: strip replies are
-`Cache-Control: private, max-age=604800, immutable` with a weak ETag,
-`Vary: Accept-Encoding`, `Content-Length` and gzip. A reload, a reopened
-browser with the same profile and a later visit whose window has slid download
-only new strips (measured in [resources and storage](resources-and-storage.md#memory-and-bandwidth))
-when all of these hold: the same view (mode, reference, hours, band, quantity,
-scale, antenna set), the same strip family (the record above makes the page and
-the early download agree), the same set of live extra tunnels (the cache key
-holds the port; a different set moves 50-81% of the strips to another origin,
-downloaded once more) and the browser has not evicted the entries. The newest
-part's strip changes with each new integration and is always downloaded.
-The HTTP cache is the browser's, shared with every site and evicted by the
-browser; the page adds no store of its own. Tables (no cache headers) and the
+Joined downloads. The page asks for several strips of one table in one
+`GET /api/science/array/strip-group`, so a slow link waits one round trip for
+all of them. The query holds the shared parameters once and `part=bucket,t0,t1,v`
+per strip (at most 16). The reply holds, per strip in the order asked, its gzip
+size (uint32, little endian) and its gzip bytes, sent as each strip is ready.
+One request holds strips of about 1,000,000 cells (`STRIP_GROUP_CELLS`), so a
+board block has many antennas or many parts per request. Strips of the newest
+2 h (`PROVISIONAL_S`), which set the first colours, are asked for one by one.
+If the first strip fails, the request fails with its status. A later failure
+ends the reply early. The page then asks for the strips that did not arrive one
+by one, which retries them or gives the reason. `STRIP_GROUP_CELLS=0` asks for
+every strip by itself.
+
+Reuse across reloads and days uses two places in the browser. Strips from joined
+replies go into the page's own store (`lib/stripStore.ts`, Cache API name
+`casm-monitor.strips`): their gzip bytes by strip URL, without the host name, so
+they serve whichever origin the page uses next. It holds at most 24,000 antenna
+strips (`STRIP_STORE_ANTENNAS`; 84 antennas at 24 h are 6,700 per quantity, at
+5-20 kB each) and drops the ones stored first. Strips asked for one by one stay
+in the HTTP cache: their replies are `Cache-Control: private, max-age=604800,
+immutable` with a weak ETag, `Vary: Accept-Encoding`, `Content-Length` and gzip.
+Browsers offer the Cache API at `localhost` and `127.0.0.1`. Without it, or
+without `DecompressionStream`, every strip is asked for by itself and only the
+HTTP cache is used. A reload, a reopened browser with the same profile and a
+later visit whose window has slid download only new strips (measured in
+[resources and storage](resources-and-storage.md#memory-and-bandwidth)) when the
+view is the same (mode, reference, hours, band, quantity, scale, antenna set),
+the strip family is the same (the record above makes the page and the early
+download agree) and the browser has not evicted the entries. The HTTP cache key
+holds the host name and port, so for those strips the set of live extra origins
+must be the same too. The newest part's strip changes with each new integration
+and is always downloaded. Tables (no cache headers) and the
 snapshot (`no-cache`) are read again. A 409 or 410 renews the table (0, 1, 3 and
 8 s). Other failures retry as playback chunks do within one request; a strip
 that still fails is tried again after 5, 15, 30 s and then every 60 s
@@ -758,40 +782,53 @@ satisfies) and every night template refusal (404 `Night template unavailable:
 the automatic window). Other 404s, such as `No saved integrations in this
 window`, are tried again. Refresh clears every failure and tries again at once.
 
+Two names for one tunnel. A browser opens at most six HTTP/1.1 connections per
+host name and port, and on a long path each reply waits a round trip and can be
+limited on its own. `ssh -L` listens on both loopback names, so a page opened at
+`localhost` also asks for strips at `127.0.0.1` on the same port, and the other
+way round (`STRIP_LOOPBACK_NAMES`): 5 at a time under each name
+(`STRIP_CONCURRENCY`, `STRIP_NAME_CONCURRENCY`), over the same SSH connection.
+Users set up nothing. The second name follows the rules for extra ports below:
+it is probed when a plot drawn from strips opens, used only when it reaches the
+page's own server, and dropped after failures. It is not counted in the status
+line. An empty `STRIP_LOOPBACK_NAMES` turns it off.
+
 Extra SSH tunnels (optional). When the path limits each SSH connection on its
 own, strips download faster over several. With only the page's own forward, the
-page sends the same requests as without this feature, plus probes to the extra
-ports (refused, no bytes).
+extra ports cost one refused probe each and no bytes.
 A page at `127.0.0.1` or `localhost` probes the local ports in
 `STRIP_EXTRA_PORTS` (18062-18065, opened by `scripts/casm-monitor-tunnels`)
-while Visibilities is shown: one `GET /api/instance` per port with a 1.5 s
-deadline (`STRIP_PROBE_TIMEOUT_MS`), quiet and uncached. A port is used only
+while a plot drawn from strips is shown (Visibilities, and the Overview
+dynamic spectrum): one `GET /api/instance` per port with a 15 s
+deadline (`STRIP_PROBE_TIMEOUT_MS`; a busy tunnel holds a reply for seconds), quiet and uncached. A port is used only
 when it returns the same per-process id as the page's own origin. Another
 service, a refused connection, a timeout or another id leaves the port unused,
 with no message. The probes run beside the page's own reads and never delay
 its first strip. A live port is probed again every 60 s. A closed port is probed
 again after 60 s, with the gap doubling to at most 15 min
-(`STRIP_PROBE_INTERVAL_MS`, `STRIP_PROBE_MAX_INTERVAL_MS`). Once some port has
+(`STRIP_PROBE_INTERVAL_MS`, `STRIP_PROBE_MAX_INTERVAL_MS`); one that gave no reply in
+time after 5 s (`STRIP_PROBE_SILENT_MS`). Once some port has
 been live in the tab, the window gaining focus, the tab being shown or the
 browser going online probes every port at once, at most every 30 s
 (`STRIP_PROBE_EVENT_MS`); before that these events probe nothing. Chromium logs
-one console error per refused probe: with no extra tunnels and Visibilities
+one console error per refused probe: with no extra tunnels and such a plot
 shown for the hour, 28 in the first hour (rounds at 0, 1, 3, 7, 15, 30 and 45
-min), then 16 per hour. Probes run only while Visibilities is shown, so the
-early download from other pages uses the page's origin only. Leaving the page
+min), then 16 per hour. Probes run only while such a plot is shown; on other
+pages the early download uses the page's origin only. Leaving the page
 drops the live ports; a returning page uses a port again after its next probe
 answers.
 
 Only strip downloads (foreground and prefetch) use the extra ports. Tables,
 the snapshot, hover strips and every other request stay on the page's origin.
-Each strip URL goes to the origin with the highest rendezvous (highest random
+A joined request goes to the origin with the most free connections. A strip
+asked for by itself goes to the origin with the highest rendezvous (highest random
 weight) hash of its path and query among the page's origin and the live ports.
-A strip keeps its origin while the live set is unchanged, so the HTTP cache
+Such a strip keeps its origin while the live set is unchanged, so the HTTP cache
 (keyed by full URL) hits on reload. A port that joins or leaves moves only the
 strips that hash to it. The strip cache, coverage and URLs are
 origin-independent. At most 3 strips run at a time per extra port
-(`STRIP_EXTRA_CONCURRENCY`), 4 on the page's origin and 8 in all
-(`STRIP_TOTAL_CONCURRENCY`). Prefetch keeps its one
+(`STRIP_EXTRA_CONCURRENCY`), 5 on the page's origin and 10 in all
+(`STRIP_TOTAL_CONCURRENCY`); a joined request counts as one. Prefetch keeps its one
 background connection, idle time and byte cap across all origins. Each origin
 takes its strips in the page's order, so panels on screen still load first. A
 strip that fails on an extra port with a readable retryable status (408, 429 or
@@ -845,6 +882,8 @@ commit with a failed table, no tables over the bound, an antenna added to a
 held matrix, keep set and cache bound after either unmount order, the
 fast-link download cap),
 `frontend/tests/read-cache.test.mjs` (a superseded snapshot read is cancelled),
+`frontend/tests/strip-sketch.test.mjs` (sketches, the order of downloads),
+`frontend/tests/link-flow.test.mjs` (downloads at once),
 `frontend/tests/strip-tunnels.test.mjs` (probes,
 assignment, per-origin and total limits, failure and unmount), `frontend/tests/visibility-strips.test.mjs`
 (fixtures from `scripts/make_strip_fixtures.py`), `frontend/tests/strip-early-prefetch.test.mjs`
@@ -889,20 +928,24 @@ the plots jump to a block without smooth scrolling, so blocks passed on the way
 start nothing. All pairs keeps the board selector: 72 inputs are 2,628 pairs,
 about 5 GB for 24 h.
 
-Live (`StripBoardBlock.tsx`, `useBlockSight.ts`): a block reads nothing until it
-comes within one screen height of the viewport (IntersectionObserver with that
-margin, `BOARD_NEAR_SCREENS`). Near, it reads its own strip table and strips
+Live (`StripBoardBlock.tsx`, `useBlockSight.ts`): the blocks within one screen
+height of the viewport load first (IntersectionObserver with that margin,
+`BOARD_NEAR_SCREENS`). Once all their strips have arrived, the other blocks load in
+the background, one at a time from the top (`nextBlock`), so a board is usually
+drawn before the reader scrolls to it. Near, or when its turn comes, a block reads its own strip table and strips
 (`blockLoad`). Out of range again it is parked: its drawn panels stay, it reads
 no table or strip, holds no connection (running strips are cancelled) and its
 strips stay in the cache, which holds 640 MiB on this page (`BOARD_CACHE_BYTES`;
 384 MiB otherwise). A parked block keeps its panels while the view stays the
 same (a later window end loads when it comes near again); another view
 (quantity, reference, window) shows the loading shade until then. All blocks
-share the page's strip downloads (four at a time on the page origin, eight with
-extra tunnels): strips of blocks on screen go first, then blocks near it
-(`wantOrder`; priority 0, 1). The status line names the board loading and how
+share the page's strip downloads: blocks on screen first, then blocks near it
+(`wantOrder`; priority 0, 1), the background block last (2), in the order above. The status line names the board loading and how
 many are drawn; each block's heading says `Loads when scrolled into view` until
-it is read. The Spectrum prefetch on this page waits for the idle rules, so it
+it is read. While the page still shows Spectrum, the strips of the first block
+(or of the whole selection, up to 32 inputs) download already, for the selected
+mode and reference (`StripsAhead.tsx`); they pause while a new spectrum loads.
+`STRIP_AHEAD` in `stripSettings.ts` turns both off. The Spectrum prefetch on this page waits for the idle rules, so it
 does not take the link while lower boards load. Measured over a 0.4 MB/s link
 with 50 ms latency (DevTools throttling, `scripts/measure_board_blocks.py`): one
 board's 24 h cross |V| took 54.2 s and 16.45 MB in format 2 and 29.7 s and 8.23
@@ -911,28 +954,11 @@ scrolling each next board to the top as the one before completed, all six after
 143.7 s and 54.05 MB
 ([details](resources-and-storage.md#memory-and-bandwidth)).
 
-History: each block opens its own manifest once it comes within one stage
-height of the dialog's view (the stage is the IntersectionObserver root). The
-browser's 768 MiB numeric buffer covers every board together: boards near the
-view are buffered in priority order (on screen, then near, then page order)
-while their movies fit (`admitBlocks`); the first near board always loads (one
-board over the budget streams as before). A board that would pass the budget
-shows `Waiting: the boards nearer the view fill the 768 MiB browser buffer`; a
-board out of range loads nothing and keeps its chunks only until another board
-needs the room (`PlaybackCache.hold`: no put evicts a chunk a buffering board
-holds). The chunk downloads of all boards share five slots (`SlotPool`), the
-next free slot going to a board on screen. All boards follow one cursor time;
-Play runs once every board admitted to the buffer is complete, and the zoom of
-a pair belongs to its board. 24 h of cross Dynamic spectrum with its 24 h
-window is 359 MB per 12-input board (1,219 frames, 12 pairs, 3,072 channels,
-complex64, measured December 21), so two boards are buffered at once; auto
-power needs half. The
-arrangement is SNAP order. Measured unthrottled on a test instance
-(`scripts/check_history_boards_browser.py`): board A buffered 13.9 s after
-History opened, board D 10.8 s after its jump; manifests were read for A, B, C
-at the start (near), D and E after the jump, never F; the browser held 618 MiB
-of array buffers after board A and 1,006 MiB after the jump (released chunks
-before collection), and the server's RSS peaked at 5.7 GiB.
+History: each block reads its own table and, on screen or near it, every part of
+its view; boards further down read their first picture only, after everything
+else, so a jump to a board draws in about a second on a slow link. All boards
+follow one cursor time. Play waits for the boards on screen, and the zoom of a
+pair belongs to its board. The arrangement is SNAP order.
 
 ### All pairs from strips
 
@@ -983,7 +1009,7 @@ shows the limit message and requests nothing. While All pairs is shown the
 strip cache limit is `MATRIX_CACHE_BYTES` (640 MiB). When the matrix closes,
 whether the page or the matrix unmounts first, its kept strips are released and
 the cache evicts down to 384 MiB at once. The server
-cap of 66 native pairs per strip (`MAX_PAIR_CHANNELS`) never applies: a column
+cap of 78 native pairs per strip (`MAX_PAIR_CHANNELS`) never applies: a column
 has at most 32 rows. Strip traffic uses the page loader, so `STRIP_THREADS`,
 `STRIP_READS` and `ENCODE_SLOTS` bound the server work as for panels. On a link
 measured at 4 MB/s or faster (`MATRIX_CAP_RATE`, the page's link rate) All pairs
@@ -993,7 +1019,7 @@ browser opening the cross dynamic view during a cold All pairs load on loopback
 completed in 9.0 s instead of 6.0-6.8 s alone (12.7 s with 4 downloads); with
 two All pairs loads, 14.3-15.0 s (16.4 s). The cap costs the matrix itself
 about 9-11 s unthrottled (40.6 s to 49.0-51.6 s). On a slower link the matrix
-keeps 4 downloads: there the link bounds it and the server is mostly idle.
+keeps every download: there the link bounds it and the server is mostly idle.
 
 Measured with 15 antennas, 24 h, cross amplitude, headless Chromium at 1600 x
 1200 against read-only instances, December 3

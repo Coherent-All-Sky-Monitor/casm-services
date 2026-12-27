@@ -438,6 +438,18 @@ class Store:
             for r in self.query(sql, args)
         ]
 
+    def shard_state(self, stream: str, t0: float, t1: float) -> list[tuple[Any, ...]]:
+        """What list_shards would read, not decoded: equal while no listed shard changed.
+        A tenth of its cost, so a caller can keep a decoded list and check it here."""
+        return [
+            tuple(r)
+            for r in self.query(
+                "SELECT id, t0, t1, path, dtype, shape, meta, committed_ts FROM shards"
+                " WHERE stream = ? AND t1 >= ? AND t0 <= ? ORDER BY t0 ASC, id ASC",
+                (stream, t0, t1),
+            )
+        ]
+
     def shard_counts(self) -> dict[str, int]:
         return {
             r["stream"]: r["n"]

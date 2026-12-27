@@ -20,7 +20,7 @@ const query=new URLSearchParams({inputs:inputs.join(','),mode,reference_input:ar
 const t0=performance.now();
 const reply=await fetch(`${base}/api/science/array/strips?${query}`);
 if(!reply.ok)throw new Error(`manifest ${reply.status}: ${await reply.text()}`);
-const m=await reply.json();
+const m=lib.fullTable(await reply.json());
 const encoding=lib.stripEncoding(mode,quantity),kind=lib.scaleKind(encoding,args['power-scale']??'db');
 const cache=new lib.StripCache(4*1024**3);
 let wire=0,raw=0;

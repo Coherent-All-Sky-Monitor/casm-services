@@ -95,7 +95,7 @@ def table(client, inputs='2,8,18', **extra):
     r = client.get('/api/science/array/strips', params=dict(dict(inputs=inputs, mode='cross', reference_input=8,
                                                                  reference='sun'), **extra))
     assert r.status_code == 200, r.text
-    return r.json()
+    return strips.full_axis(r.json())
 
 
 def finite_mean(v):

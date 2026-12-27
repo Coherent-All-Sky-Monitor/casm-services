@@ -1,6 +1,34 @@
 """Compress text and saved movie arrays without recompressing plots or archives."""
+from mimetypes import guess_type
+from pathlib import Path
+
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipResponder
+from starlette.responses import FileResponse
+
+
+def accepts(headers, coding):
+    """Honour explicit ``<coding>;q=0``. Browsers ordinarily send an unqualified name."""
+    for token in headers.get('accept-encoding', '').lower().split(','):
+        name, *params = token.strip().split(';')
+        if name == coding:
+            try:
+                return all(float(p.strip()[2:]) > 0 for p in params if p.strip().startswith('q='))
+            except ValueError:
+                return False
+    return False
+
+
+def static_file(request, path, headers):
+    """A built page file; the frontend build stores compressed copies beside it
+    (``.br``, ``.gz``), smaller than a compression per request can afford."""
+    if 'range' not in request.headers:
+        for coding, suffix in (('br', '.br'), ('gzip', '.gz')):
+            copy = Path(f'{path}{suffix}')
+            if accepts(request.headers, coding) and copy.is_file():
+                return FileResponse(copy, media_type=guess_type(path)[0],
+                                    headers={**headers, 'Content-Encoding': coding, 'Vary': 'Accept-Encoding'})
+    return FileResponse(path, headers=headers)
 
 
 def textual(headers):
@@ -36,17 +64,7 @@ class TextCompression:
         playback = scope.get('path') in (
             '/api/science/array/playback-chunk',
             '/api/snap-workspace/spectra-playback-frames')
-        accepted = Headers(scope=scope).get('accept-encoding', '')
-        # Honour explicit gzip;q=0. Browsers ordinarily send an unqualified gzip.
-        gzip_ok = False
-        for token in accepted.lower().split(','):
-            name, *params = token.strip().split(';')
-            if name == 'gzip':
-                try:
-                    gzip_ok = all(float(p.strip()[2:]) > 0 for p in params if p.strip().startswith('q='))
-                except ValueError:
-                    gzip_ok = False
-        if gzip_ok:
+        if accepts(Headers(scope=scope), 'gzip'):
             responder = TextResponder(self.app, minimum_size=2048, compresslevel=3)
             responder.playback = playback
             return await responder(scope, receive, send)

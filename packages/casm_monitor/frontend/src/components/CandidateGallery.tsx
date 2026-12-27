@@ -5,15 +5,16 @@ import { mockCandPlotUrl } from '../lib/mockCands';
 import { formatUtcStamp } from '../lib/statusSentence';
 import type { CandEventRow } from '../lib/types';
 import { FigureZoom } from './FigureZoom';
+import { plotsToLoad } from '../lib/plotOrder';
 import { CandidateBadges } from './CandidateAnnotations';
 import { candidateRefreshMs, type Vote } from '../lib/candidateAnnotations';
 import '../candidate-gallery.css';
 
-export function CandidateImage({url,name,filename,onReady,priority=false}:{url:string;name:string;filename:string;onReady?:()=>void;priority?:boolean}) {
+export function CandidateImage({url,name,filename,onReady,onSettled,wait=false,priority=false}:{url:string;name:string;filename:string;onReady?:()=>void;onSettled?:()=>void;wait?:boolean;priority?:boolean}) {
   const [open,setOpen]=useState(false),[failed,setFailed]=useState(false);
   return <>{failed?<p className="candidate-missing" role="status">Saved plot unavailable. The file may have moved or expired.</p>:
     <button className="candidate-image" aria-label={`Enlarge candidate ${name} ${filename}`} onClick={()=>setOpen(true)}>
-      <img src={url} alt={`Candidate ${name} · ${filename}`} width="1600" height="1600" loading={priority?'eager':'lazy'} decoding="async" onLoad={onReady} onError={()=>setFailed(true)}/>
+      <img src={wait?undefined:url} alt={`Candidate ${name} · ${filename}`} width="1600" height="1600" loading={priority?'eager':'lazy'} decoding="async" onLoad={()=>{onReady?.();onSettled?.();}} onError={()=>{setFailed(true);onSettled?.();}}/>
     </button>}
     {open&&<FigureZoom title={`Candidate ${name}`} onClose={()=>setOpen(false)} actions={<a href={url} target="_blank" rel="noreferrer">Open original PNG ↗</a>}><img src={url} alt={`Candidate ${name} · ${filename}`} draggable={false}/></FigureZoom>}
   </>;
@@ -26,6 +27,8 @@ export function CandidateGallery({events,useMock,votes={},reviewerId,onClassify}
   const names=(pinned??available.map(e=>e.name)).filter(n=>events.some(e=>e.name===n)).slice(0,count);
   const shown=names.map(n=>events.find(e=>e.name===n)!);
   const results=events.filter(e=>`${e.name} ${e.event_utc} ${e.beam} ${e.label??''} ${e.outcome??''}`.toLowerCase().includes(search.toLowerCase()));
+  const [settled,setSettled]=useState<ReadonlySet<string>>(new Set());
+  const plotted=shown.filter(e=>e.plots?.length).map(e=>e.name),now=plotsToLoad(plotted,settled);
   const plotUrl=useMock?mockCandPlotUrl:candPlotUrl;
   const suffix=useMock?'?mock=1':'';
   const select=(name:string)=>{
@@ -51,7 +54,9 @@ export function CandidateGallery({events,useMock,votes={},reviewerId,onClassify}
         return <article id={`candidate-${e.name}`} key={e.name} data-name={e.name} className={`candidate-card${focused===e.name?' focused':''}`}>
           <header><div><h3>{e.name}</h3><time>{formatUtcStamp(e.event_utc)}</time></div><button aria-label={`Hide candidate ${e.name}`} onClick={()=>setPinned(names.filter(n=>n!==e.name))}>×</button></header>
           <p className="candidate-card-metrics">S/N {e.snr.toFixed(1)} · DM {e.dm.toFixed(1)} pc cm⁻³ · Beam {e.beam}</p>
-          {filename?<CandidateImage key={filename} url={plotUrl(e.name,filename)} name={e.name} filename={filename}/>:<p className="candidate-missing">No saved plot · {e.outcome??'plot not available'}</p>}
+          {filename?<CandidateImage key={filename} url={plotUrl(e.name,filename)} name={e.name} filename={filename} wait={!now.has(e.name)}
+            // The others wait for these, so they load even if the page opens scrolled past them.
+            priority={now.size<plotted.length} onSettled={()=>setSettled(old=>old.has(e.name)?old:new Set(old).add(e.name))}/>:<p className="candidate-missing">No saved plot · {e.outcome??'plot not available'}</p>}
           <footer>{onClassify&&<button className="candidate-classify-link" onClick={()=>onClassify(e.name)}>Classify</button>}<Link to={`/cands/${encodeURIComponent(e.name)}${suffix}`}>Event details →</Link>{plots.length>1&&<label>Plot<select aria-label={`Plot for ${e.name}`} value={filename} onChange={v=>setFiles(f=>({...f,[e.name]:v.target.value}))}>{plots.map(p=><option key={p}>{p}</option>)}</select></label>}<span>{e.outcome??''}</span><CandidateBadges votes={votes[e.name]} reviewerId={reviewerId}/></footer>
         </article>;
       })}</div>

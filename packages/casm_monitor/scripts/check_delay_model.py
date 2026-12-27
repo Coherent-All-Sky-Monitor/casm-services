@@ -23,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure_night_mean_browser import own  # noqa: E402
+from casm_monitor.web.visibility_strips import full_axis  # noqa: E402
 
 MODELS = ('off', 'linear', 'phasor')
 BAD_BAND = (420., 430.)  # left out of every statistic
@@ -95,7 +96,7 @@ def main():
     last = base + tables['phasor']['chunks'][-1]['url']
     result['cost']['strip_phasor_cold_s'] = round(read(last + '&encoding=phase')[1], 3)
     result['cost']['strip_phasor_warm_s'] = round(read(last + '&encoding=phase')[1], 3)
-    freq = np.asarray(tables['off']['freq_mhz'])
+    freq = np.asarray(full_axis(tables['off'])['freq_mhz'])
     good = ~((freq >= BAD_BAND[0]) & (freq <= BAD_BAND[1]))
     shown = {model: values(base, m, fit['start'], fit['end']) for model, m in tables.items()}
     pairs = tables['off']['pairs']

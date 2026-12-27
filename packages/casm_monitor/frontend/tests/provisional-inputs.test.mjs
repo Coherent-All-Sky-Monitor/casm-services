@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
-const {admitBlocks,antennaTag,blockLoad,boardBlocks,boards,mapLine,pageLine,pageOf,polFilter,polsOf,rebuiltLines,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
+const {antennaTag,blockLoad,boardBlocks,boards,mapLine,nextBlock,pageLine,pageOf,polFilter,polsOf,rebuiltLines,sketchBlocks,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
 
 // Six boards of the rebuilt array on the F-engine ids of 2026-12-19; names by
 // the rough ADC-order map (ADC 2k and 2k+1 are element k+1, P1 and P2).
@@ -87,23 +87,30 @@ test('the all-boards page: one block per board in SNAP order, at most PAGE_LIMIT
 });
 
 test('a board block loads only once near; out of range again it is parked; on screen it goes first',()=>{
-  assert.deepEqual(blockLoad({near:false,visible:false,seen:false}),{on:false,parked:false,priority:2});
-  assert.deepEqual(blockLoad({near:true,visible:false,seen:true}),{on:true,parked:false,priority:1});
-  assert.deepEqual(blockLoad({near:true,visible:true,seen:true}),{on:true,parked:false,priority:0});
-  assert.deepEqual(blockLoad({near:false,visible:false,seen:true}),{on:true,parked:true,priority:2});
+  const load=(...a)=>{const {sketchOnly,...rest}=blockLoad(...a);assert.equal(sketchOnly,false);return rest;};
+  assert.deepEqual(load({near:false,visible:false,seen:false}),{on:false,parked:false,priority:2});
+  assert.deepEqual(load({near:true,visible:false,seen:true}),{on:true,parked:false,priority:1});
+  assert.deepEqual(load({near:true,visible:true,seen:true}),{on:true,parked:false,priority:0});
+  assert.deepEqual(load({near:false,visible:false,seen:true}),{on:true,parked:true,priority:2});
+  // Its turn in the background: it reads, behind every board in range, and then keeps its plots.
+  assert.deepEqual(load({near:false,visible:false,seen:false},true),{on:true,parked:false,priority:2});
+  assert.deepEqual(load({near:false,visible:false,seen:false},false,true),{on:true,parked:true,priority:2});
+  assert.deepEqual(load({near:true,visible:true,seen:true},true),{on:true,parked:false,priority:0});
+  // Boards in range load in full whether or not the others may read their sketches.
+  assert.deepEqual(load({near:true,visible:true,seen:true},false,true,true),{on:true,parked:false,priority:0});
+  assert.deepEqual(load({near:false,visible:false,seen:false},true,true,true),{on:true,parked:false,priority:2});
 });
 
-test('History over more than 32 inputs: near boards buffered while they fit, on-screen ones first, the first always',()=>{
-  const MiB=1024**2,budget=768*MiB,cross=371e6;
-  const blocks=[{key:'A',priority:1,bytes:cross},{key:'B',priority:0,bytes:cross},{key:'C',priority:1,bytes:cross},{key:'D',priority:2,bytes:cross},
-    {key:'E',priority:0,bytes:null}];
-  // B on screen first, then A; C would pass the budget; D is far; E has no manifest yet.
-  assert.deepEqual([...admitBlocks(blocks,budget)],['B','A']);
-  // Auto power (half the bytes): three near boards fit.
-  assert.deepEqual([...admitBlocks(blocks.map(b=>({...b,bytes:b.bytes&&b.bytes/2})),budget)],['B','A','C']);
-  // One board over the budget alone still loads (it streams).
-  assert.deepEqual([...admitBlocks([{key:'A',priority:0,bytes:2*budget},{key:'B',priority:1,bytes:1}],budget)],['A']);
-  assert.deepEqual([...admitBlocks([{key:'A',priority:2,bytes:1}],budget)],[]);
+test('boards out of range read their sketches once every board in range has its picture',()=>{
+  const sketched={on:true,parked:false,sketchOnly:true,priority:2};
+  assert.deepEqual(blockLoad({near:false,visible:false,seen:false},false,true,true),sketched);
+  assert.deepEqual(blockLoad({near:false,visible:false,seen:true},false,true,true),sketched);
+  const near={near:true,pictured:false,error:''},drawn={near:true,pictured:true,error:''},far={near:false,pictured:false,error:''};
+  assert.equal(sketchBlocks([]),false);
+  assert.equal(sketchBlocks([undefined,far]),false);
+  assert.equal(sketchBlocks([near,drawn,far]),false);
+  assert.equal(sketchBlocks([drawn,drawn,far]),true);
+  assert.equal(sketchBlocks([drawn,{...near,error:'refused'},far]),true);
 });
 
 test('operator lines name the map date, the selection, positions and the origin of monitor data',()=>{
@@ -143,4 +150,20 @@ test('unset notes add no line and no fallback text',()=>{
     'No beamforming set for the rebuilt array, showing all wired inputs.',
     'Antenna positions are unknown for the rebuilt array. Fringe-stopping, delay models and baseline geometry need them; use Raw.']);
   assert.equal(mapLine({date:'2026-12-19'}),'');
+});
+
+test('boards out of range load one at a time once the boards in range have arrived',()=>{
+  const near={near:true,held:false,error:''},drawn={near:true,held:true,error:''},far={near:false,held:false,error:''},done={near:false,held:true,error:''};
+  assert.equal(nextBlock([]),-1);
+  assert.equal(nextBlock([near,far,far]),-1);
+  assert.equal(nextBlock([undefined,far]),-1);
+  assert.equal(nextBlock([drawn,far,far]),1);
+  // It keeps its turn until its strips are here.
+  assert.equal(nextBlock([drawn,{...far},far]),1);
+  assert.equal(nextBlock([drawn,done,far]),2);
+  assert.equal(nextBlock([drawn,done,done]),-1);
+  // Scrolling to the last board: it comes first, then the ones passed over.
+  assert.equal(nextBlock([done,far,near]),-1);
+  assert.equal(nextBlock([done,far,drawn]),1);
+  assert.equal(nextBlock([drawn,{...far,error:'refused'},far]),2);
 });

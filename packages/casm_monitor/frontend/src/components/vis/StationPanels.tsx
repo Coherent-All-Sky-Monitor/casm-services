@@ -1,32 +1,37 @@
 import type { CSSProperties, ReactNode } from "react";
-import { Antenna, location } from "./ArrayPlots";
-import { snapGroupName } from "./provisionalInputs";
+import { Antenna } from "./ArrayPlots";
+import { polsOf, snapGroupName } from "./provisionalInputs";
+import { stationRows } from "./stations";
 
-/** Pack occupied panels; keep the physical six-slot row visible as a small key. */
+/** Pack occupied panels; keep the physical six-slot row visible as a small key.
+ * Inputs without a station follow the rows. */
 export function StationPanels({ inputs, selected, draw }: {
   inputs: Antenna[];
   selected: number[];
   draw: (antenna: Antenna) => ReactNode;
 }) {
-  const rows = [...new Set(inputs.map(a => location(a).row))].sort((a, b) => b - a);
+  const { rows, unplaced } = stationRows(inputs);
+  const shown = (a: Antenna) => selected.includes(a.packet_idx);
+  const columns = (n: number) => ({ "--station-columns": Math.min(3, n), "--station-columns-medium": Math.min(2, n) } as CSSProperties);
+  const others = unplaced.filter(shown), twoPols = polsOf(inputs).length > 0;
   return <div className="compact-station-grid">
-    {rows.map(row => {
-      const wired = inputs.filter(a => location(a).row === row);
-      const visible = wired.filter(a => selected.includes(a.packet_idx))
-        .sort((a, b) => location(a).col - location(b).col);
+    {rows.map(({ name, cells }) => {
+      const visible = cells.flat().filter(shown);
       if (!visible.length) return null;
-      const name = `N${String(row).padStart(2, "0")}`;
-      const style = {
-        "--station-columns": Math.min(3, visible.length),
-        "--station-columns-medium": Math.min(2, visible.length),
-      } as CSSProperties;
-      return <section className="station-group" key={row} style={style} aria-label={`${name} plots`}>
+      const style = columns(visible.length);
+      return <section className="station-group" key={name} style={style} aria-label={`${name} plots`}>
         <header className="station-group-heading">
           <h4>{name}</h4>
           <div className="station-slot-key" aria-label={`${name} station positions, west to east`}>
-            {[1, 2, 3, 4, 5, 6].map(col => {
-              const antenna = wired.find(a => location(a).col === col);
-              const state = !antenna ? "empty" : selected.includes(antenna.packet_idx) ? "selected" : "hidden";
+            {cells.map((members, i) => {
+              const col = i + 1, antenna = members[0];
+              // Layout with two polarizations: a mark for each wired one, P1 first.
+              if (twoPols && antenna) {
+                const description = members.map(a => `${a.pol ?? "?"} ${shown(a) ? "shown" : "hidden"}`).join(", ");
+                return <span key={col} className={`station-slot ${members.some(shown) ? "selected" : "hidden"} ${members.some(a => a.beamforming) ? "beamforming" : ""}`}
+                  title={`${name}E${col}: ${description}`} aria-label={`${name}E${col}: ${description}`}>E{col}<small>{members.map(a => shown(a) ? "●" : "○").join("")}</small></span>;
+              }
+              const state = !antenna ? "empty" : shown(antenna) ? "selected" : "hidden";
               const description = state === "empty" ? "no wired antenna" : state === "hidden" ? "antenna hidden" : "antenna shown";
               return <span key={col} className={`station-slot ${state} ${antenna?.beamforming?'beamforming':''}`} title={`${name}E${col}: ${description}${antenna?.beamforming?' · beamforming':''}`} aria-label={`${name}E${col}: ${description}`}>
                 E{col}<small>{state === "empty" ? "×" : state === "hidden" ? "off" : "●"}</small>
@@ -37,6 +42,10 @@ export function StationPanels({ inputs, selected, draw }: {
         <div className="station-panels">{visible.map(a => draw(a))}</div>
       </section>;
     })}
+    {others.length > 0 && <section className="station-group" style={columns(others.length)} aria-label="Inputs without an antenna">
+      <header className="station-group-heading"><h4>No antenna in the layout</h4></header>
+      <div className="station-panels">{others.map(a => draw(a))}</div>
+    </section>}
   </div>;
 }
 
