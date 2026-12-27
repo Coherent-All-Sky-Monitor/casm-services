@@ -139,6 +139,19 @@ so the storage floor is the lower of B and C, here C: nothing below 12 is
 stored. A trigger needs tier A or B and peak DM above the floor (20 pc/cc).
 Tier C is stored and never triggers.
 
+extent rule (rfi_extent.py, on with `filters.record_rfi_extent`): a verdict per
+stored cluster that no decision reads. A pulse is seen only in DM trials near its
+own DM. The rule calls a cluster RFI when, in the peak's beam, at least 3 DM
+trials hold a candidate further from the peak DM than a pulse of that S/N and
+width can reach (narrowband RFI, which has no DM), or when a candidate below
+DM 10 at least as bright as the peak lies within one sweep of it (a DM 0 burst). It
+sees the cluster's gulp and the one before, as a live veto would, so it can miss a
+burst whose DM 0 end falls in the next gulp. It assumes that a pulse fills at least
+15 MHz at 430 MHz (19 MHz at 465 MHz): a bright pulse in a narrower band can be
+called RFI. The check runs in a thread after the gulp's dumps are requested. The verdict is a row in
+`rfi_extent` and not a tag, because a DM window refuses a cluster with a tag it does
+not list.
+
 budgets: per dump kind, a minimum spacing plus a hard daily cap, one dump per
 gulp, a storm lockout, and a free-disk floor checked on the node that would
 receive the data. Every refusal is recorded with its reason.
@@ -218,6 +231,7 @@ One SQLite file, WAL mode (db.py):
 | triggers | the dump audit: action, detail, bytes, cleanup state |
 | injections | the ledger, with per-gate recovery columns |
 | gulp_stats | per-gulp funnel counters |
+| rfi_extent | the extent rule's verdict per stored cluster; no row: not checked |
 | labels, frbs | human classifications and the promoted catalog |
 
 Trigger actions are `triggered`, `refused` (policy), `refused_daemon` (the dump

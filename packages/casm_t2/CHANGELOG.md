@@ -25,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `filters.record_rfi_extent` records in the new `rfi_extent` table whether a stored cluster lights
+  DM trials that a real pulse cannot reach. It is off by default and no trigger reads it.
 - A test starts the installed `t2d` with the example configuration, sends it whole, broken, empty
   and over-size batches over TCP and stops it with SIGTERM.
 
