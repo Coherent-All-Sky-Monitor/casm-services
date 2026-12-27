@@ -19,6 +19,7 @@ injection_channel_file takes priority over the shared channel.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +32,7 @@ logger = logging.getLogger("t2.inject.slack")
 
 _SLACK_API = "https://slack.com/api"
 _TIMEOUT_S = 15.0
+IMAGE_RETRY_WAITS_S = (2.0, 4.0, 8.0)
 
 #: FWHM = 2.355 sigma. The ledger stores the Gaussian sigma; every message and
 #: axis label is FWHM.
@@ -691,6 +693,22 @@ class SlackPoster:
             logger.warning("slack update failed: %s", exc)
             return out(None, str(exc))
 
+    def _send_with_image(self, send, inj_id: str):
+        """Call ``send`` again while Slack refuses the image block; its (ts, error).
+
+        Slack processes an upload after it has answered, and a block cannot
+        name a file it has not processed: that also reads ``invalid_blocks``.
+        """
+        got, err = send()
+        for wait_s in IMAGE_RETRY_WAITS_S:
+            if got or err != "invalid_blocks":
+                break
+            time.sleep(wait_s)
+            got, err = send()
+            if got:
+                logger.info("injection %s: Slack took the plot on a later try", inj_id)
+        return got, err
+
     def _share_ts(self, file_id: str, channel: str, auth: dict,
                   timeout_s: float = 10.0) -> str | None:
         """Message ts of the uploaded file's share into `channel`.
@@ -699,10 +717,9 @@ class SlackPoster:
         files.info briefly. Needs the files:read scope; None on timeout or
         without it, which costs only later editability.
         """
-        import time as _time
         import requests
-        deadline = _time.monotonic() + timeout_s
-        while _time.monotonic() < deadline:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
             try:
                 d = requests.get(f"{_SLACK_API}/files.info", headers=auth,
                                  params={"file": file_id},
@@ -717,7 +734,7 @@ class SlackPoster:
                         return entries[0]["ts"]
             elif d.get("error") == "missing_scope":
                 return None
-            _time.sleep(1.0)
+            time.sleep(1.0)
         return None
 
     def _upload_unshared(self, png: Path, title: str) -> str | None:
@@ -903,8 +920,10 @@ class SlackPoster:
         attachments = injection_attachments(row, self.web_base)
 
         if updating:
-            got, err = self._update(ts, sent, attachments=attachments,
+            def update():
+                return self._update(ts, sent, attachments=attachments,
                                     blocks=blocks, want_error=True)
+            got, err = self._send_with_image(update, inj_id) if file_id else update()
             if got:
                 logger.info("injection %s completed in place (form=%s)",
                             inj_id, "inline" if file_id else "bar")
@@ -927,8 +946,10 @@ class SlackPoster:
             logger.warning("injection %s: update failed (%s); posting a new "
                            "message instead", inj_id, err)
 
-        got, err = self._post(sent, attachments=attachments, blocks=blocks,
+        def post():
+            return self._post(sent, attachments=attachments, blocks=blocks,
                               want_error=True)
+        got, err = self._send_with_image(post, inj_id) if file_id and not updating else post()
         if got:
             logger.info("injection %s posted (form=%s)", inj_id,
                         "inline" if file_id else "bar")

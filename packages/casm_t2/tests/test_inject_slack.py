@@ -562,6 +562,18 @@ def test_the_caption_on_a_miss():
     assert text.split("\n")[1] == "NOT recovered: lost at T1: no matching trial"
 
 
+def _has_image(blocks) -> bool:
+    return any(b["type"] == "image" for b in blocks or [])
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch):
+    """The waits between tries, recorded and not slept."""
+    slept = []
+    monkeypatch.setattr(inject_slack.time, "sleep", slept.append)
+    return slept
+
+
 def _fake_transport(poster, monkeypatch, *, upload="F123", post_err=None,
                     shared=None):
     """Record what the poster would send, without a socket in sight."""
@@ -667,8 +679,10 @@ def test_rejected_blocks_post_the_bar_then_the_image(tmp_path, monkeypatch,
     with caplog.at_level("INFO"):
         ts = poster.post_injection(RECOVERED_ROW, tmp_path / "x.png")
     # the bar landed, and the plot went up as its own top-level message
-    assert ts == "ts2"
-    assert seen["posts"][1]["blocks"] is None
+    *with_image, bar = seen["posts"]
+    assert ts == f"ts{len(seen['posts'])}"
+    assert all(_has_image(post["blocks"]) for post in with_image)
+    assert bar["blocks"] is None
     assert seen["shares"][0]["thread_ts"] is None
     assert seen["shares"][0]["comment"] == "`inj_20260909_0005`"
     assert "invalid_blocks" in caplog.text
@@ -724,15 +738,19 @@ def test_summary_figures_are_off_by_default(tmp_path, monkeypatch, no_network):
 SENT_ROW = dict(RECOVERED_ROW, slack_ts="1757000000.661")
 
 
-def _fake_update_transport(poster, monkeypatch, *, upload="F123",
+def _fake_update_transport(poster, monkeypatch, *, upload="F123", refusals=99,
                            update_err=None, second_err=None, post_ts="tsnew"):
+    """The first ``refusals`` updates with the plot give ``update_err``, one without it ``second_err``."""
     seen = {"updates": [], "posts": [], "shares": []}
 
     def fake_update(ts, text, attachments=None, blocks=None,
                     want_error=False):
         seen["updates"].append({"ts": ts, "text": text,
                                 "attachments": attachments, "blocks": blocks})
-        err = update_err if len(seen["updates"]) == 1 else second_err
+        if _has_image(blocks):
+            err = update_err if len(seen["updates"]) <= refusals else None
+        else:
+            err = second_err
         got = None if err else ts
         return (got, err) if want_error else got
 
@@ -795,18 +813,31 @@ def test_rejected_blocks_post_the_plot_at_top_level(tmp_path, monkeypatch,
     with caplog.at_level("INFO"):
         ts = poster.post_injection(SENT_ROW, tmp_path / "x.png")
     assert ts == "1757000000.661"
-    assert len(seen["updates"]) == 2
-    first, second = seen["updates"]
-    assert [b["type"] for b in first["blocks"]] == ["section", "image"]
-    assert [b["type"] for b in second["blocks"]] == ["section"]
+    *with_plot, last = seen["updates"]
+    assert len(with_plot) == 1 + len(inject_slack.IMAGE_RETRY_WAITS_S)
+    assert all([b["type"] for b in u["blocks"]] == ["section", "image"] for u in with_plot)
+    assert [b["type"] for b in last["blocks"]] == ["section"]
     # the plot gets its own TOP-LEVEL message, never a thread reply
     assert seen["shares"][0]["thread_ts"] is None
     assert seen["shares"][0]["comment"] == "`inj_20260909_0005`"
     assert "form=bar+image" in caplog.text
 
 
+def test_a_plot_slack_is_still_processing_goes_in_on_a_later_try(tmp_path, monkeypatch,
+                                                                 caplog, waits):
+    poster = inject_slack.SlackPoster(enabled=True)
+    seen = _fake_update_transport(poster, monkeypatch, update_err="invalid_blocks", refusals=2)
+    with caplog.at_level("INFO"):
+        ts = poster.post_injection(SENT_ROW, tmp_path / "x.png")
+    assert ts == "1757000000.661"
+    assert waits == list(inject_slack.IMAGE_RETRY_WAITS_S[:2])
+    assert len(seen["updates"]) == 3 and seen["posts"] == [] and seen["shares"] == []
+    assert "took the plot on a later try" in caplog.text
+    assert "form=inline" in caplog.text
+
+
 def test_an_unusable_ts_falls_back_to_a_new_message(tmp_path, monkeypatch,
-                                                    caplog):
+                                                    caplog, waits):
     """A message that cannot be edited at all still gets its card posted."""
     poster = inject_slack.SlackPoster(enabled=True)
     seen = _fake_update_transport(poster, monkeypatch,
@@ -814,7 +845,7 @@ def test_an_unusable_ts_falls_back_to_a_new_message(tmp_path, monkeypatch,
                                   second_err="message_not_found")
     with caplog.at_level("INFO"):
         ts = poster.post_injection(SENT_ROW, tmp_path / "x.png")
-    assert ts == "tsnew"
+    assert ts == "tsnew" and waits == []             # waiting does not help here
     assert seen["posts"], "no new message was posted"
     assert "posting a new message instead" in caplog.text
 

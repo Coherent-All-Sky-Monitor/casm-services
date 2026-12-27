@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The deployment guide describes a release build.
 - `weights_deploy.main` raises `PartialUpload` when an upload stops after it started, so a caller
   can tell it from an upload that was refused.
+- When Slack refuses the plot of an injection with `invalid_blocks`, `t2-inject` tries again after
+  2, 4 and 8 s before it posts the plot as its own message. Slack may still be processing the file.
 
 ### Fixed
 
