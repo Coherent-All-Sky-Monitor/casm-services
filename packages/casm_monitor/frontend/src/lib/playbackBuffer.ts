@@ -113,13 +113,14 @@ export async function readJson<T>(url:string,signal:AbortSignal|undefined,stallM
   return body as T;
 }
 
-/** One queue owns the concurrency limit even while seeks change the plan. */
+/** One queue owns the concurrency limit even while seeks change the plan. A limit
+ * given as a function is asked before each download; call `pump` when it rises. */
 export class PlaybackLoader<T> {
   private pending=new Map<string,AbortController>();
   private wanted:string[]=[];private keep=new Set<string>();private failed=new Map<string,Error>();
   private attempts=new Map<string,number>();private waiting=new Map<string,ReturnType<typeof setTimeout>>();
   private enabled=true;
-  constructor(private cache:PlaybackCache<T>,private load:(key:string,signal:AbortSignal)=>Promise<{value:T;bytes:number}>,private changed:()=>void,private concurrency=2,private policy?:RetryPolicy){}
+  constructor(private cache:PlaybackCache<T>,private load:(key:string,signal:AbortSignal)=>Promise<{value:T;bytes:number}>,private changed:()=>void,private concurrency:number|(()=>number)=2,private policy?:RetryPolicy){}
   plan(keys:string[],enabled=true){
     this.wanted=keys;this.keep=new Set(keys);this.enabled=enabled;this.cache.hold(this,enabled?this.keep:new Set());
     for(const [key,c] of this.pending)if(!enabled||!this.keep.has(key))c.abort();
@@ -130,10 +131,11 @@ export class PlaybackLoader<T> {
   error(){return this.failure()?.message??'';}
   retry(){this.failed.clear();this.attempts.clear();this.pump();this.changed();}
   stop(){this.enabled=false;this.cache.hold(this,new Set());for(const c of this.pending.values())c.abort();for(const t of this.waiting.values())clearTimeout(t);this.waiting.clear();}
-  private pump(){
+  pump(){
     if(!this.enabled)return;
+    const limit=typeof this.concurrency==='number'?this.concurrency:this.concurrency();
     for(const key of this.wanted){
-      if(this.pending.size>=this.concurrency)break;
+      if(this.pending.size>=limit)break;
       if(this.cache.get(key)||this.pending.has(key)||this.failed.has(key)||this.waiting.has(key))continue;
       const controller=new AbortController();this.pending.set(key,controller);
       void this.load(key,controller.signal).then(({value,bytes})=>{

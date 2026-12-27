@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 
 from casm_monitor.web import spectrum_codes as codes
+from casm_monitor.web.visibility_strips import frame
 
 FIXTURE = Path(__file__).parent.parent / 'frontend' / 'tests' / 'spectrum-codes.json'
+STEPS_FIXTURE = FIXTURE.with_name('snap-steps.json')
 
 
 def decode(text, scale):
@@ -64,6 +66,16 @@ def test_a_spectrum_without_values_has_a_scale():
     assert np.array_equal(decode(texts[0], scale), [np.nan, 0, 0], equal_nan=True)
 
 
+def test_played_spectra_take_one_byte_per_channel_and_list_the_large_steps():
+    db = np.cumsum(np.random.default_rng(6).normal(size=(3, 4096)), axis=1)*.1 - 60
+    db[0, 10], db[1, 100], db[2, :] = np.nan, 40, np.nan
+    n, body = codes.step_bytes(db)
+    assert len(body) == 2*n + db.size
+    assert np.count_nonzero(np.frombuffer(body, np.uint8, offset=2*n) == codes.ESCAPE) == n
+    # The first channel of a row with values, both sides of the gap and of the peak.
+    assert n == 1 + 2 + 1 + 2
+
+
 def fixture():
     a = rows(9, 24)
     out = {}
@@ -80,3 +92,20 @@ def fixture():
 
 def test_the_browser_tests_decode_what_this_encoder_writes():
     assert json.loads(FIXTURE.read_text()) == json.loads(json.dumps(fixture()))
+
+
+def steps_fixture():
+    """Two reads of two inputs; the second board has no read in the first of them."""
+    i = np.arange(4096)
+    db = np.round(-60 + 20*np.sin(i/300), 3)
+    db[::500] += 30
+    db[10:13] = np.nan
+    n, body = codes.step_bytes(np.stack([db, np.full(4096, np.nan), db + 1, db - 7]))
+    boards = [[dict(ip='a', ts=1), dict(ip='b', ts=None)], [dict(ip='a', ts=2), dict(ip='b', ts=3)]]
+    header = dict(version=2, encoding='steps8', step_db=codes.PLAYBACK_STEP_DB, escapes=n, shape=[2, 2, 4096],
+                  inputs=['a/6', 'b/0'], frames=[dict(ids=[k], boards=b) for k, b in enumerate(boards)])
+    return dict(reply=base64.b64encode(frame(header, body)).decode())
+
+
+def test_the_browser_tests_decode_the_played_spectra_this_encoder_writes():
+    assert json.loads(STEPS_FIXTURE.read_text()) == steps_fixture()

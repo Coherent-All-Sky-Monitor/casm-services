@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 from . import json_parts, spectrum_codes
-from .movie_transport import pack, movie_response
+from .movie_transport import accepts_gzip, movie_response, pack
 from .snap_read_index import SnapReadIndex
 
 from ..collectors.snapread import snap_read_interval_s
@@ -35,11 +35,15 @@ from .snapread import freq_mhz
 from .snaps import snap_inventory
 from .snap_history import before_rewire, history_start, origin, reindexed, rewired
 from .snap_streaming import RecentAutos, delivery, transmission
+from .visibility_strips import frame as step_frame, strip_gzip
 
 MAX_RECORDS = 20000
 READ_BUDGET = 512 * 1024**2
 PLAYBACK_READ_BUDGET = 2 * 1024**3
-PLAYBACK_MAX_READS = 4096
+# A week of twelve boards, one read per 15 minutes.
+PLAYBACK_MAX_READS = 8192
+# Smallest and largest power of the 12 inputs of a saved read: two numbers each.
+LIMITS_CACHE_READS = 20000
 # Encoded 12 x 4096 spectra per saved read, charged as twice their text: 131 KB in
 # steps (the pages) or 437 KB as dB numbers. 16 MiB admits 63 board reads of the
 # pages: six snapshots of ten boards (live, a comparison and history steps).
@@ -50,6 +54,8 @@ ROW_FIELDS = ("SELECT id, t0, path, shape, dtype, json_extract(meta,'$.ip') ip, 
               "json_extract(meta,'$.eq_epoch') eq_epoch, json_extract(meta,'$.fft_shift') fft_shift, "
               "json_extract(meta,'$.acc_len') acc_len, json_extract(meta,'$.fs_hz') fs_hz "
               "FROM shards WHERE stream='snap_read' AND id IN ({})")
+# Without the read's meta JSON (46 KB, mostly EQ coefficients): 30 times faster.
+LIST_FIELDS = "SELECT id, t0, path, shape, dtype FROM shards WHERE stream='snap_read' AND id IN ({})"
 
 
 @lru_cache(maxsize=2048)
@@ -319,6 +325,8 @@ def build_router(settings, reader):
     cache = OrderedDict()
     change_cache = OrderedDict()
     playback_cache = OrderedDict()
+    limits_cache = OrderedDict()
+    limits_lock = threading.Lock()
     prepared = OrderedDict()
     prepared_bytes = 0
     prepared_lock = threading.Lock()
@@ -396,16 +404,18 @@ def build_router(settings, reader):
                     timing=aggregate_health(timed_core, 'timing_status'), streaming_max_age_s=900,
                     configured_interval_s=interval)
 
-    def rows_by_id(ids):
+    def rows_by_id(ids, fields=ROW_FIELDS):
         found = {}
         for k in range(0, len(ids), 500):
             chunk = ids[k:k+500]
-            for r in reader.query(ROW_FIELDS.format(','.join('?' for _ in chunk)), chunk):
+            for r in reader.query(fields.format(','.join('?' for _ in chunk)), chunk):
                 found[r['id']] = dict(r)
         return found
 
-    def records(ip=None, start=None, end=None, *, last=False, snapshot=None):
+    def records(ip=None, start=None, end=None, *, last=False, snapshot=None, settings_too=True):
         """Manifest rows by board and time, ``ORDER BY t0, id``.
+
+        Without ``settings_too`` they hold ID, time, array and board IP only.
 
         The index chooses rows without parsing every row's meta; only the
         chosen rows are read. A row the index lists but SQL no longer has,
@@ -421,8 +431,13 @@ def build_router(settings, reader):
             chosen = snapshot.select(ip, start, end, last=last, limit=MAX_RECORDS + 1)
             if len(chosen) > MAX_RECORDS:
                 raise HTTPException(400, 'Too many saved reads; select fewer days')
-            found = rows_by_id([i for i, _ in chosen])
-            rows = [found[i] for i, _ in chosen if i in found]
+            ids = [i for i, _ in chosen]
+            found = rows_by_id(ids, ROW_FIELDS if settings_too else LIST_FIELDS)
+            if not settings_too:
+                for key, board_ip in zip(ids, snapshot.board_ips(ids)):
+                    if key in found:
+                        found[key]['ip'] = board_ip
+            rows = [found[i] for i in ids if i in found]
             if len(rows) == len(chosen) and all(r['t0'] == t0 and (ip is None or r['ip'] == ip)
                                                 for r, (_, t0) in zip(rows, chosen)):
                 return rows
@@ -475,6 +490,24 @@ def build_router(settings, reader):
             while prepared_bytes > 512*1024**2:
                 prepared_bytes -= prepared.popitem(last=False)[1][1]
         return value
+
+    def read_limits(row):
+        """``[smallest, largest]`` positive power of each input of one saved read, NaN without any."""
+        key = (row['id'], row['path'])
+        with limits_lock:
+            found = limits_cache.get(key)
+            if found is not None:
+                limits_cache.move_to_end(key)
+                return found
+        data = load(row)
+        good = np.isfinite(data) & (data > 0)
+        found = np.stack([np.where(good, data, np.inf).min(axis=1), np.where(good, data, -np.inf).max(axis=1)], axis=1)
+        found[~good.any(axis=1)] = np.nan
+        with limits_lock:
+            limits_cache[key] = found
+            while len(limits_cache) > LIMITS_CACHE_READS:
+                limits_cache.popitem(last=False)
+        return found
 
     def shard_key(row):
         root = Path(row['path']) / 'data'
@@ -654,17 +687,19 @@ def build_router(settings, reader):
             if origin(settings) is not None and end < origin(settings):
                 raise HTTPException(409, origin_refusal(settings, 'date'))
         start = max(start, origin(settings) or start)
-        rows = records(start=start, end=end)
+        rows = records(start=start, end=end, settings_too=False)
         groups = snapshot_groups(rows)
         return dict(days=days, day=day, start=start, end=end, snapshots=groups, history_start=epoch, archive=archive,
                     reads=sum(len(g['boards']) for g in groups))
 
     @router.get('/spectra-playback')
-    def playback(day: str, span_days: int = Query(1, ge=1, le=7)):
+    def playback(day: str, span_days: int = Query(1, ge=1, le=7), limits: bool = True):
         """Pin up to a week's reads and per-input extrema for fixed movie axes.
 
         No resampling, normalization, disk products or acquisition. The small
         manifest is cached; native frame arrays are fetched separately by ID.
+        With ``limits=false`` the reply comes without the extrema, which need every
+        array of the interval (``/spectra-playback-limits``), and with the channel axis.
         """
         if span_days not in (1, 2, 3, 4, 7):
             raise HTTPException(400, 'Choose 24, 48, 72, 96 hours or a week')
@@ -674,11 +709,13 @@ def build_router(settings, reader):
             # day's end. The explicit returned endpoints are part of the UI.
             timeline['end'] = min(timeline['end'], time.time())
             timeline['start'] = timeline['end'] - span_days*86400
-            timeline['snapshots'] = snapshot_groups(records(start=timeline['start'], end=timeline['end']))
+            timeline['snapshots'] = snapshot_groups(records(start=timeline['start'], end=timeline['end'], settings_too=False))
         ids = {key for group in timeline['snapshots'] for key in group['ids']}
         if len(ids) > PLAYBACK_MAX_READS:
-            raise HTTPException(400, 'Playback exceeds 4096 board reads; select a shorter interval')
-        rows = [r for r in records(start=timeline['start'], end=timeline['end']) if r['id'] in ids]
+            raise HTTPException(400, f'Playback exceeds {PLAYBACK_MAX_READS} board reads; select a shorter interval')
+        if not limits:
+            return playback_reply(timeline, day, span_days, freq_mhz=freq_mhz())
+        rows = [r for r in records(start=timeline['start'], end=timeline['end'], settings_too=False) if r['id'] in ids]
         if sum(preflight(row) for row in rows) > PLAYBACK_READ_BUDGET:
             raise HTTPException(400, 'Playback exceeds the 2 GiB sequential read budget; select a shorter interval')
         key = tuple(sorted(ids))
@@ -687,7 +724,7 @@ def build_router(settings, reader):
             if key in playback_cache:
                 summary = playback_cache.pop(key)
             else:
-                limits, unavailable = {}, []
+                extremes, unavailable = {}, []
                 for row in rows:
                     try:
                         data, _, _ = prepared_power(row)
@@ -699,24 +736,57 @@ def build_router(settings, reader):
                         if not len(finite):
                             continue
                         ident = f"{row['ip']}/{adc}"
-                        lo, hi = limits.get(ident, [math.inf, -math.inf])
-                        limits[ident] = [min(lo, float(finite.min())), max(hi, float(finite.max()))]
-                summary = dict(limits_db=limits, unavailable_ids=unavailable)
+                        lo, hi = extremes.get(ident, [math.inf, -math.inf])
+                        extremes[ident] = [min(lo, float(finite.min())), max(hi, float(finite.max()))]
+                summary = dict(limits_db=extremes, unavailable_ids=unavailable)
             playback_cache[key] = summary
             while len(playback_cache) > 4:
                 playback_cache.popitem(last=False)
+        return playback_reply(timeline, day, span_days, **summary)
+
+    def playback_reply(timeline, day, span_days, **more):
         from .visibility_playback import sidereal_times
         clocks = sidereal_times([s['at'] for s in timeline['snapshots']]) if timeline['snapshots'] else []
         snapshots=[dict(s,lst=lst) for s,lst in zip(timeline['snapshots'], clocks)]
-        return dict(day=day, span_days=span_days, start=timeline['start'], end=timeline['end'], snapshots=snapshots, **summary,
+        return dict(day=day, span_days=span_days, start=timeline['start'], end=timeline['end'], snapshots=snapshots, **more,
                     configured_interval_s=snap_read_interval_s(settings),
                     units='dB re 1 native power unit (not dBm)',
                     note='Pinned saved reads; per-input extrema cover every finite native channel of this interval.',
                     **({'rewired': rewired(settings)} if rewired(settings) else {}))
 
+    @router.get('/spectra-playback-limits')
+    def playback_limits(start: float, end: float):
+        """Extremes of every input over the saved reads of an interval, for fixed axes.
+
+        They cover every finite native channel. Each read is loaded once and its
+        extremes kept, so the next interval costs only the reads it adds.
+        """
+        if not math.isfinite(start) or not math.isfinite(end) or end < start:
+            raise HTTPException(400, 'Select a finite interval')
+        configured = {b['ip'] for b in boards()}
+        rows = [r for r in records(start=start, end=end, settings_too=False) if r['ip'] in configured]
+        if len(rows) > PLAYBACK_MAX_READS:
+            raise HTTPException(400, f'Playback exceeds {PLAYBACK_MAX_READS} board reads; select a shorter interval')
+        extremes, unavailable = {}, []
+        for row in rows:
+            try:
+                found = read_limits(row)
+            except Exception:
+                unavailable.append(row['id'])
+                continue
+            held = extremes.setdefault(row['ip'], np.full((12, 2), np.nan))
+            np.fmin(held[:, 0], found[:, 0], out=held[:, 0])
+            np.fmax(held[:, 1], found[:, 1], out=held[:, 1])
+        return dict(start=start, end=end, unavailable_ids=unavailable,
+                    limits_db={f'{ip}/{adc}': [10*math.log10(lo), 10*math.log10(hi)]
+                               for ip, held in extremes.items() for adc, (lo, hi) in enumerate(held.tolist()) if lo == lo})
+
     @router.get('/spectra-playback-frames')
-    def playback_frames(request: Request, frames: str, inputs: str, shuffle: bool = False):
+    def playback_frames(request: Request, frames: str, inputs: str, shuffle: bool = False, steps: bool = False):
         """Up to twelve pinned frames, requested ADCs only, packed float32 dB.
+
+        ``steps`` sends every channel in ``spectrum_codes.PLAYBACK_STEP_DB`` steps
+        instead (``spectrum_codes.step_bytes``), about a quarter of the bytes.
 
         Four-byte little-endian JSON-header length, padded UTF-8 JSON header,
         then C-order little-endian float32 [frame,input,4096]. NaN is missing
@@ -776,6 +846,15 @@ def build_router(settings, reader):
                         item['error']='Saved spectrum unavailable'
                 frame_boards.append(item)
             metadata.append(dict(ids=group,boards=frame_boards))
+        if steps:
+            for item in (b for f in metadata for b in f['boards']):
+                for field in ('zero_channels', 'invalid_channels'):
+                    item[field] = {adc: n for adc, n in item[field].items() if n}
+            escapes, body = spectrum_codes.step_bytes(array.reshape(-1, 4096))
+            body = step_frame(dict(version=2, encoding='steps8', step_db=spectrum_codes.PLAYBACK_STEP_DB, escapes=escapes,
+                                   shape=list(array.shape), inputs=[f'{ip}/{adc}' for ip, adc in requested], frames=metadata), body)
+            small = accepts_gzip(request)
+            return movie_response(strip_gzip(body) if small else body, request, compressed=small)
         meta = dict(version=1, encoding='f32le', shape=list(array.shape), inputs=[f'{ip}/{adc}' for ip,adc in requested], frames=metadata, freq_mhz=freq_mhz())
         return movie_response(pack(meta, array, shuffle), request)
 
@@ -946,9 +1025,8 @@ def build_router(settings, reader):
     router.spectra_cache = lambda: (list(spectra_parts), spectra_bytes)  # keys and charged bytes
 
     def prepare_history():
-        today = datetime.now(timezone.utc).date().isoformat()
-        for days in (1, 2):
-            playback(today, days)
+        now = time.time()
+        playback_limits(now - 2*86400, now)
 
     router.prepare_history = prepare_history
     return router

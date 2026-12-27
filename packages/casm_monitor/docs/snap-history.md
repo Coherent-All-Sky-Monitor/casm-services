@@ -35,7 +35,7 @@ end now when today's date is selected, or at the selected past UTC day's end.
 The date selector covers all retained dates. The top-right line shows **UTC,
 OVRO local time and LST together**, wrapping on small screens. UTC and local each
 include their calendar date; local includes PDT/PST. All three describe the
-displayed saved frame, including while buffering, not the current wall clock.
+displayed saved frame, also while another one loads, not the current wall clock.
 The Plot timestamps selector changes the per-board captions and timeline labels.
 
 Opened historical frames and enlarged spectra also show all three clocks.
@@ -55,9 +55,9 @@ the previous selection unchanged. The zoom viewer retains PNG download.
 
 An enlarged antenna has its own Play/Pause, speed, Loop,
 previous/next read and timeline controls. Only that antenna is drawn while zoom
-is open, using the existing frame buffer and fixed shared axes. Closing zoom
+is open, using the reads already here and the shared axes. Closing zoom
 returns the full grid to the same saved read, paused. The dialog and display
-magnification survive buffering; no old spectrum is shown under a new time.
+magnification stay while a read loads; no old spectrum is shown under a new time.
 Download is disabled while loading and pauses before capturing a ready frame.
 Missing reads stay blank, gaps/settings changes stay labelled, and UTC/local/LST
 describe the selected antenna's board read. No additional hardware request or
@@ -84,7 +84,7 @@ and difference plots are defined in dB, independently of the spectrum viewer.
 
 Reads are pinned when playback opens. Each frame groups a sequential board pass,
 not simultaneous acquisitions. Missing boards remain blank, gaps are labelled,
-and timestamps always describe the displayed frame, including during buffering.
+and timestamps always describe the displayed frame, also while another one loads.
 EQ/FFT changes are labelled against the first setting encountered. No samples
 or missing hours are interpolated. Selection, wiring and beamforming membership
 are captured from the page when playback opens, not reconstructed historically.
@@ -93,42 +93,49 @@ This also applies across observation/monitor restarts: failed reads do not
 become zero spectra, and a missing board never borrows another frame's data.
 Live can retain the last successful read with its original timestamp and stale
 status. Trends break across missing hours or changed EQ epochs. Tests include `tests/test_snap_spectra.py`, `tests/test_snap_workspace.py`
-and `frontend/tests/snap-playback.test.mjs`; the scheduled reader remains independent
+and the `frontend/tests/snap-*.test.mjs` files; the scheduled reader remains independent
 of visibility rendering. A saved movie steps between recorded reads and labels
 the gap, rather than inventing frames during an outage.
 
-The browser fetches up to 12 frames per request, with six requests in flight.
-It retains packed float32 arrays in a 384 MiB cache across replay and reopening.
-A preparation panel shows a calm, determinate progress bar while the full interval loads.
-It has no sweeping animation. Rapid interval selections settle before a cold request.
-Spectra remain hidden and Play stays disabled until all saved reads are buffered.
-Pause, replay, seek and speed changes then use those arrays. A selection beyond
-the byte limit asks for fewer inputs or a shorter interval instead of streaming.
+The window draws as soon as its first saved read is here. While the SNAPs page is
+at rest and in use, that read, the list of reads and the axes download ahead of
+the click, so **History** normally opens at once. The other reads follow in blocks
+of up to four within a half hour, four downloads at a time: first the read chosen,
+then those after it, then those before. A place that has not arrived is asked for
+alone and first. The line beside the speed says how many reads are here.
+Play waits only for the reads about to be drawn; after such a stop it goes on when
+three seconds of playing are here. Until a new read or period arrives, the last
+picture stays with its own times.
+
+Reads travel with every channel, in steps of 0.05 dB (within 0.025 dB of the saved
+value, a third of the noise between two reads), one byte per channel. They stay
+in that form in a cache of 384 MB per browser tab, 800 reads of 120 inputs; a longer
+period keeps the reads that come next. `frontend/src/lib/snapSteps.ts` decodes them and
+`frontend/src/components/snapMovie.ts` sets the order of downloads.
+Closing the window or hiding the browser tab does not stop the downloads. They go
+on for up to 10 minutes, with the window closed one at a time and between the
+requests of the open page. Playback itself pauses while hidden.
+Grid plots narrower than their channels draw one bar per pixel column, from the
+lowest to the highest point of the line there: peaks of single channels stay.
+
 Frequency resolution is explicit beside the controls and in each plot footer.
 Each footer also shows the saved board accumulation time: `acc_len × 8192 / fs_hz`
 seconds. Missing or invalid saved settings remain unavailable; no present-day
 board setting is substituted. Scheduled-read cadence is labelled separately.
+
+The list of reads and their extremes are separate requests. The server keeps the
+extremes of each read, so a longer period costs only the reads it adds. Until they
+arrive the axes cover the reads drawn so far, and then they settle once.
 The native cache reader uses the same checked local Zarr fast path as visibility
-history. Unsupported formats retain the general reader. Packed float32 replies
-optionally use reversible byte shuffling and worker-thread gzip compression.
-Sidereal labels are evaluated in batches. A 512 MiB server cache shares exact
-powers between scale preparation and frame downloads, avoiding a second disk read.
+history. Unsupported formats retain the general reader. Sidereal labels are
+evaluated in batches. A 512 MiB server cache keeps the exact powers of recent
+reads. The optional web history worker can prepare the extremes of the last two
+days; the example web unit disables it. See `resources-and-storage.md`.
+
+A failed download is repeated three times, then **Retry saved read** appears. A request
+ends when no bytes arrive for a while, not when a slow link needs long.
 No native channels or reads are dropped.
-The optional web history worker can prepare recent SNAP scales and powers.
-The example web unit disables it.
-Requested SNAP histories still prepare and reuse this cache. See `resources-and-storage.md`.
-Prepared playback summaries use a separate lock, so trend and change diagnostics
-cannot make a cached history request wait for their disk reads and calculations.
-
-
-Progress reports loaded reads and says **Fully buffered · replay ready** when complete.
-Failed or timed-out batches expose retry. Requests time out after 60 seconds,
-including body transfer. Buffering, including initial manifest preparation,
-continues while the browser page is hidden. Playback pauses while hidden.
-Closing the viewer cancels pending reads; loaded data remain reusable.
-No saved reads are skipped. Sleeping or suspending the browser still stops work.
-The loading panel rotates quiet, source-labelled [Fun facts](loading-facts.md). Figure display is currently disabled.
-The same facts appear in enlarged history, saved-read and comparison loading views.
+Saved-read and comparison views show source-labelled [Fun facts](loading-facts.md) while loading.
 
 History lists the duration and endpoints of gaps between saved reads. Empty
 intervals show the selected dates and duration. Live shows the age of the last
@@ -218,9 +225,9 @@ Trend reads retain their 512 MiB budget and eight small summary-cache entries.
 The ordinary history browser keeps at most eight response objects in memory,
 not the entire archive. Today's catalogue refreshes; the chosen spectrum remains
 pinned. Playback uses the separate byte-bounded cache described above.
-Its fixed-axis manifest reads at most 4096 board shards within a 2 GiB sequential
-read budget, one board at a time, and caches four small extrema summaries. This
-supports week selections at the 15-minute cadence. Each packed batch is limited
+A period holds at most 8192 board reads, more than a week of twelve boards at the
+15-minute cadence. The extremes are read one board at a time and kept for the last
+20000 reads, two numbers per input. Each packed batch is limited
 to 12 frames, configured ADCs only, and 64 MiB of raw reads. No movie files or new
 server-side spectrum cache are written.
 
@@ -239,6 +246,7 @@ python scripts/measure_snap_playback.py --day 2026-12-01 --output /path/to/playb
 ```
 
 The [browser playback check](../scripts/check_snap_playback_browser.py)
-exercises fixed axes, intervals, seeking and stepping across frame batches.
+exercises the first picture, fixed axes, intervals, seeking, stepping, a failed download and
+the enlarged antenna.
 With Playwright and Chromium available, use `--dom-only` to check controls
 and layout bounds without exercising native painting and PNG downloads.

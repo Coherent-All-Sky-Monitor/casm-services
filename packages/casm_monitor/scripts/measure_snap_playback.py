@@ -46,18 +46,20 @@ def main():
         return (None if binary else json.loads(body)),record
     start=sample();measurements=[];manifest=None
     for span in (1,2,7):
-        path=f'/api/snap-workspace/spectra-playback?day={args.day}&span_days={span}'
-        manifest,result=measure(path,f'{span}-day manifest first request');measurements.append(result)
-        _,result=measure(path,f'{span}-day manifest repeat');measurements.append(result)
+        path=f'/api/snap-workspace/spectra-playback?day={args.day}&span_days={span}&limits=false'
+        manifest,result=measure(path,f'{span}-day list of reads');measurements.append(result)
+        limits=f'/api/snap-workspace/spectra-playback-limits?start={manifest["start"]}&end={manifest["end"]}'
+        for label in ('first request','repeat'):
+            _,result=measure(limits,f'{span}-day axes, {label}');measurements.append(result)
     for snapshot in manifest['snapshots'][-6:]:
         _,result=measure('/api/snap-workspace/spectra?ids='+','.join(map(str,snapshot['ids'])),'saved frame')
         measurements.append(result)
     membership,_=measure('/api/snap-workspace/beamforming','membership')
     keys=[f'{i["ip"]}/{i["adc"]}' for i in membership['inputs'] if i['beamforming']]
-    for start_index in range(max(0,len(manifest['snapshots'])-36),len(manifest['snapshots']),12):
-        selection=manifest['snapshots'][start_index:start_index+12]
-        params=urlencode(dict(frames=';'.join(','.join(map(str,s['ids'])) for s in selection),inputs=','.join(keys)))
-        _,result=measure('/api/snap-workspace/spectra-playback-frames?'+params,f'packed {len(selection)} frames / {len(keys)} inputs',binary=True)
+    for start_index in range(max(0,len(manifest['snapshots'])-36),len(manifest['snapshots']),4):
+        selection=manifest['snapshots'][start_index:start_index+4]
+        params=urlencode(dict(frames=';'.join(','.join(map(str,s['ids'])) for s in selection),inputs=','.join(keys),steps='true'))
+        _,result=measure('/api/snap-workspace/spectra-playback-frames?'+params,f'{len(selection)} reads of {len(keys)} inputs',binary=True)
         measurements.append(result)
     output=dict(ts=datetime.now(timezone.utc).isoformat(),day=args.day,pid=pid,baseline=start,after=sample(),measurements=measurements,
                 note='One GET-only client; filesystem cache not cleared; CPU includes concurrent web traffic. No hardware, source or Search renders, cache eviction, service-limit changes or production writes.')

@@ -8,6 +8,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- SNAPs History draws its first saved read at once instead of loading the whole period first, with
+  every channel. At 1 MB/s and 0.3 s round trip a day of 120 inputs opens in 0.6 s instead of 41 s
+  and is all here after 13 s; seeks, steps and Play use what is here and ask for the rest in turn.
+  It goes on loading when the window is closed.
+- `GET /api/snap-workspace/spectra-playback` takes `limits=false`, `spectra-playback-limits` gives
+  the axes, and `spectra-playback-frames` takes `steps=true`: every channel in 0.05 dB steps, a
+  quarter of the bytes. Replies without these stay as they were.
 - Visibilities, Candidates and Source history open at once from another tab: their first data
   download ahead while the open page is at rest. At 1 MB/s and 0.3 s round trip the first click
   shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
@@ -62,6 +69,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Last week** in SNAPs History opens again: with ten boards a week holds more than the 4096 board
+  reads allowed before. The limit is now 8192.
 - With `snap.provisional_map` set, stations, polarizations and positions come from the array
   layout (`snap.layout_csv`) when that is dated on or after the rebuild. The map named the
   inputs of a plank in ADC order, which put 72 of them on a neighbouring antenna. Fringe-stopping

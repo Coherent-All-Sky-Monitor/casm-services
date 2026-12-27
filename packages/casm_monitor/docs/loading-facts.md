@@ -1,11 +1,11 @@
 # Messages during history loading
 
-SNAP and visibility history loading panels show **Fun facts** beneath progress.
+Loading views of SNAP and visibility history show **Fun facts**.
 The fixed list has 36 entries. It changes every ten seconds while visible, without
 fading, sliding or a sweeping animation. Each fact has a source label. The facts
 are outside the progress live-region, so progress updates do not repeatedly
 announce the fact. They do not delay loading or make additional network requests.
-The main and enlarged playback views share this panel. SNAP saved-read selection,
+SNAP playback opens at once and has no such panel. SNAP saved-read selection,
 power-history inspection, saved comparison evidence and selected-input history
 also show facts while loading. Empty data and errors keep their normal notices.
 

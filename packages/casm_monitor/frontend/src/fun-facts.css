@@ -10,7 +10,4 @@
 .casm-fact-figure img{display:block;width:100%;height:auto;max-height:210px;object-fit:contain}
 .casm-fact-figure figcaption{margin-top:7px;font-size:11px;line-height:1.4;color:#bacde4}
 .casm-loading-fact a{color:#b3d8ff}.casm-loading-fact a:focus-visible{outline:2px solid #b3d8ff;outline-offset:3px}
-.playback-preparation>.casm-loading-fact{margin:0;border-width:1px 0 0;border-radius:0;padding:16px 0 0}
-.playback-preparation{flex-shrink:0}
-.snap-movie-content:has(>.playback-preparation){overflow-y:auto}
 @media(max-width:650px){.casm-loading-fact{flex-direction:column;gap:14px;padding:16px}.casm-fact-figure{flex:none;width:100%;max-width:340px}.casm-fact-copy{width:100%}}
