@@ -17,6 +17,7 @@ from pathlib import Path
 from casm_io.site import site_path
 
 from casm_t2.cluster import Cluster
+from casm_t2.rfi_extent import ExtentCheck
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_clusters_name ON clusters(name)
     WHERE name IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_clusters_event ON clusters(event_utc);
 CREATE INDEX IF NOT EXISTS idx_clusters_snr ON clusters(snr);
+
+-- casm_t2.rfi_extent verdicts, recorded and read by no decision. No row: the
+-- cluster was not checked.
+CREATE TABLE IF NOT EXISTS rfi_extent (
+    cluster_id    INTEGER PRIMARY KEY REFERENCES clusters(id),
+    is_rfi        INTEGER NOT NULL,  -- 1 when the rule calls the cluster RFI
+    far_dm_trials INTEGER NOT NULL,  -- DM trials lit beyond the reach of a pulse
+    low_dm_snr    REAL NOT NULL,     -- best S/N below DM 10 within one sweep, 0 if none
+    created_utc   TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS gulp_stats (
     id            INTEGER PRIMARY KEY,
@@ -275,6 +286,20 @@ def insert_clusters(conn: sqlite3.Connection,
             finally:
                 conn.execute("RELEASE cluster_row")
     return ids
+
+
+def insert_rfi_extent(conn: sqlite3.Connection,
+                      checks: list[tuple[int, ExtentCheck]]) -> None:
+    """Store the extent-rule verdict of each (cluster id, check).
+
+    Replaces an old row: SQLite reuses the id of a deleted cluster.
+    """
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    with conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO rfi_extent (cluster_id, is_rfi, far_dm_trials, low_dm_snr,"
+            " created_utc) VALUES (?,?,?,?,?)",
+            [(cid, int(c.is_rfi), c.far_dm_trials, c.low_dm_snr, now) for cid, c in checks])
 
 
 def insert_trigger(conn: sqlite3.Connection, cluster_id: int | None, candname: str,

@@ -76,6 +76,27 @@ above `min_width`, which is a zero-DM impulse leaking up the bowtie. The tag
 spreads to every cluster in the same gulp within the occupancy window of such a
 cluster, DBSCAN splitting one impulse into fragments of which the higher-DM ones
 would otherwise trigger. Tagged clusters are stored and never dumped.
+`filters.record_rfi_extent: true` records the extent rule's verdict on every stored
+cluster (`docs/architecture.md`, Decision chain) and changes no trigger. To see what the
+rule would do, count per day the untagged clusters at S/N 14 and above, those that the
+rule passes, and those that it passes from S/N 12:
+
+    sqlite3 /path/to/t2.sqlite \
+      "SELECT date(c.event_utc), sum(c.snr >= 14), sum(c.snr >= 14 AND NOT x.is_rfi),
+              sum(NOT x.is_rfi)
+         FROM rfi_extent x JOIN clusters c ON c.id = x.cluster_id
+        WHERE c.tags = '' AND c.dm >= 20 GROUP BY 1 ORDER BY 1 DESC LIMIT 7;"
+
+Then list the injections and the dumped clusters that it calls RFI, and look at each
+one. A bright pulse can leave faint clusters at other DMs in its gulp. The rule calls
+those RFI, which loses nothing as long as the pulse's brightest cluster passes:
+
+    sqlite3 /path/to/t2.sqlite \
+      "SELECT DISTINCT c.name, c.snr, c.dm, c.beam, c.tags, x.far_dm_trials, x.low_dm_snr
+         FROM rfi_extent x JOIN clusters c ON c.id = x.cluster_id
+         LEFT JOIN triggers t ON t.cluster_id = c.id AND t.action = 'triggered'
+        WHERE x.is_rfi AND (c.tags LIKE '%injection%' OR t.id IS NOT NULL);"
+
 `trigger.storm_lockout_s` is how long after the last lockout-clock restart a
 blind trigger is refused. `trigger.storm_lockout_reset` says what restarts it:
 `triggered` (shipped since 2026-09-22) restarts it only on a dump that went out,

@@ -50,6 +50,9 @@ filters:
   dm_floor_veto:
     max_dm_lo: 20.6     # pc/cc
     min_width: 4        # boxcar width index
+  # Record in the rfi_extent table which stored clusters light DM trials that a
+  # real pulse cannot reach. No trigger depends on it. Left out: not recorded.
+  record_rfi_extent: true
 
 # Multi-beam coincidence on raw candidates: tag occupancy:<n>, never trigger.
 occupancy:

@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import bisect
+import contextlib
 import dataclasses
 import functools
 import heapq
@@ -48,6 +49,7 @@ import math
 import os
 import shlex
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -61,8 +63,8 @@ from casm_io.site import site_path, site_value
 import yaml
 
 import casm_t2
-from casm_t2 import (beams, cluster, db, events, gulp_card, logsetup, policy, run_mode,
-                     voltage_archive, weights_registry, sdnotify, timing, wire)
+from casm_t2 import (beams, cluster, db, events, gulp_card, logsetup, policy, rfi_extent,
+                     run_mode, voltage_archive, weights_registry, sdnotify, timing, wire)
 from casm_t2.dump_client import request_dump_async, request_voltage_dump_async
 from casm_t2.release import release_commit
 
@@ -315,6 +317,15 @@ class T2Daemon:
         occ = cfg.get("occupancy", {}) or {}
         self.occ_min_beams = int(occ.get("min_beams", 0))
         self.occ_window_samp = int(occ.get("window_samp", 256))
+        # Extent rule (casm_t2.rfi_extent): recorded per stored cluster in the
+        # rfi_extent table. It is no tag, since a known-source window refuses a
+        # cluster with a tag it does not list.
+        self.record_rfi_extent = bool(filt.get("record_rfi_extent", False))
+        # (coalescer key, candidates) of the last flushed gulps. The rule needs
+        # two; the others are room for fragments of a late job.
+        self._flushed_cands: deque[tuple[tuple, list[wire.Candidate]]] = deque(maxlen=4)
+        if self.record_rfi_extent:
+            logger.info("extent rule on: verdicts go to the rfi_extent table, no trigger reads them")
 
         # Storm defences. The width veto discards real data, so it defaults
         # off; the storm cap is a liveness guard and defaults on.
@@ -391,7 +402,8 @@ class T2Daemon:
         # by the host clock, against a reach of about 76 s.
         self.coalesce_max_s = float(cfg.get("coalesce_max_s", 8.0))
 
-        self.conn = db.connect(cfg.get("db"))
+        self.db_path = site_path("t2_db", override=cfg.get("db"))
+        self.conn = db.connect(self.db_path)
         # Beam pointings come from the weights live at the event time
         # (casm_t2.weights_registry), never from a static table.
         self.registry = weights_registry.Registry(cfg.get("weights_registry"))
@@ -614,6 +626,12 @@ class T2Daemon:
         # Card reporting: this gulp's post-width-veto count, skipped or not.
         self._recent_counts.append(len(cands))
         recent = tuple(self._recent_counts)
+        extent_cands = None
+        if self.record_rfi_extent:
+            # Taken now: later gulps push these out of the deque while this one
+            # waits for a dump daemon.
+            self._flushed_cands.append((key, cands))
+            extent_cands = self._gulp_and_previous(key)
         if not complete:
             # An incomplete gulp is dropped rather than clustered on partial
             # sky. Every per-gulp veto reasons about the whole sky, and the
@@ -686,7 +704,7 @@ class T2Daemon:
             await self._process(key, clusters, n_jobs, n_cands, dt * 1e3,
                                 n_vetoed, n_shed, footprint=footprint,
                                 coalesce_wait_ms=coalesce_wait_ms,
-                                report=report)
+                                report=report, extent_cands=extent_cands)
         except Exception:
             logger.exception("processing gulp %s failed", key)
 
@@ -891,7 +909,8 @@ class T2Daemon:
                        n_vetoed: int = 0, n_shed: int = 0,
                        footprint: tuple[list[int], list[int]] | None = None,
                        coalesce_wait_ms: float = 0.0,
-                       report: gulp_card.GulpReport | None = None) -> None:
+                       report: gulp_card.GulpReport | None = None,
+                       extent_cands: list[wire.Candidate] | None = None) -> None:
         utc_start_s, gulp = key
         utc_start = timing.parse_dada_utc(utc_start_s) if utc_start_s else None
         self._refresh_injections()
@@ -1037,6 +1056,33 @@ class T2Daemon:
 
         if report is not None and self.injection_gulp_dir:
             self._queue_injection_gulps(report, outcomes, stored_as, id_by_name)
+        if extent_cands is not None and n_stored:
+            stored = [(cid, row[0].peak) for row, cid in zip(rows, ids) if cid is not None]
+            self._spawn(self._record_rfi_extent(stored, extent_cands))
+
+    def _gulp_and_previous(self, key: tuple) -> list[wire.Candidate]:
+        """Candidates of one gulp and the one before it, after the width veto."""
+        utc_start_s, gulp = key
+        keys = {key} if gulp is None else {key, (utc_start_s, gulp - 1)}
+        return [c for k, cands in self._flushed_cands if k in keys for c in cands]
+
+    async def _record_rfi_extent(self, stored: list[tuple[int, wire.Candidate]],
+                                 cands: list[wire.Candidate]) -> None:
+        """Check the stored clusters of a gulp and write the verdicts.
+
+        Runs after the gulp's dumps are requested, in a thread with its own
+        database connection, so neither the arithmetic nor a locked database
+        holds up the event loop. A failure costs the verdicts and nothing else.
+        """
+        def check_and_write() -> None:
+            checks = rfi_extent.check_clusters([peak for _, peak in stored], cands)
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=30)) as conn:
+                conn.execute("PRAGMA synchronous=NORMAL")   # no fsync under the write lock
+                db.insert_rfi_extent(conn, [(cid, chk) for (cid, _), chk in zip(stored, checks)])
+        try:
+            await asyncio.to_thread(check_and_write)
+        except Exception:
+            logger.exception("extent rule failed; %d clusters have no verdict", len(stored))
 
     def _queue_injection_gulps(self, report: gulp_card.GulpReport,
                                outcomes: list[tuple[str, str]],
