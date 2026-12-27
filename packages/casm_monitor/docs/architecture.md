@@ -64,7 +64,8 @@ from its schedule, and the worker skips queued Imaging targets. Use the
 Use the [monitor YAML example](../config/monitor.example.yaml) for paths,
 cadences, collector inputs and calibration settings, and the
 [site TOML example](../../../site.example.toml) for site defaults.
-`CASM_MONITOR_CONFIG` selects the YAML file. Set
+`CASM_MONITOR_CONFIG` selects the YAML file. A key that no setting reads is
+ignored and named in a warning in the service log at start. Set
 `CASM_MONITOR_OBSERVATION_ROOT` to the workspace product directory. The
 [frontend guide](../frontend/README.md) covers builds and browser behavior.
 

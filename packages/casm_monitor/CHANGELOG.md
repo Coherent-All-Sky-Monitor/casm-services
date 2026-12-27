@@ -10,6 +10,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The deployment guide describes a release build with the frontend in it.
 
+### Fixed
+
+- The store size on the status strip is estimated from the newest shards of each stream. Before,
+  the collector walked every file of the store, hit its 120 s limit and stored no size.
+
+### Added
+
+- A key in `monitor.yaml` that no setting reads is named in a warning at start. Before, a typo
+  or an old key name was ignored without a word.
+
+### Removed
+
+- The search collector no longer looks for a `search:` block in `monitor.yaml`; it never reached
+  the collector. `paths`, `hosts`, `cadences.search` and `CASM_MONITOR_SEARCH_*` set it.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added

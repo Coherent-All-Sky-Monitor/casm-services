@@ -6,12 +6,15 @@ import os
 import sys
 from pathlib import Path
 import pytest
+import yaml
 
 from casm_monitor.config import (
+    KNOWN_KEYS,
     Settings,
     load_settings,
     medusa_endpoints,
     read_medusa_cfg,
+    unknown_keys,
 )
 
 
@@ -31,6 +34,70 @@ def test_ships_examples():
     assert (folder / "beams.example.yaml").is_file()
     for example in folder.glob("*.example.yaml"):
         assert "REDIS_PW" not in example.read_text()
+
+
+def test_example_config_has_only_known_keys():
+    example = Path(__file__).resolve().parents[1] / "config" / "monitor.example.yaml"
+    assert unknown_keys(yaml.safe_load(example.read_text())) == []
+
+
+def test_unknown_keys_are_reported_and_ignored(tmp_path, caplog):
+    path = tmp_path / "monitor.yaml"
+    path.write_text("hosts:\n  old_ssh: a.example\n  snap_gateway_ssh: gw\n"
+                    "cadences:\n  obs: 7\n  hella_old: 600\n  gw: 7200\n"
+                    "snap:\n  outrigger:\n    pol: true\n    ip: 192.0.2.1\n"
+                    "shard_ttl_days:\n  any_stream: 2\nserch: {}\n")
+    assert load_settings(path).cadence("obs") == 7.0
+    assert "hosts.old_ssh, cadences.hella_old, snap.outrigger.pol, serch" in caplog.text
+
+
+class Reads(dict):
+    """A YAML section that records the keys it is asked for."""
+
+    def __init__(self, known, seen, prefix=""):
+        super().__init__({k: Reads(v, seen, f"{prefix}{k}.") for k, v in known.items() if v})
+        self.seen, self.prefix = seen, prefix
+
+    def __bool__(self):
+        return True                      # load_settings reads "section or {}"
+
+    def get(self, key, default=None):
+        self.seen.add(self.prefix + str(key))
+        return super().get(key, default)
+
+    def __contains__(self, key):
+        self.seen.add(self.prefix + str(key))
+        return super().__contains__(key)
+
+    def __getitem__(self, key):
+        self.seen.add(self.prefix + str(key))
+        return super().__getitem__(key)
+
+
+def test_known_keys_are_the_keys_that_are_read(tmp_path, monkeypatch):
+    """A setting that is renamed or added in one place only fails here."""
+    known = {k: v for k, v in KNOWN_KEYS.items() if k != "cadences"}
+    seen = set()
+    raw = Reads(known, seen)
+    # The blocks that must be complete to load; the rest falls back to defaults.
+    for name in ("boards_csv", "inputs_csv"):
+        (tmp_path / name).touch()
+        dict.__setitem__(raw["snap"]["provisional_map"], name, str(tmp_path / name))
+    dict.__setitem__(raw["snap"]["outrigger"], "ip", "192.0.2.1")
+    for block in ("rewired", "reindexed"):
+        dict.__setitem__(raw["snap"][block], "utc", "2026-01-01T00:00:00Z")
+    path = tmp_path / "monitor.yaml"
+    path.write_text("web: {}\n")
+    monkeypatch.setattr(yaml, "safe_load", lambda _text: raw)
+    load_settings(path)
+
+    def names(known, prefix=""):
+        for key, value in known.items():
+            yield prefix + key
+            yield from names(value or {}, f"{prefix}{key}.")
+    # Asked for only to refuse them there: they belong one level down.
+    misplaced = {"provisional_map", "rewired", "reindexed", "snap.boards_csv", "snap.inputs_csv"}
+    assert seen - misplaced - {"cadences"} == set(names(known))
 
 
 def test_load_site_defaults(synthetic_site, monkeypatch):

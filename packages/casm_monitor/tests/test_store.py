@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -17,7 +18,8 @@ from casm_monitor.store import (
     apply_retention,
     drop_shard_ref,
 )
-from casm_monitor.store.shards import iso_compact
+from casm_monitor.store import shards
+from casm_monitor.store.shards import iso_compact, store_disk_usage
 
 
 def test_scalars_roundtrip_and_latest(store: Store):
@@ -125,6 +127,25 @@ def test_shard_commit_is_atomic(store: Store, shard_writer: ShardWriter):
     sdir = shard_writer.stream_dir("demo")
     assert (sdir / iso_compact(1000.0)).is_dir()
     assert not [p for p in sdir.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_store_size_is_estimated_from_a_few_shards(store: Store, shard_writer: ShardWriter, monkeypatch):
+    rng = np.random.default_rng(1)
+    for i in range(20):
+        data = rng.normal(size=(40 + i % 3, 64)).astype("float32")
+        shard_writer.write("vis", data, t0=1000.0 + i, chunks=(1, 64))
+        shard_writer.write("bp", data[:2], t0=1000.0 + i)
+    figures = Path(store.store_root) / "figures"
+    figures.mkdir()
+    (figures / "a.png").write_bytes(b"x" * 500_000)
+    real = sum(p.stat().st_size for p in Path(store.store_root).rglob("*") if p.is_file())
+
+    visited = []
+    walk = os.walk
+    monkeypatch.setattr(shards.os, "walk", lambda top: (visited.append(row) or row for row in walk(top)))
+    assert store_disk_usage(store) == pytest.approx(real, rel=0.02)
+    # 3 shards of each stream, not the 1600 chunk files of all of them
+    assert sum(len(names) for _, _, names in visited) < 200
 
 
 def test_uncommitted_shard_is_invisible(store: Store, shard_writer: ShardWriter):
