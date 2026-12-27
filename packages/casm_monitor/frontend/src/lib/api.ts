@@ -593,7 +593,7 @@ export interface CandEventsQuery {
   include_plots?: boolean;
 }
 
-export function getCandEvents(query: CandEventsQuery = {}): Promise<CandEventsResponse> {
+export function candEventsUrl(query: CandEventsQuery = {}): string {
   const params = new URLSearchParams();
   if (query.tier) params.set("tier", query.tier);
   if (query.tag) params.set("tag", query.tag);
@@ -602,7 +602,11 @@ export function getCandEvents(query: CandEventsQuery = {}): Promise<CandEventsRe
   if (query.since) params.set("since", query.since);
   if (query.include_plots) params.set("include_plots", "true");
   const qs = params.toString();
-  return request<CandEventsResponse>(`/api/cands/events${qs ? `?${qs}` : ""}`);
+  return `/api/cands/events${qs ? `?${qs}` : ""}`;
+}
+
+export function getCandEvents(query: CandEventsQuery = {}): Promise<CandEventsResponse> {
+  return request<CandEventsResponse>(candEventsUrl(query));
 }
 
 export function getCandEvent(name: string): Promise<CandEventDetailResponse> {

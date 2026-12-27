@@ -8,6 +8,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Visibilities, Candidates and Source history open at once from another tab: their first data
+  download ahead while the open page is at rest. At 1 MB/s and 0.3 s round trip the first click
+  shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
+  Source history after 0.1 s instead of 3 s.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
   signal level and position stand in a card beside it for the antenna pointed at. A click shows one

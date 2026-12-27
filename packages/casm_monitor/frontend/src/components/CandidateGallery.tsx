@@ -5,7 +5,7 @@ import { mockCandPlotUrl } from '../lib/mockCands';
 import { formatUtcStamp } from '../lib/statusSentence';
 import type { CandEventRow } from '../lib/types';
 import { FigureZoom } from './FigureZoom';
-import { plotsToLoad } from '../lib/plotOrder';
+import { firstPlot, plotsToLoad } from '../lib/plotOrder';
 import { CandidateBadges } from './CandidateAnnotations';
 import { candidateRefreshMs, type Vote } from '../lib/candidateAnnotations';
 import '../candidate-gallery.css';
@@ -50,7 +50,7 @@ export function CandidateGallery({events,useMock,votes={},reviewerId,onClassify}
       {pinned!==null&&<p className="candidate-selection-note">Custom selection. New events remain in the list; Latest {count} restores the rolling grid.</p>}
       {!shown.length&&<p className="candidate-empty">No saved plots in this selection. Choose an event from the list for its status.</p>}
       <div className="candidate-plot-grid">{shown.map(e=>{
-        const plots=e.plots??[],filename=plots.includes(files[e.name])?files[e.name]:plots.find(f=>f===`${e.name}.png`)??plots[0];
+        const plots=e.plots??[],filename=plots.includes(files[e.name])?files[e.name]:firstPlot(e.name,plots);
         return <article id={`candidate-${e.name}`} key={e.name} data-name={e.name} className={`candidate-card${focused===e.name?' focused':''}`}>
           <header><div><h3>{e.name}</h3><time>{formatUtcStamp(e.event_utc)}</time></div><button aria-label={`Hide candidate ${e.name}`} onClick={()=>setPinned(names.filter(n=>n!==e.name))}>×</button></header>
           <p className="candidate-card-metrics">S/N {e.snr.toFixed(1)} · DM {e.dm.toFixed(1)} pc cm⁻³ · Beam {e.beam}</p>

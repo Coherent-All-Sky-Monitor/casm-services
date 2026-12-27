@@ -103,6 +103,12 @@ appears. `frontend/firstDownload.ts` and the lists beside the pages keep them fe
 - If a page's file is gone after a release, the page waits for the server and reloads
   once.
 
+Once the open page is at rest, `src/lib/tabReads.ts` reads what three other tabs show
+first: the Visibilities snapshot, and the lists of Candidates and Source history with the
+two plots on screen. One read runs at a time, only while the browser tab is seen and in use,
+and again every 5 minutes. Such a tab draws the held copy at once and then its own fresh read.
+Replies with health verdicts are never read ahead.
+
 When you add a page, add its address to `routes.json` and its loader to
 `src/pages/parts.ts`. When a page changes its first reads, change `opening.json`:
 a wrong address there costs an unused request. `tests/page-parts.test.mjs` checks these lists.
