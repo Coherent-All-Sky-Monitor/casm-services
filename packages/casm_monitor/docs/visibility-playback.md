@@ -621,8 +621,8 @@ resize or zoom settles. The zoom viewer draws the full raster (raster columns ×
 3072 channels); Download exports the figure through the existing exporter, as
 it did the tile image.
 
-Loading is newest first, four strips at a time on the page's origin (at most 8
-over all origins with extra tunnels, `STRIP_TOTAL_CONCURRENCY`), panels on
+Loading is newest first, five strips at a time on the page's origin (at most 10
+over all origins, `STRIP_TOTAL_CONCURRENCY`), panels on
 screen first on a slow link. A view whose table misses every antenna in at
 least 4 parts (`STRIP_SPLIT_MIN_PARTS`) loads as two antenna groups when the
 link is slow: the page link's measured rate, one connection, is under 4 MB/s
@@ -739,9 +739,9 @@ browser with the same profile and a later visit whose window has slid download
 only new strips (measured in [resources and storage](resources-and-storage.md#memory-and-bandwidth))
 when all of these hold: the same view (mode, reference, hours, band, quantity,
 scale, antenna set), the same strip family (the record above makes the page and
-the early download agree), the same set of live extra tunnels (the cache key
-holds the port; a different set moves 50-81% of the strips to another origin,
-downloaded once more) and the browser has not evicted the entries. The newest
+the early download agree), the same set of live extra origins (the cache key
+holds the host name and port; a different set moves 50-81% of the strips to
+another origin, downloaded once more) and the browser has not evicted the entries. The newest
 part's strip changes with each new integration and is always downloaded.
 The HTTP cache is the browser's, shared with every site and evicted by the
 browser; the page adds no store of its own. Tables (no cache headers) and the
@@ -758,13 +758,24 @@ satisfies) and every night template refusal (404 `Night template unavailable:
 the automatic window). Other 404s, such as `No saved integrations in this
 window`, are tried again. Refresh clears every failure and tries again at once.
 
+Two names for one tunnel. A browser opens at most six HTTP/1.1 connections per
+host name and port, and on a long path each reply waits a round trip and can be
+limited on its own. `ssh -L` listens on both loopback names, so a page opened at
+`localhost` also asks for strips at `127.0.0.1` on the same port, and the other
+way round (`STRIP_LOOPBACK_NAMES`): 5 at a time under each name
+(`STRIP_CONCURRENCY`, `STRIP_NAME_CONCURRENCY`), over the same SSH connection.
+Users set up nothing. The second name follows the rules for extra ports below:
+it is probed when a plot drawn from strips opens, used only when it reaches the
+page's own server, and dropped after failures. It is not counted in the status
+line. An empty `STRIP_LOOPBACK_NAMES` turns it off.
+
 Extra SSH tunnels (optional). When the path limits each SSH connection on its
 own, strips download faster over several. With only the page's own forward, the
-page sends the same requests as without this feature, plus probes to the extra
-ports (refused, no bytes).
+extra ports cost one refused probe each and no bytes.
 A page at `127.0.0.1` or `localhost` probes the local ports in
 `STRIP_EXTRA_PORTS` (18062-18065, opened by `scripts/casm-monitor-tunnels`)
-while Visibilities is shown: one `GET /api/instance` per port with a 1.5 s
+while a plot drawn from strips is shown (Visibilities, and the Overview
+dynamic spectrum): one `GET /api/instance` per port with a 1.5 s
 deadline (`STRIP_PROBE_TIMEOUT_MS`), quiet and uncached. A port is used only
 when it returns the same per-process id as the page's own origin. Another
 service, a refused connection, a timeout or another id leaves the port unused,
@@ -775,10 +786,10 @@ again after 60 s, with the gap doubling to at most 15 min
 been live in the tab, the window gaining focus, the tab being shown or the
 browser going online probes every port at once, at most every 30 s
 (`STRIP_PROBE_EVENT_MS`); before that these events probe nothing. Chromium logs
-one console error per refused probe: with no extra tunnels and Visibilities
+one console error per refused probe: with no extra tunnels and such a plot
 shown for the hour, 28 in the first hour (rounds at 0, 1, 3, 7, 15, 30 and 45
-min), then 16 per hour. Probes run only while Visibilities is shown, so the
-early download from other pages uses the page's origin only. Leaving the page
+min), then 16 per hour. Probes run only while such a plot is shown; on other
+pages the early download uses the page's origin only. Leaving the page
 drops the live ports; a returning page uses a port again after its next probe
 answers.
 
@@ -790,7 +801,7 @@ A strip keeps its origin while the live set is unchanged, so the HTTP cache
 (keyed by full URL) hits on reload. A port that joins or leaves moves only the
 strips that hash to it. The strip cache, coverage and URLs are
 origin-independent. At most 3 strips run at a time per extra port
-(`STRIP_EXTRA_CONCURRENCY`), 4 on the page's origin and 8 in all
+(`STRIP_EXTRA_CONCURRENCY`), 5 on the page's origin and 10 in all
 (`STRIP_TOTAL_CONCURRENCY`). Prefetch keeps its one
 background connection, idle time and byte cap across all origins. Each origin
 takes its strips in the page's order, so panels on screen still load first. A
@@ -993,7 +1004,7 @@ browser opening the cross dynamic view during a cold All pairs load on loopback
 completed in 9.0 s instead of 6.0-6.8 s alone (12.7 s with 4 downloads); with
 two All pairs loads, 14.3-15.0 s (16.4 s). The cap costs the matrix itself
 about 9-11 s unthrottled (40.6 s to 49.0-51.6 s). On a slower link the matrix
-keeps 4 downloads: there the link bounds it and the server is mostly idle.
+keeps every download: there the link bounds it and the server is mostly idle.
 
 Measured with 15 antennas, 24 h, cross amplitude, headless Chromium at 1600 x
 1200 against read-only instances, December 3

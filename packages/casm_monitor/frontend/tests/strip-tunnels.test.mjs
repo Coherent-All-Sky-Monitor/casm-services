@@ -58,6 +58,29 @@ test('an extra port is used only when its identity equals the page origin\'s: wr
   t.stop();t2.stop();
 });
 
+test('the other loopback name of the page\'s own port adds an origin once it answers as the same server',async()=>{
+  // The fake network answers by port, so both names of port 8061 reach server A.
+  const c=clock(),n=net({8061:'A'}),names=['localhost','127.0.0.1'];
+  const at=(hostname,port='8061')=>new tun.StripTunnels({page:{protocol:'http:',hostname,port},ports:[18062],names,fetch:n.fetch,timeoutMs:1500,intervalMs:60_000,
+    maxIntervalMs:900_000,eventMs:30_000,now:()=>c.now,schedule:c.schedule});
+  for(const [page,other] of [['localhost','127.0.0.1'],['127.0.0.1','localhost']]){
+    const t=at(page),origin=`http://${other}:8061`;
+    assert.deepEqual(t.ports.map(p=>p.origin),[origin,`http://${page}:18062`]);
+    assert.equal(t.originFor('/a'),'','not before its probe');
+    t.start();await settle();assert.deepEqual(t.live(),[origin]);
+    assert.equal(t.named(origin),true);assert.equal(t.named(`http://${page}:18062`),false);
+    const taken=Array.from({length:400},(_,k)=>t.originFor(`/strip?bucket=${k}`)).filter(o=>o===origin).length;
+    assert.ok(taken>150&&taken<250,`half of the strips: ${taken}`);
+    t.stop();
+  }
+  // Another service under the other name stays unused.
+  const foreign=at('localhost');const fetchBy=n.fetch;
+  n.fetch=(url,init)=>url.startsWith('http://127.0.0.1:8061')?Promise.resolve({ok:true,status:200,json:async()=>({instance:'B'})}):fetchBy(url,init);
+  const t=new tun.StripTunnels({...foreign.o,fetch:n.fetch});t.start();await settle();assert.deepEqual(t.live(),[]);t.stop();
+  // A page on the default port has no port to repeat.
+  assert.deepEqual(at('localhost','').ports.map(p=>p.port),[18062]);
+});
+
 test('only a page at 127.0.0.1 or localhost uses extra ports',()=>{
   for(const host of ['127.0.0.1','localhost'])assert.equal(tun.loopbackPage({hostname:host}),true);
   for(const host of ['local.example','[::1]','127.0.0.2','localhost.example','198.51.100.11'])assert.equal(tun.loopbackPage({hostname:host}),false);

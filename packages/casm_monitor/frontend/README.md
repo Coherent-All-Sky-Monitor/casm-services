@@ -122,7 +122,8 @@ cells; `useSpectrumPrefetch.ts`: the paced read of the Spectrum view's snapshot
 from a complete strip view; `earlyStripPrefetch.ts`: the early download;
 `visSelection.ts`: the page's default controls and snapshot address;
 `StripRaster.tsx`: canvas and hover from the pair's float32 hover strip;
-`src/lib/stripTunnels.ts`: extra SSH tunnels, probes and rendezvous assignment;
+`src/lib/stripTunnels.ts`: the page's other loopback name, extra SSH tunnels,
+probes and rendezvous assignment;
 `src/lib/linkRate.ts`: the page link's rate from resource timing;
 `src/lib/stripFamilies.ts`: the per-view record of which strip URLs were
 downloaded; `src/lib/userInput.ts`: the tab's last pointer or key input;
@@ -143,8 +144,10 @@ view's first load on a slow link fetches the panels on screen first: their
 antennas' strips for every part, then the other antennas' (two strips per
 part, all channels). The choice (all antennas, or which first group) is kept in
 localStorage per view for 7 days and followed by later loads and the early
-download, so they ask for the URLs already in the HTTP cache. A page at `127.0.0.1` or `localhost` also downloads strips
-through extra SSH tunnels on local ports 18062-18065 when
+download, so they ask for the URLs already in the HTTP cache. A page at `127.0.0.1` or `localhost`
+downloads strips under both names (`STRIP_LOOPBACK_NAMES`, 5 at a time each):
+browsers allow six connections per host name, and one tunnel carries both. It
+also downloads strips through extra SSH tunnels on local ports 18062-18065 when
 `scripts/casm-monitor-tunnels` has opened them and they reach the same server;
 the status line then shows `N extra connections`.
 While another page is shown, a tab whose browser opened a dynamic spectrum
@@ -166,7 +169,7 @@ pages (`STRIP_EARLY_REFRESH_MS`, 15 min, renews it; `STRIP_EARLY_VIEWS` 2,
 loads all antennas together (`STRIP_FIRST_MARGIN` 0.1 viewport heights,
 `STRIP_SPLIT_MIN_PARTS` 4, `STRIP_SPLIT_MAX_RATE` 4 MB/s: the split only below this measured rate of one connection),
 `STRIP_EXTRA_TUNNELS=false` stops the extra-tunnel probes (`STRIP_EXTRA_PORTS`,
-`STRIP_EXTRA_CONCURRENCY` 3 per port, `STRIP_PROBE_*`), `STRIP_TOTAL_CONCURRENCY` (8 foreground strips
+`STRIP_EXTRA_CONCURRENCY` 3 per port, `STRIP_PROBE_*`), `STRIP_TOTAL_CONCURRENCY` (10 foreground strips
 over all origins), `STRIP_PREFETCH_IDLE_MS` (10 s) and
 `STRIP_PREFETCH_BYTES_PER_MINUTE` (6 MiB) pace both prefetches, and the 384 MiB strip cache
 and 32 MiB hover cache are set there. `MATRIX_WATERFALLS='tiles'` returns All

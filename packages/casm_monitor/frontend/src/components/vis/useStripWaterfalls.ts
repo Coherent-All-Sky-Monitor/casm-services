@@ -13,7 +13,7 @@ import {firstGroup,panelLimits,partialAntennas,plan,revision,shouldCommit,slowLi
   type Revision,type SplitState,type StripTarget,type WindowStats} from './stripWaterfallModel';
 import {columnOrder,matrixColumns,matrixCommit,matrixFitOf,matrixLimitMessage,matrixPlan,type MatrixCandidate} from './stripMatrixModel';
 import {MATRIX_CACHE_BYTES,MATRIX_CAP_RATE,MATRIX_CONCURRENCY,MATRIX_FILL,MATRIX_STRIP_BYTES,PROVISIONAL_S,STRIP_CACHE_BYTES,STRIP_CONCURRENCY,STRIP_EARLY_INPUT_MS,STRIP_EARLY_PREFETCH,STRIP_EARLY_REFRESH_MS,STRIP_EARLY_VIEWS,STRIP_EXTRA_CONCURRENCY,
-  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,
+  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,
   STRIP_PREFETCH_IDLE_MS,STRIP_PROBE_EVENT_MS,STRIP_PROBE_INTERVAL_MS,STRIP_PROBE_MAX_INTERVAL_MS,STRIP_PROBE_TIMEOUT_MS,STRIP_SCREEN_FIRST,STRIP_SPLIT_MAX_RATE,
   STRIP_SPLIT_MIN_PARTS,STRIP_TOTAL_CONCURRENCY} from './stripSettings';
 import {EarlyStripPrefetch,type EarlyItem,type EarlyView} from './earlyStripPrefetch';
@@ -45,10 +45,11 @@ let contexts=new Map<string,Context>(),keep=new Set<string>();
 const hidden=()=>typeof document!=='undefined'&&document.hidden;
 const cellBytes=(m:StripManifest,e:StripEncoding)=>(e==='phase'?1:2)*(m.format>=2?1:2);
 
-/** Extra SSH tunnels to the same server (STRIP_EXTRA_PORTS): only for a page at
- * 127.0.0.1 or localhost, probed while the Visibilities page is shown. */
+/** The other loopback name of the page's port (STRIP_LOOPBACK_NAMES) and extra
+ * SSH tunnels to the same server (STRIP_EXTRA_PORTS): only for a page at
+ * 127.0.0.1 or localhost, probed while a plot drawn from strips is shown. */
 const tunnels=STRIP_EXTRA_TUNNELS&&typeof window!=='undefined'&&loopbackPage(window.location)?new StripTunnels({
-  page:{protocol:window.location.protocol,hostname:window.location.hostname,port:window.location.port},ports:STRIP_EXTRA_PORTS,fetch:quietFetch,
+  page:{protocol:window.location.protocol,hostname:window.location.hostname,port:window.location.port},ports:STRIP_EXTRA_PORTS,names:STRIP_LOOPBACK_NAMES,fetch:quietFetch,
   timeoutMs:STRIP_PROBE_TIMEOUT_MS,intervalMs:STRIP_PROBE_INTERVAL_MS,maxIntervalMs:STRIP_PROBE_MAX_INTERVAL_MS,eventMs:STRIP_PROBE_EVENT_MS}):null;
 
 /** Background strips read quietly: they never count as a page's foreground work.
@@ -78,7 +79,7 @@ export const stripRetryable=(e:Error)=>!renewable(e)&&!refused(e);
 const loader=new StripLoader(cache,loadStrip,notify,{concurrency:STRIP_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
   pacing:{idleMs:STRIP_PREFETCH_IDLE_MS,bytesPerMinute:STRIP_PREFETCH_BYTES_PER_MINUTE},retryable:stripRetryable,activity:foregroundActivity,
   estimate:url=>{const c=contexts.get(url);return c?c.m.pairs.length*c.m.freq_mhz.length*c.m.chunks[c.k].count*cellBytes(c.m,c.encoding):0;},
-  origins:tunnels?{of:url=>tunnels.originFor(url),limit:()=>STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
+  origins:tunnels?{of:url=>tunnels.originFor(url),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
     ok:origin=>tunnels.ok(origin)}:undefined});
 foregroundActivity.subscribe(()=>loader.pump());
 // Snapshot timings taken while strips download read low.
@@ -380,7 +381,7 @@ export function useStripWaterfalls<T extends StripCandidate>(candidate:T|null,se
   const busy=active&&!parked&&!error&&(!m||foreground.urls.some(u=>loader.isPending(u))||!!rev&&!ready||committed?.candidate!==candidate);
   const retry=()=>{tables.clearErrors();loader.retry();setRenewals({url:'',count:0});notify();};
   // Live extra tunnels, for the page's status line.
-  const extra=tunnels?.active?tunnels.live().length:0;
+  const extra=tunnels?.active?tunnels.live().filter(origin=>!tunnels.named(origin)).length:0;
   return {active,shown,status,error,busy,retry,extra};
 }
 

@@ -1,12 +1,17 @@
-/** Extra SSH tunnels for strip downloads. One SSH connection caps its own
- * throughput, so further local forwards to the same server (other local ports,
- * separate connections) add bandwidth. Only for a page opened at 127.0.0.1 or
- * localhost. A port is used only after its identity reply equals the one from
- * the page's own origin: a refused port, a foreign service, a timeout or another
+/** Extra origins for strip downloads, only for a page opened at 127.0.0.1 or
+ * localhost. Two kinds, both in `ports`:
+ * - the page's own port under the other loopback name (`names`). A browser opens
+ *   at most six connections per host name, and each reply waits a round trip and
+ *   is limited on its own, so a second name fills the same SSH tunnel better.
+ *   Users set up nothing.
+ * - extra SSH tunnels on other local ports. One SSH connection caps its own
+ *   throughput, so separate connections add bandwidth.
+ * An origin is used only after its identity reply equals the one from the
+ * page's own origin: a refused port, a foreign service, a timeout or another
  * server leaves it unused, without an error shown. Strips are spread over the
- * page's origin and the live ports by rendezvous hashing of their path and
- * query, so a strip keeps its port (and its HTTP cache entry) while the set of
- * live ports is unchanged. */
+ * page's origin and the live ones by rendezvous hashing of their path and
+ * query, so a strip keeps its origin (and its HTTP cache entry) while the set
+ * of live origins is unchanged. */
 
 import {PlaybackRequestError,transportRetryable} from './playbackBuffer';
 
@@ -15,6 +20,8 @@ export const IDENTITY_PATH='/api/instance';
 export type TunnelPage={protocol:string;hostname:string;port:string};
 export type TunnelOptions={
   page:TunnelPage;ports:number[];
+  /** Loopback names to try on the page's own port; the page's own name is skipped. */
+  names?:string[];
   /** Probe reads: quiet, never page foreground work. */
   fetch:(url:string,init:RequestInit)=>Promise<Response>;
   /** Probe reply deadline (ms). */
@@ -29,7 +36,7 @@ export type TunnelOptions={
   eventMs:number;
   now?:()=>number;schedule?:(run:()=>void,ms:number)=>()=>void;
 };
-type Port={port:number;origin:string;live:boolean;misses:number;faults:number;due:number};
+type Port={port:number;label:string;origin:string;live:boolean;misses:number;faults:number;due:number};
 
 export const loopbackPage=(p:{hostname:string})=>p.hostname==='127.0.0.1'||p.hostname==='localhost';
 
@@ -55,7 +62,9 @@ export class StripTunnels {
   private cancel:(()=>void)|null=null;private listeners=new Set<(retired:string[])=>void>();
   constructor(private o:TunnelOptions){
     const {protocol,hostname,port}=o.page;
-    this.ports=o.ports.filter(p=>String(p)!==port).map(p=>({port:p,origin:`${protocol}//${hostname}:${p}`,live:false,misses:0,faults:0,due:-Infinity}));
+    const entry=(label:string,host:string,p:number):Port=>({port:p,label,origin:`${protocol}//${host}:${p}`,live:false,misses:0,faults:0,due:-Infinity});
+    this.ports=[...(port?o.names??[]:[]).filter(n=>n!==hostname).map(n=>entry(n,n,Number(port))),
+      ...o.ports.filter(p=>String(p)!==port).map(p=>entry(String(p),hostname,p))];
   }
   private now(){return this.o.now?.()??Date.now();}
   private schedule(run:()=>void,ms:number){
@@ -63,15 +72,17 @@ export class StripTunnels {
     const t=setTimeout(run,ms);return ()=>clearTimeout(t);
   }
   get active(){return this.running;}
-  /** Live extra origins, in port order. */
+  /** Live extra origins: the other name first, then the tunnels in port order. */
   live(){return this.ports.filter(p=>p.live).map(p=>p.origin);}
+  /** Whether `origin` is the page's own port under another name. */
+  named(origin:string){return this.ports.some(p=>p.origin===origin&&String(p.port)===this.o.page.port);}
   /** Origin for one strip (path and query): '' is the page's own. Only while running. */
   originFor(key:string){
     if(!this.running)return '';
     const live=this.ports.filter(p=>p.live);
     if(!live.length)return '';
-    const label=rendezvous(key,['page',...live.map(p=>String(p.port))]);
-    return live.find(p=>String(p.port)===label)?.origin??'';
+    const label=rendezvous(key,['page',...live.map(p=>p.label)]);
+    return live.find(p=>p.label===label)?.origin??'';
   }
   /** `listener(retired)` after every change of the live set; `retired` lists origins no longer live. */
   subscribe(listener:(retired:string[])=>void){this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};}

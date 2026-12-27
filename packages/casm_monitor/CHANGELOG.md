@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The Overview dynamic spectrum shows every native channel and is drawn in the browser from
   the same strips as Visibilities. The server no longer renders an image for each open page.
   Periods over 24 hours, or older than the native cache, still show the 8-channel average.
+- A page opened at `localhost` or `127.0.0.1` downloads waterfall strips under both names, up
+  to ten at a time instead of four, over the same SSH tunnel. Users change nothing.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed

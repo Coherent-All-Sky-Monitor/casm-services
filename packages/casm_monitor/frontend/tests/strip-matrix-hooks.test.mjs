@@ -326,7 +326,8 @@ test('board blocks share STRIP_CONCURRENCY downloads; a block on screen goes bef
     await until(()=>[n1,n2,v].every(h=>h.result.shown?.strips.rev.complete&&!h.result.busy),'all three drawn');
     assert.equal(server.most,settings.STRIP_CONCURRENCY);
     const order=strips().map(u=>reads([4],[u]).length?'v':reads([1],[u]).length?'n1':'n2');
-    assert.deepEqual(order,['n1','n1','n1','n2','v','v','v','n2','n2']);
+    const near=['n1','n1','n1','n2','n2','n2'],running=settings.STRIP_CONCURRENCY;
+    assert.deepEqual(order,[...near.slice(0,running),'v','v','v',...near.slice(running)]);
   }finally{n1.unmount();n2.unmount();v?.unmount();}
 });
 

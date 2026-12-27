@@ -66,8 +66,15 @@ export const STRIP_CACHE_BYTES=384*1024**2;
 export const BOARD_CACHE_BYTES=640*1024**2;
 /** A board block loads once it is within this many viewport heights of the screen. */
 export const BOARD_NEAR_SCREENS=1;
-/** Foreground strip downloads; the browser allows six connections per host. */
-export const STRIP_CONCURRENCY=4;
+/** Foreground strip downloads from the page's own origin; the browser allows
+ * six connections per host name, so the sixth stays free for other reads. */
+export const STRIP_CONCURRENCY=5;
+/** Loopback names of the page's own port. The one the page was not opened at
+ * takes STRIP_NAME_CONCURRENCY more downloads over the same SSH tunnel once it
+ * answers as the same server; an empty list keeps every request on the page's
+ * origin. */
+export const STRIP_LOOPBACK_NAMES=['localhost','127.0.0.1'];
+export const STRIP_NAME_CONCURRENCY=5;
 /** Extra local ports a page at 127.0.0.1 or localhost tries for strip downloads
  * (scripts/casm-monitor-tunnels forwards them to the server over separate SSH
  * connections). A port is used only when it reaches the page's own server. */
@@ -76,7 +83,7 @@ export const STRIP_EXTRA_PORTS=[18062,18063,18064,18065];
 export const STRIP_EXTRA_TUNNELS=true;
 /** Foreground strip downloads per live extra port, and over all origins. */
 export const STRIP_EXTRA_CONCURRENCY=3;
-export const STRIP_TOTAL_CONCURRENCY=8;
+export const STRIP_TOTAL_CONCURRENCY=10;
 /** Extra-port probes: reply deadline, re-probe of a live port and first retry of
  * a closed one, longest retry wait (a probe of a closed port is one browser
  * console error), and the shortest gap between probes from online, shown-tab or
