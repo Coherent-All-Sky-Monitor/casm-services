@@ -1,5 +1,6 @@
 #!/usr/bin/env python
-"""Write frontend/tests/strip-fixtures.json: numpy limits, time_raster columns,
+"""Write the page's colours, frontend/src/lib/stripColours.json, and
+frontend/tests/strip-fixtures.json: numpy limits, time_raster columns,
 format 2 to 4 strips and hover strips that the browser strip code must reproduce
 exactly (frontend/tests/visibility-strips.test.mjs, strip-sketch.test.mjs).
 
@@ -24,6 +25,7 @@ from casm_monitor.web.visibility_hover import hover_store
 from casm_monitor.web.visibility_playback import ChunkSpec
 
 OUT = Path(__file__).resolve().parents[1] / 'frontend' / 'tests' / 'strip-fixtures.json'
+COLOURS = OUT.parents[1] / 'src' / 'lib' / 'stripColours.json'
 SEGMENTS = [(0, 0, 2, 8), (0, 1, 2, 8), (1, 0, 0, 3), (1, 1, 0, 3)]  # strip, pair, first row, end row
 CHANNELS = 5
 POSITIONS = {2: [3.1, -25.7, 0.2], 8: [0., 0., 0.], 18: [40.3, -60.2, 0.5]}  # Sun entry, ENU m
@@ -176,6 +178,7 @@ def main():
     OUT.write_text(json.dumps(dict(segments=SEGMENTS, channels=CHANNELS, limits=[limits(0), limits(1)],
                                    integration_s=DT_S, rasters=rasters, encoded=encoded(),
                                    encoded3=encoded(3, with_hover=False), encoded4=encoded(4, with_hover=False))) + '\n')
+    COLOURS.write_text(json.dumps(strips.colours(), indent=1) + '\n')
 
 
 if __name__ == '__main__':

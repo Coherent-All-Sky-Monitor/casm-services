@@ -24,7 +24,7 @@ function table({buckets=3,last=32,id='m'}={}){
     sketch.chunks.push({first:sketch.times.length,count:kept.length,url:`/strip?bucket=${b}&t0=${own[0]}&inputs=1,2&step=4&v=s${b}`,v:`s${b}`,source:`s${b}`});
     sketch.times.push(...kept);times.push(...own);
   }
-  return {version:3,format:3,id,inputs:[1,2],pairs:[[1,8],[2,8]],mode:'cross',reference_input:8,reference:'raw',times,first:0,end:times.at(-1),window_start:0,hours:24,
+  return {version:4,format:3,id,inputs:[1,2],pairs:[[1,8],[2,8]],mode:'cross',reference_input:8,reference:'raw',times,first:0,end:times.at(-1),window_start:0,hours:24,
     integration_s:dt,freq_mhz:Array.from({length:C},(_,i)=>480-i),channel_width_mhz:1,chunks,strip_rows:8,palettes,scales:{},missing_rgb:[29,35,43],
     codes:{phase_missing:65535,phase_missing8:255},sketch};
 }

@@ -90,9 +90,10 @@ STRIP_FORMAT = 3
 SKETCH_FORMAT = 4
 SKETCH_STEP = 4  # integrations per one drawn in a sketch
 FORMATS = (1, 2, 3, SKETCH_FORMAT)
-# Version 3: tables name format 3 strips, which pages built for formats 1 and 2
-# cannot decode; such a page is told to reload.
-TABLE_VERSION = 3
+# Version 4: tables leave out what the page has or can count: the colours
+# (frontend stripColours.json) and the frequency of each channel (freq_axis).
+# A page built for another version is told to reload.
+TABLE_VERSION = 4
 STRIP_ROWS = 8  # integrations per strip; divides the 32-integration bucket
 PARTS = CHUNK_SIZE // STRIP_ROWS
 PHASE_MISSING = 0xFFFF  # format 1 phase bins
@@ -103,7 +104,7 @@ HOVER_VIEWS = ('amp', 'real', 'imag', 'phase', 'db', 'linear')
 PALETTES = ('magma', 'RdBu_r', 'twilight_shifted')
 # Derived tables held. One table is at most about 0.3 MB of Python objects: 24 h
 # of stamps (629 floats), 3072 frequencies, about 80 chunk URLs of at most 32
-# inputs and three palettes (0.28 MB measured for 15 and 24 inputs), plus its
+# inputs (0.28 MB measured for 15 and 24 inputs with palettes), plus its
 # encoded reply (JSON and gzip, at most about 0.15 MB). All pairs reads one table
 # per column and one per column with antennas added to a held matrix (24 h: at
 # most 17 columns, twice while a refresh overlaps the old window): 128 hold at
@@ -351,6 +352,32 @@ def check_strip(spec, encoding, fmt, pair, view):
     return f'strip-hover{HOVER_VERSION}-{view}-{pair}'
 
 
+def colours():
+    """The palettes (RGB hex, bin after bin) and colour bars the page draws strips
+    with, kept in its own code (frontend src/lib/stripColours.json)."""
+    tables = {name: colour_table(name) for name in PALETTES}
+    return dict(palettes={name: table[:n].astype(np.uint8).tobytes().hex() for name, (n, table) in tables.items()},
+                scales={name: scale_image(name) for name in PALETTES})
+
+
+def short_axis(table):
+    """The table with evenly spaced channel frequencies as first, step and count;
+    as it is when that would not give every frequency exactly."""
+    freq = table['freq_mhz']
+    step = freq[1] - freq[0] if len(freq) > 1 else 0.
+    if any(freq[0] + k * step != f for k, f in enumerate(freq)):
+        return table
+    return {k: v for k, v in table.items() if k != 'freq_mhz'} | dict(freq_axis=[freq[0], step, len(freq)])
+
+
+def full_axis(reply):
+    """A table reply with every channel's frequency, as the page uses it."""
+    if 'freq_axis' not in reply:
+        return reply
+    first, step, count = reply['freq_axis']
+    return {k: v for k, v in reply.items() if k != 'freq_axis'} | dict(freq_mhz=[first + k * step for k in range(count)])
+
+
 class StripManifests:
     """Strip tables derived from playback manifests, in a small LRU."""
 
@@ -361,14 +388,6 @@ class StripManifests:
         self.flights = {}  # key: Future of a derive in progress
         self.aliases = OrderedDict()  # request selection with an explicit end: (key, monotonic time)
         self.lock = threading.Lock()
-        self.palettes = None
-
-    def colours(self):
-        if self.palettes is None:
-            tables = {name: colour_table(name) for name in PALETTES}
-            self.palettes = (dict((name, table[:n].tolist()) for name, (n, table) in tables.items()),
-                             {name: scale_image(name) for name in PALETTES})
-        return self.palettes
 
     def manifest(self, *, inputs, mode, reference_input, reference, hours, end, fmin, fmax, night=None, night_inputs=None,
                  night_estimator=None, delay_model=None, delay_inputs=None):
@@ -383,7 +402,7 @@ class StripManifests:
             body = self.encoded.get(key)
         if body is None:
             # As FastAPI's JSONResponse renders the table dict.
-            text = json.dumps(public, ensure_ascii=False, allow_nan=False, indent=None, separators=(',', ':')).encode()
+            text = json.dumps(short_axis(public), ensure_ascii=False, allow_nan=False, indent=None, separators=(',', ':')).encode()
             body = (text, gzip.compress(text, compresslevel=6, mtime=0))
             with self.lock:
                 if key in self.entries:
@@ -549,7 +568,6 @@ class StripManifests:
                 stamps, entry = chunk(start, count, SKETCH_STEP, SKETCH_FORMAT)
                 sketch['chunks'].append(dict(first=len(sketch['times']), **entry))
                 sketch['times'] += stamps
-        palettes, scales = self.colours()
         identity = ([m['id'], hours, STRIP_FORMAT] + ([list(template['window']), template['digest'], template['estimator']]
                                                       if template else [])
                     + (['delay', fit['model'], list(fit['window']), fit['digest']] if fit else []))
@@ -572,7 +590,7 @@ class StripManifests:
                     times=times[begin:].tolist(), first=first - begin, end=stop, window_start=window_start,
                     hours=hours, integration_s=DT_S, freq_mhz=m['freq_mhz'],
                     channel_width_mhz=m['channel_width_mhz'], chunks=chunks, strip_rows=STRIP_ROWS,
-                    palettes=palettes, scales=scales, missing_rgb=list(MISSING_RGB), sketch=sketch,
+                    missing_rgb=list(MISSING_RGB), sketch=sketch,
                     codes=dict(phase_missing=PHASE_MISSING, phase_missing8=PHASE_MISSING8), **extra)
 
 

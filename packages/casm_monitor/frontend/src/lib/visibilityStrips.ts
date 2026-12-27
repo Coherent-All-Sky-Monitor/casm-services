@@ -1,10 +1,22 @@
+import stripColours from './stripColours.json';
 import {movieFloats} from './movieFloats';
+import type {LinkFlow} from './linkFlow';
 import type {NightTemplate} from '../components/vis/nightTemplate';
 import type {DelayFit} from '../components/vis/delayModel';
 
 /** Page waterfall strips: fixed display codes from `/api/science/array/strip`.
  * Pure functions and caches; the React hook lives in useStripWaterfalls. */
-export const TABLE_VERSION=3;
+export const TABLE_VERSION=4;
+/** A table as the page uses it: with the colours, which the page carries itself
+ * (stripColours.json, written by scripts/make_strip_fixtures.py), and the
+ * frequency of every channel, sent as first, step and count (`freq_axis`). */
+export function fullTable(m:any):StripManifest{
+  const {freq_axis,...table}=m;
+  if(freq_axis){const [first,step,count]=freq_axis;table.freq_mhz=Array.from({length:count},(_,k)=>first+k*step);}
+  return {...table,palettes:PALETTES,scales:stripColours.scales};
+}
+const PALETTES:Record<string,number[][]>=Object.fromEntries(Object.entries(stripColours.palettes).map(([name,hex])=>
+  [name,Array.from({length:hex.length/6},(_,i)=>[0,2,4].map(k=>parseInt(hex.slice(6*i+k,6*i+k+2),16)))]));
 /** Strip formats this page decodes: 3 compact codes, coarse steps (default);
  * 2 compact codes, fine steps; 1 float32 values; 4 sketches (coarser steps,
  * sampled integrations). Steps come in each strip header. */
@@ -536,8 +548,9 @@ export type StripOrigins={of:(url:string)=>string;live?:()=>string[];limit:(orig
  * order, under one total; the background connection, pacing and byte cap stay
  * global. A strip whose extra origin fails goes back to the page's origin at
  * once when `origins.fault` says so. With `groups`, neighbours in the order that
- * can share a request do; concurrency then counts requests, not strips. */
-type StripRequest={controller:AbortController;background:boolean;origin:string;urls:Set<string>};
+ * can share a request do; concurrency then counts requests, not strips. `flow`
+ * lowers the total to what the link carries (LinkFlow). */
+type StripRequest={controller:AbortController;background:boolean;origin:string;urls:Set<string>;at:number;wire:number};
 export class StripLoader {
   /** Every strip on its way and the request that brings it. */
   private pending=new Map<string,StripRequest>();
@@ -552,7 +565,7 @@ export class StripLoader {
   private spent:{at:number;bytes:number}[]=[];private wake:number|null=null;
   constructor(private cache:StripCache,private load:(url:string,signal:AbortSignal,background:boolean,origin:string)=>Promise<Strip>,private changed:(url:string)=>void,
     private options:{concurrency:number;quiet?:number;prefetch:boolean;hidden:()=>boolean;estimate:(url:string)=>number;keep:()=>Set<string>;
-      pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins;groups?:StripGroups}){}
+      flow?:LinkFlow;pacing?:PrefetchPacing;retryable?:(error:Error)=>boolean;activity?:Activity;origins?:StripOrigins;groups?:StripGroups}){}
   private now(){return this.options.pacing?.now?.()??Date.now();}
   private originOf(url:string){return this.home.has(url)?'':this.options.origins?.of(url)??'';}
   private limit(origin:string){return origin?this.options.origins?.limit(origin)??0:this.options.concurrency;}
@@ -613,13 +626,16 @@ export class StripLoader {
     return read.finally(()=>{this.reads--;if(!this.stopped){this.changed('');this.pump();}});
   }
   private start(urls:string[],background:boolean,origin:string){
-    const controller=new AbortController(),request:StripRequest={controller,background,origin,urls:new Set(urls)},groups=this.options.groups;
+    const controller=new AbortController(),request:StripRequest={controller,background,origin,urls:new Set(urls),at:this.now(),wire:0},{groups,flow}=this.options;
+    flow?.asked(request.at);
     for(const url of urls)this.pending.set(url,request);
     const release=(url:string)=>{request.urls.delete(url);if(this.pending.get(url)===request)this.pending.delete(url);};
     const arrived=(url:string,strip:Strip)=>{
+      const wire=strip.wire??strip.bytes;
+      flow?.arrived(this.now(),wire,request.at,!request.wire);request.wire+=wire;
       if(controller.signal.aborted||!request.urls.has(url))return;
       if(origin)this.options.origins?.ok(origin);
-      if(request.background)this.spend(strip.wire??strip.bytes);
+      if(request.background)this.spend(wire);
       this.failed.delete(url);this.home.delete(url);this.alone.delete(url);this.cache.put(url,strip,this.options.keep());
       // No longer on its way: a new plan must not cut the reply that brought it.
       release(url);this.changed(url);
@@ -638,6 +654,7 @@ export class StripLoader {
       this.failed.set(url,{error,attempts,at});
     }).finally(()=>{
         for(const url of [...request.urls])release(url);
+        flow?.ended(request.wire,this.requests.length);
         if(!request.background)this.lastForeground=this.now();
         if(!this.stopped){this.changed(urls[0]);this.pump();}
       });
@@ -692,7 +709,7 @@ export class StripLoader {
     const now=this.now();
     if(!this.options.hidden()){
       // Each origin takes the first open strips assigned to it, in priority order, up to the total.
-      const {origins,concurrency}=this.options,active=new Map<string,number>(),most=Math.min(origins?.total??concurrency,this.cap);
+      const {origins,concurrency,flow}=this.options,active=new Map<string,number>(),most=Math.min(origins?.total??concurrency,this.cap,flow?.limit()??Infinity);
       const room=(origin:string)=>this.limit(origin)-(active.get(origin)??0);
       let total=0;
       for(const p of this.requests)if(!p.background){active.set(p.origin,(active.get(p.origin)??0)+1);total++;}

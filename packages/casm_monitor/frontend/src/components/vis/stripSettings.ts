@@ -107,6 +107,12 @@ export const STRIP_EXTRA_TUNNELS=true;
 /** Foreground strip downloads per live extra port, and over all origins. */
 export const STRIP_EXTRA_CONCURRENCY=3;
 export const STRIP_TOTAL_CONCURRENCY=10;
+/** Strip downloads at once by what the link carries (LinkFlow): at least 3, 4 until
+ * it is measured, up to STRIP_TOTAL_CONCURRENCY. */
+export const STRIP_FLOW={least:3,most:STRIP_TOTAL_CONCURRENCY,first:4,gain:2,windowMs:3000,keep:12};
+/** How long the wants of a view that closed still count (ms): the view a click
+ * opens often wants the same strips, a few renders later. */
+export const STRIP_LINGER_MS=1000;
 /** Extra-port probes: reply deadline (a busy tunnel holds a reply for seconds) and
  * first retry after none came, re-probe of a live port and first retry of
  * a closed one, longest retry wait (a probe of a closed port is one browser

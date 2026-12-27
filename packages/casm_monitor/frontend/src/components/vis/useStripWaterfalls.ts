@@ -4,10 +4,11 @@ import {PlaybackRequestError,readWithStall,responseError,withRetries} from '../.
 import {foregroundActivity,quietFetch} from '../../lib/foregroundActivity';
 import {readCache} from '../../lib/readCache';
 import {loopbackPage,StripTunnels} from '../../lib/stripTunnels';
-import {colourWords,decodeStrip,paletteName,scaleKind,StripCache,StripLoader,stripEncoding,StripTables,STRIP_RETRY_MS,TABLE_VERSION,windowLimits,windowValid,type StripGroups,
+import {colourWords,decodeStrip,fullTable,paletteName,scaleKind,StripCache,StripLoader,stripEncoding,StripTables,STRIP_RETRY_MS,TABLE_VERSION,windowLimits,windowValid,type StripGroups,
   type ScaleKind,type Segment,type Source,type Strip,type StripEncoding,type StripManifest} from '../../lib/visibilityStrips';
 import {canGunzip,groupUrl,gunzip,StripFrames} from '../../lib/stripGroups';
 import {StripStore} from '../../lib/stripStore';
+import {LinkFlow} from '../../lib/linkFlow';
 import {linkRate} from '../../lib/linkRate';
 import {StripFamilies,type FamilyRecord,type FamilyView} from '../../lib/stripFamilies';
 import {userInput} from '../../lib/userInput';
@@ -15,7 +16,7 @@ import {firstGroup,panelLimits,partialAntennas,plan,revision,shouldCommit,sketch
   type Revision,type SplitState,type StripTarget,type WindowStats} from './stripWaterfallModel';
 import {columnOrder,matrixColumns,matrixCommit,matrixFitOf,matrixLimitMessage,matrixPlan,type MatrixCandidate} from './stripMatrixModel';
 import {MATRIX_CACHE_BYTES,MATRIX_CAP_RATE,MATRIX_CONCURRENCY,MATRIX_FILL,MATRIX_STRIP_BYTES,PROVISIONAL_S,STRIP_CACHE_BYTES,STRIP_CONCURRENCY,STRIP_EARLY_INPUT_MS,STRIP_EARLY_PREFETCH,STRIP_EARLY_REFRESH_MS,STRIP_EARLY_VIEWS,STRIP_EXTRA_CONCURRENCY,
-  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_GROUP_CELLS,STRIP_GROUP_MAX,STRIP_STORE,STRIP_STORE_ANTENNAS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,STRIP_QUIET_CONCURRENCY,
+  STRIP_EXTRA_PORTS,STRIP_EXTRA_TUNNELS,STRIP_GROUP_CELLS,STRIP_GROUP_MAX,STRIP_STORE,STRIP_STORE_ANTENNAS,STRIP_LOOPBACK_NAMES,STRIP_NAME_CONCURRENCY,STRIP_FAMILY_KEY,STRIP_FAMILY_LIMIT,STRIP_FAMILY_MAX_AGE_MS,STRIP_FLOW,STRIP_LINGER_MS,STRIP_PREFETCH,STRIP_PREFETCH_BYTES_PER_MINUTE,STRIP_QUIET_CONCURRENCY,
   STRIP_PREFETCH_IDLE_MS,STRIP_PROBE_EVENT_MS,STRIP_PROBE_INTERVAL_MS,STRIP_PROBE_MAX_INTERVAL_MS,STRIP_PROBE_SILENT_MS,STRIP_PROBE_TIMEOUT_MS,STRIP_SCREEN_FIRST,STRIP_SPLIT_MAX_RATE,
   STRIP_SPLIT_MIN_PARTS,STRIP_TOTAL_CONCURRENCY} from './stripSettings';
 import {EarlyStripPrefetch,type EarlyItem,type EarlyView} from './earlyStripPrefetch';
@@ -106,8 +107,8 @@ const groups:StripGroups={
   size:url=>{
     const c=contexts.get(url);if(!store?.usable||!c||!STRIP_GROUP_CELLS)return 0;
     const chunk=c.m.chunks[c.k];
-    // The newest full strips come one by one: without a sketch they set the first colours.
-    if(!c.m.sampled&&c.m.times[chunk.first+chunk.count-1]>=c.m.end-PROVISIONAL_S)return 1;
+    // Without a sketch the newest full strips set the first colours: they come one by one.
+    if(!c.m.sampled&&!c.m.sketch&&c.m.times[chunk.first+chunk.count-1]>=c.m.end-PROVISIONAL_S)return 1;
     return Math.max(1,Math.min(STRIP_GROUP_MAX,Math.floor(STRIP_GROUP_CELLS/(c.m.pairs.length*c.m.freq_mhz.length*c.m.strip_rows))));
   },
   same:(a,b)=>{const x=contexts.get(a),y=contexts.get(b);return !!x&&!!y&&x.m===y.m&&x.encoding===y.encoding;},
@@ -122,11 +123,12 @@ const refused=(e:unknown)=>e instanceof PlaybackRequestError&&e.refused;
 export const tableRefused=(e:unknown)=>refused(e)||e instanceof PlaybackRequestError&&e.status===404&&e.message.startsWith(`${NIGHT_UNAVAILABLE}:`);
 /** Whether the loader retries a failed strip on its timer and on a new table. */
 export const stripRetryable=(e:Error)=>!renewable(e)&&!refused(e);
+const flow=new LinkFlow(STRIP_FLOW);
 // Prefetch yields to foreground requests of whichever page is shown.
 const loader=new StripLoader(cache,loadStrip,()=>notify(STRIP_REDRAW_MS),{concurrency:STRIP_CONCURRENCY,quiet:STRIP_QUIET_CONCURRENCY,prefetch:STRIP_PREFETCH||STRIP_EARLY_PREFETCH,hidden,keep:()=>keep,
   pacing:{idleMs:STRIP_PREFETCH_IDLE_MS,bytesPerMinute:STRIP_PREFETCH_BYTES_PER_MINUTE},retryable:stripRetryable,activity:foregroundActivity,
   estimate:url=>{const c=contexts.get(url);return c?c.m.pairs.length*c.m.freq_mhz.length*c.m.chunks[c.k].count*cellBytes(c.m,c.encoding):0;},
-  groups,origins:tunnels?{of:url=>tunnels.originFor(url),live:()=>tunnels.live(),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
+  flow,groups,origins:tunnels?{of:url=>tunnels.originFor(url),live:()=>tunnels.live(),limit:origin=>tunnels.named(origin)?STRIP_NAME_CONCURRENCY:STRIP_EXTRA_CONCURRENCY,total:STRIP_TOTAL_CONCURRENCY,fault:(origin,e)=>tunnels.failed(origin,e),
     ok:origin=>tunnels.ok(origin)}:undefined});
 foregroundActivity.subscribe(()=>loader.pump());
 // Snapshot timings taken while strips download read low.
@@ -150,7 +152,7 @@ async function readTable(url:string,signal:AbortSignal){
     try{m=JSON.parse(new TextDecoder().decode(r.bytes));}catch{throw new PlaybackRequestError(`${label}: invalid reply`,r.status);}
     if(m&&typeof m.status==='number'&&typeof m.detail==='string'&&m.id===undefined)throw new PlaybackRequestError(m.detail,m.status);
     if(m?.version!==TABLE_VERSION||!Array.isArray(m.chunks))throw new Error('Waterfall table format is not supported by this page; reload it');
-    return m as StripManifest;
+    return fullTable(m);
   };
   try{return await (prefetch?loader.track(read()):read());}finally{prefetchTables.delete(url);}
 }
@@ -226,10 +228,14 @@ function join(render:()=>void,aside=false){
 /** A strip user unmounts: its wants go, the last one stops all work. Either
  * order of unmounting leaves the same cache bound and keep set. */
 function leave(token:object,render:()=>void,aside=false){
-  listeners.delete(render);wants.delete(token);if(!aside)pages--;
-  // After the effects of this commit: a user that mounts in it may want the same
-  // strips (Dynamic spectrum after StripsAhead), and applying now would cut them.
-  if(--users===0)stopWork();else queueMicrotask(applyWants);
+  listeners.delete(render);if(!aside)pages--;
+  if(--users===0){wants.clear();stopWork();return;}
+  // The view a click opens may want the same strips (Dynamic spectrum after
+  // StripsAhead) a few renders later: dropping them now would cut their downloads.
+  const own=wants.get(token);
+  if(!own)return;
+  wants.set(token,{...own,priority:2,busy:false,background:[],jobs:new Map(),large:false});
+  setTimeout(()=>{if(wants.delete(token)&&users>0)applyWants();},STRIP_LINGER_MS);
 }
 function runLimits(){
   limitTimer=undefined;
@@ -245,8 +251,8 @@ function queueLimits(jobs:LimitJobs){
   if(limitJobs.size&&limitTimer===undefined)limitTimer=setTimeout(runLimits,0);
 }
 
-/** The tab's strip cache, merged keep set and loader (tests). */
-export const stripInternals={cache,keep:()=>keep,loader};
+/** The tab's strip cache, merged keep set, loader and its limit (tests). */
+export const stripInternals={cache,keep:()=>keep,loader,flow};
 
 const palettes=new Map<string,Uint32Array>();
 function colours(m:StripManifest,name:string){

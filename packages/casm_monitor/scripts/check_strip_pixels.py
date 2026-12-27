@@ -242,7 +242,9 @@ def main():
     manifest = get_json(f'{args.base}/api/science/array/strips?' + urllib.parse.urlencode(dict(
         inputs=','.join(map(str, inputs if args.matrix else sorted(inputs))), mode=args.mode, reference_input=args.reference_input, reference=args.reference,
         hours=repr(hours), end=repr(end), fmin=fmin, fmax=fmax)))
-    palette, missing = manifest['palettes'][own['palette']], manifest['missing_rgb']
+    colours = json.loads((Path(__file__).resolve().parents[1] / 'frontend/src/lib/stripColours.json').read_text())
+    palette = np.frombuffer(bytes.fromhex(colours['palettes'][own['palette']]), np.uint8).reshape(-1, 3).tolist()
+    missing = manifest['missing_rgb']
     rows, worst = [], dict(own=1.0, fixed=1.0)
     for a in inputs:
         rgb = tile_rgb(tiles[a])

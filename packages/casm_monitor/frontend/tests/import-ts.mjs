@@ -7,7 +7,8 @@ const require=createRequire(import.meta.url),modules=new Map();
  * to module URLs (a fake 'react' for hook tests), with its own module cache. */
 export function tsModule(url,aliases=null,cache=aliases?aliasCache(aliases):modules) {
   if(cache.has(url.href))return cache.get(url.href);
-  const js=ts.transpileModule(readFileSync(url,'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+  const text=url.pathname.endsWith('.json')?`export default ${readFileSync(url,'utf8')}`:readFileSync(url,'utf8');
+  const js=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
     .replace(/from (['"])([^'"]+)\1/g,(_all,_quote,name)=>{
       if(name.startsWith('node:'))return `from '${name}'`;
       if(!name.startsWith('.'))return `from '${aliases?.[name]??pathToFileURL(require.resolve(name)).href}'`;

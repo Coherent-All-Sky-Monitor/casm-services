@@ -26,7 +26,7 @@ function table(q){
   const e=q.get('night_estimator'),w=q.get('night')?server.night(ref,e):null,night=w?`&night=${w.start},${w.end}&night_estimator=${e}`:'';
   const chunks=Array.from({length:CHUNKS},(_,k)=>{const b=firstRow(end)/ROWS+k;return {first:ROWS*k,count:ROWS,v:`v${ref}-${b}${night?'n':''}`,source:`s${ref}-${b}${night}`,
     url:`/api/science/array/strip?bucket=${b}&ref=${ref}&inputs=${inputs.join(',')}${night}&v=v${ref}-${b}${night?'n':''}&format=1`};});
-  return {version:3,format:1,id:`t${ref}-${inputs.join('.')}-${end}${night}`,inputs,pairs:inputs.map(a=>[a,ref]),mode:'cross',reference_input:ref,reference:'raw',
+  return {version:4,format:1,id:`t${ref}-${inputs.join('.')}-${end}${night}`,inputs,pairs:inputs.map(a=>[a,ref]),mode:'cross',reference_input:ref,reference:'raw',
     times,first:0,end:times[times.length-1],window_start:times[0],hours:24,integration_s:STEP,freq_mhz:[400,401],channel_width_mhz:1,chunks,strip_rows:ROWS,
     palettes:{magma:Array.from({length:256},(_,i)=>[i,i,i]),RdBu_r:Array.from({length:256},(_,i)=>[i,0,0]),twilight_shifted:Array.from({length:510},()=>[0,0,0])},
     scales:{magma:'',RdBu_r:'',twilight_shifted:''},missing_rgb:[29,35,43],codes:{phase_missing:65535,phase_missing8:255},
@@ -314,32 +314,31 @@ test('board blocks: none reads before it comes near; parked it reads nothing and
   }finally{a.unmount();far.unmount();}
 });
 
-test('board blocks share STRIP_CONCURRENCY downloads; a block on screen goes before blocks near it',async()=>{
+test('board blocks share the downloads the link carries; a block on screen goes before blocks near it',async()=>{
   reset();server.delay.set('bucket=',80);
-  const end=nextEnd();
+  const end=nextEnd(),running=Math.min(settings.STRIP_CONCURRENCY,hooks.stripInternals.flow.limit());
   const n1=mount(blockOf,{candidate:crossAt(end),inputs:[1],on:true,parked:false,priority:1});
   const n2=mount(blockOf,{candidate:crossAt(end),inputs:[2],on:true,parked:false,priority:1});
   let v;
   try{
-    await until(()=>strips().length===settings.STRIP_CONCURRENCY,'the near blocks fill the connections');
+    await until(()=>strips().length===running,'the near blocks fill the connections');
     v=mount(blockOf,{candidate:crossAt(end),inputs:[4],on:true,parked:false,priority:0});
     await until(()=>[n1,n2,v].every(h=>h.result.shown?.strips.rev.complete&&!h.result.busy),'all three drawn');
-    assert.equal(server.most,settings.STRIP_CONCURRENCY);
+    assert.ok(server.most<=settings.STRIP_CONCURRENCY);
     const order=strips().map(u=>reads([4],[u]).length?'v':reads([1],[u]).length?'n1':'n2');
-    const near=['n1','n1','n1','n2','n2','n2'],running=settings.STRIP_CONCURRENCY;
+    const near=['n1','n1','n1','n2','n2','n2'];
     assert.deepEqual(order,[...near.slice(0,running),'v','v','v',...near.slice(running)]);
   }finally{n1.unmount();n2.unmount();v?.unmount();}
 });
 
-test('strips on their way for the next view go on when that view opens',async()=>{
+test('strips on their way for the next view go on when that view opens a few renders later',async()=>{
   reset();server.delay.set('bucket=',150);
   const end=nextEnd(),candidate=crossAt(end);
   const page=mount(()=>hooks.useStripWaterfalls(null,[],false),{});
   let ahead=mount(()=>hooks.useStripWaterfalls(candidate,[1,2],false,undefined,false,{aside:true,priority:2}),{}),board;
   try{
     await until(()=>strips().length===CHUNKS,'the strips are asked for');
-    // One React commit: the old component's cleanup, then the new one's effects.
-    ahead.unmount();ahead=null;
+    ahead.unmount();ahead=null;await tick(40);
     board=mount(blockOf,{candidate:crossAt(end),inputs:[1,2],on:true,parked:false,priority:0});
     await until(()=>board.result.shown?.strips.rev.complete&&!board.result.busy,'the board drawn');
     assert.equal(tables().length,1);assert.equal(strips().length,CHUNKS,'no strip twice');
@@ -348,6 +347,8 @@ test('strips on their way for the next view go on when that view opens',async()=
 
 // Last in this file: it records a fast link for the tab.
 test('All pairs keeps STRIP_CONCURRENCY on a slow or unmeasured link, MATRIX_CONCURRENCY on a fast one; the cap goes with the matrix',async()=>{
+  // What the link carries is link-flow.test.mjs; here it carries everything.
+  hooks.stripInternals.flow.limit=()=>Infinity;
   const loadOnce=async()=>{
     reset();server.delay.set('bucket=',30);
     const h=mount(matrixOf,{candidate:candidateAt(nextEnd()),order:[1,2,3,4],visible:all(4)});

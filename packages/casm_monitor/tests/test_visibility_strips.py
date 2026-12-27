@@ -2,6 +2,7 @@ import gzip
 import json
 import math
 import threading
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import numpy as np
@@ -56,7 +57,7 @@ def native(monkeypatch, settings, store, shard_writer):
 def table(client, mode='cross', inputs='2,8,18', **extra):
     r = client.get('/api/science/array/strips', params=dict(inputs=inputs, mode=mode, reference_input=8, **extra))
     assert r.status_code == 200, r.text
-    return r.json()
+    return strips.full_axis(r.json())
 
 
 def decode(body):
@@ -114,9 +115,9 @@ def sun_stopped(z, times, freq, rows, source='sun'):
 
 
 def test_table_covers_window_in_strips_of_at_most_eight(native):
-    client, _, _, _, times = native
+    client, _, manifests, _, times = native
     m = table(client, hours=24)
-    assert m['version'] == strips.TABLE_VERSION == 3 and m['format'] == strips.STRIP_FORMAT == 3
+    assert m['version'] == strips.TABLE_VERSION == 4 and m['format'] == strips.STRIP_FORMAT == 3
     assert m['times'] == times.tolist()
     assert m['first'] == 0 and m['end'] == times[-1] and m['integration_s'] == DT_S
     assert m['pairs'] == [[2, 8], [8, 8], [18, 8]] and len(m['freq_mhz']) == NCHAN
@@ -126,9 +127,25 @@ def test_table_covers_window_in_strips_of_at_most_eight(native):
         assert 1 <= c['count'] <= strips.STRIP_ROWS
         assert len({(math.floor(t/movie.GRID_S), strips.strip_part(t)) for t in part}) == 1
         assert f"format={strips.STRIP_FORMAT}" in c['url'] and c['url'].count('v=' + c['v']) == 1
-    names = strips.PALETTES
-    assert all(m['palettes'][n] == colour_table(n)[1][:colour_table(n)[0]].tolist() for n in names)
+    assert m['freq_mhz'] == manifests.manifest(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24.,
+                                               end=None, fmin=390.625, fmax=484.375)['freq_mhz']
     assert m['missing_rgb'] == list(colour_table('magma')[1][-1])
+
+
+def test_the_page_carries_the_colours_of_the_server():
+    held = json.loads((Path(strips.__file__).parents[2] / 'frontend/src/lib/stripColours.json').read_text())
+    assert held == strips.colours()
+    for name in strips.PALETTES:
+        n, rgb = colour_table(name)
+        assert held['palettes'][name] == ''.join(f'{c:02x}' for row in rgb[:n].tolist() for c in row)
+
+
+def test_a_table_keeps_frequencies_that_are_not_evenly_spaced():
+    even, uneven = dict(id='a', freq_mhz=[484.375 - k * .030517578125 for k in range(3072)]), dict(id='a', freq_mhz=[3., 2., .5])
+    assert strips.short_axis(even) == dict(id='a', freq_axis=[484.375, -.030517578125, 3072])
+    assert strips.short_axis(uneven) == strips.full_axis(uneven) == uneven
+    assert strips.full_axis(strips.short_axis(even)) == even
+    assert strips.short_axis(dict(freq_mhz=[400.])) == dict(freq_axis=[400., 0., 1])
 
 
 def test_short_window_starts_at_its_first_integration_and_keeps_whole_strips(native):
@@ -687,7 +704,7 @@ def test_table_reply_is_the_fastapi_json_encoded_once(native):
     assert plain.headers['vary'] == packed.headers['vary'] == 'Accept-Encoding'
     selection = dict(inputs=[2, 8, 18], mode='cross', reference_input=8, reference='raw', hours=24., end=None,
                      fmin=390.625, fmax=484.375)
-    assert plain.content == packed.content == JSONResponse(manifests.manifest(**selection)).body
+    assert plain.content == packed.content == JSONResponse(strips.short_axis(manifests.manifest(**selection))).body
     # Encoded once while the table is held; dropped with it.
     assert manifests.reply(**selection) is manifests.reply(**selection)
     for k in range(strips.MANIFEST_ENTRIES):
