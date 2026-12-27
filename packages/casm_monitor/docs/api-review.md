@@ -144,7 +144,7 @@ requested historical interval with rolling paused.
 
 `GET /api/t1?t0=<ISO-or-unix>&t1=<ISO-or-unix>&time_tz=America/Los_Angeles|UTC`
 defaults to a rolling 24 hours, supports at most seven days and refreshes every
-five minutes (`refresh_s`). It reads two sources:
+five minutes or sooner (`refresh_s`). It reads two sources:
 
 * the Hella gulp ledger, `observation_cache_root/hella_gulps.sqlite`, one row
   per gulp per stream tailed by byte watermark from

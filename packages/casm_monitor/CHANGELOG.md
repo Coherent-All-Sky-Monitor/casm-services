@@ -18,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Spectra on the Visibilities and SNAPs pages come in steps of 0.01 dB (phase 0.1 deg), with
   every channel, and only for the quantity shown: 0.35 MB instead of 5.8 MB for 84 crosses.
   The API still sends full numbers by default.
+- The web process computes the SNAP checks, the board figure, the rolling Search views and the
+  opening spectra as new data arrives. Before, the first visitor waited 1 to 6 s for each.
+  `CASM_MONITOR_READY_REPLIES=0` turns this off and replaces `CASM_MONITOR_SNAP_PREWARM=0`.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed

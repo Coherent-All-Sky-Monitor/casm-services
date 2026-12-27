@@ -1032,7 +1032,21 @@ def pair_snapshot(settings, reader, *, pairs, t0, t1, quantity='amp', reference=
         return body
 
 
+# The snapshot the Visibilities page opens with (frontend visSelection.ts).
+OPENING_VIEW = dict(resolution='full', statistic='latest', mode='auto', reference='raw', reference_input=8,
+                    hours=24., fmin=390.625, fmax=484.375, images='none', spectra='real', matrix='none')
+
+
 def register_routes(router,settings,reader):
+    def prepare():
+        """Compute the opening view of the newest integration before anyone asks for it."""
+        try:
+            snapshot(settings, reader, **OPENING_VIEW)
+        except HTTPException as exc:
+            if exc.status_code != 404:  # 404: no visibilities saved yet
+                raise
+
+    router.prepare_opening_view = prepare
     @router.get('/array/hover')
     def array_hover(id: str):
         return hover_store.response(id)

@@ -11,6 +11,7 @@ import { readBoards, readOnly, readOnlyLabel } from "../lib/snapLabels";
 import { injectionRecovery } from "../components/injectionRecovery";
 import { location, wiringLabel } from "../components/vis/ArrayPlots";
 import { boards as boardsOf } from "../components/vis/provisionalInputs";
+import { ROLLING_POLL_MS, rollingQuery } from "../lib/rollingSearch";
 // The photo is a site file served by the monitor. The thumbnail is 2x the
 // 220 CSS px box; the dialog and link use the original.
 const telescopePhoto="/api/site/telescope-photo";
@@ -68,7 +69,7 @@ export default function OperationsPage() {
   useEffect(()=>{const timer=globalThis.setInterval(()=>{if(!document.hidden)setNow(Date.now());},10000);return()=>globalThis.clearInterval(timer);},[]);
   useEffect(()=>{if(!rolling)return;const update=()=>{if(!document.hidden&&Date.now()-Date.parse(isoInput(window.t1))>=120000)setWindow(initialWindow());};update();const timer=globalThis.setInterval(update,30000);return()=>globalThis.clearInterval(timer);},[rolling,window.t1,setWindow]);
   const {data:history,error:historyError}=useCachedResource('/api/observation/injections?'+query,0,{maxAge:120000,debounce:150,keepPrevious:rolling});
-  const {data:loadedActivity,error:activityReadError}=useCachedResource('/api/t1?compact=true&activity_only=true&'+query,0,{maxAge:120000,debounce:150,keepPrevious:rolling});
+  const {data:loadedActivity,error:activityReadError}=useCachedResource('/api/t1?compact=true&activity_only=true&'+(rolling?rollingQuery(zone):query),rolling?ROLLING_POLL_MS:0,{maxAge:rolling?ROLLING_POLL_MS:120000,debounce:150,keepPrevious:rolling});
   const {shown:activity,error:activityImageError}=usePreparedView(loadedActivity,activityImages);
   const activityError=activityReadError||activityImageError;
   const data=live.data,inj=data?.injections,c=inj?.counts??{};

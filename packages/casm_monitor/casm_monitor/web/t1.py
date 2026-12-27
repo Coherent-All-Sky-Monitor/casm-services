@@ -47,6 +47,7 @@ from ..collectors.search import DM_EDGES, WIDTH_EDGES
 from .. import hella_log
 from ..util import iso
 from . import json_parts
+from .movie_transport import etag_matches, not_modified
 from .search import window
 
 MAX_ROWS = 700000
@@ -56,6 +57,9 @@ TIME_BINS = 480
 N_STREAMS = hella_log.N_STREAMS
 REFRESH_S = 300
 CACHE_TTL_S = 300
+# The Overview activity strip follows the live streams more closely.
+ACTIVITY_TTL_S = 120
+LOCAL_TZ = "America/Los_Angeles"
 # Gzip replies kept per cached result: 8 results x 4 variants x 512 KiB caps
 # the cache at 16 MiB; a 24 h view encodes to about 90 KB.
 REPLY_CACHE_MAX_BYTES = 512 * 1024
@@ -543,28 +547,39 @@ def build_router(reader, settings):
     encode_lock = threading.Lock()
     ledger_db = hella_log.ledger_path(settings.observation_cache_root)
 
+    def saved(key):
+        with lock:
+            kept = cache.get(key)
+            if kept is None or time.monotonic() - kept[0] >= (ACTIVITY_TTL_S if key[3] else CACHE_TTL_S):
+                return None
+            cache.move_to_end(key)
+            return kept
+
+    def build(key):
+        t0, t1, time_tz, activity_only = key
+        result = build_t1(reader, t0=t0, t1=t1, ledger_db=ledger_db, activity_only=activity_only)
+        result["time_tz"] = time_tz
+        # Third item: gzip replies of this result, by plot variant and keys.
+        # Fourth: plots prepared for a visitor, written to disk with the first reply.
+        return time.monotonic(), result, {}, {}
+
+    def keep(key, built):
+        with lock:
+            cache[key] = built
+            cache.move_to_end(key)
+            while len(cache) > 8:
+                cache.popitem(last=False)
+        return built
+
     def entry(t0, t1, time_tz, activity_only=False):
         # Short in-process cache: JSON and PNG requests for one view share a build.
         key = (t0, t1, time_tz, activity_only)
-        with lock:
-            if key in cache and time.monotonic() - cache[key][0] < CACHE_TTL_S:
-                cache.move_to_end(key)
-                return cache[key]
-        # Compact activity reads must not wait for full distribution histories.
-        with activity_lock if activity_only else history_lock:
-            with lock:
-                if key in cache and time.monotonic() - cache[key][0] < CACHE_TTL_S:
-                    cache.move_to_end(key)
-                    return cache[key]
-            result = build_t1(reader, t0=t0, t1=t1, ledger_db=ledger_db, activity_only=activity_only)
-            result["time_tz"] = time_tz
-            with lock:
-                # Third item: gzip replies of this result, by plot variant and keys.
-                cache[key] = (time.monotonic(), result, {})
-                cache.move_to_end(key)
-                while len(cache) > 8:
-                    cache.popitem(last=False)
-            return cache[key]
+        kept = saved(key)
+        if kept is None:
+            # Compact activity reads must not wait for full distribution histories.
+            with activity_lock if activity_only else history_lock:
+                kept = saved(key) or keep(key, build(key))
+        return kept
 
     def get(t0, t1, time_tz, activity_only=False):
         return entry(t0, t1, time_tz, activity_only)[1]
@@ -576,7 +591,12 @@ def build_router(reader, settings):
                  time_tz: Literal["America/Los_Angeles", "UTC"] = "America/Los_Angeles"):
         if activity_only and not compact:
             raise HTTPException(400, "Activity-only data requires the compact plot")
-        _, data, replies = entry(t0, t1, time_tz, activity_only)
+        _, data, replies, held = entry(t0, t1, time_tz, activity_only)
+        for name in list(held):
+            content = held.get(name)
+            if content is not None:
+                write_product(name, content)
+                held.pop(name, None)
         # A view whose plot exists needs no render, so it does not wait behind
         # another view's. The full view stores its hover last.
         done = "activity_plot_url" in data if compact else "plot_hover" in data
@@ -585,48 +605,80 @@ def build_router(reader, settings):
         else:
             with plot_lock:
                 reply = with_plot(data, compact)
+        encoded, etag = encode(reply, replies)
+        # A page polling an unchanged view downloads nothing.
+        headers = {"ETag": etag, "Cache-Control": "private,no-cache"}
+        if etag_matches(request, etag):
+            return not_modified(etag, headers["Cache-Control"])
+        return json_parts.gzip_reply(request, encoded, headers)
+
+    def encode(reply, replies):
         # Keys are only ever added to a cached result, so its key list fixes
         # the reply text: at most four variants per result.
         variant = tuple(reply)
         with lock:
-            encoded = replies.get(variant)
-        if encoded is None:
+            sent = replies.get(variant)
+        if sent is None:
             with encode_lock:
                 with lock:
-                    encoded = replies.get(variant)
-                if encoded is None:
+                    sent = replies.get(variant)
+                if sent is None:
                     # The text FastAPI would send, encoded once per variant instead of per request.
                     encoded = gzip.compress(json_parts.dumps(jsonable_encoder(reply)).encode(),
                                             compresslevel=3, mtime=0)
+                    sent = encoded, f'W/"{hashlib.sha256(encoded).hexdigest()[:32]}"'
                     if len(encoded) <= REPLY_CACHE_MAX_BYTES:
                         with lock:
-                            replies[variant] = encoded
-        return json_parts.gzip_reply(request, encoded)
+                            replies[variant] = sent
+        return sent
 
-    def with_plot(data, compact):
+    def prepare(activity_only):
+        """Rebuild the rolling 24 h view the pages open with. Until it is
+        complete, requests get the previous one."""
+        key = (None, None, LOCAL_TZ, activity_only)
+        with activity_lock if activity_only else history_lock:
+            built = build(key)
+        _, data, replies, held = built
+        with plot_lock:
+            reply = with_plot(data, activity_only, held)
+        encode(reply, replies)
+        keep(key, built)
+
+    def product_root():
+        artifact_root = Path(settings.observation_cache_root).resolve()
+        root = (artifact_root / "t1_products").resolve()
+        if not root.is_relative_to(artifact_root):
+            raise HTTPException(403, "T1 artifact directory escapes preview root")
+        return root
+
+    def write_product(filename, content):
+        root = product_root()
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / filename
+        if not path.exists():
+            # Publish a complete image atomically; a same-hash replacement
+            # has identical bytes and does not change product identity.
+            with tempfile.NamedTemporaryFile(dir=root, suffix=".tmp", delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def with_plot(data, compact, held=None):
+        """``held`` keeps the image in memory: a plot nobody asks for leaves no file."""
         plot_key = "activity_plot_url" if compact else "plot_url"
         if settings.observation_cache_root and plot_key not in data:
             hover = None if compact else {}
             content = render_t1(data, compact=compact, hover=hover)
             digest = hashlib.sha256(content).hexdigest()
-            artifact_root = Path(settings.observation_cache_root).resolve()
-            root = (artifact_root / "t1_products").resolve()
-            if not root.is_relative_to(artifact_root):
-                raise HTTPException(403, "T1 artifact directory escapes preview root")
-            root.mkdir(parents=True, exist_ok=True)
-            path = root / f"{digest}.png"
-            if not path.exists():
-                # Publish a complete image atomically; a same-hash replacement
-                # has identical bytes and does not change product identity.
-                with tempfile.NamedTemporaryFile(dir=root, suffix=".tmp", delete=False) as handle:
-                    temporary = Path(handle.name)
-                    handle.write(content)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                try:
-                    os.replace(temporary, path)
-                finally:
-                    temporary.unlink(missing_ok=True)
+            if held is None:
+                write_product(f"{digest}.png", content)
+            else:
+                held[f"{digest}.png"] = content
             data[plot_key] = f"/api/t1/products/{digest}.png"
             if hover is not None:
                 data["plot_hover"] = dict(hover, plot_url=data[plot_key])
@@ -666,4 +718,5 @@ def build_router(reader, settings):
         return Response(render_t1(get(t0, t1, time_tz)), media_type="image/png",
                         headers={"Content-Disposition": 'inline; filename="casm-t1.png"'})
 
+    router.prepare = prepare
     return router

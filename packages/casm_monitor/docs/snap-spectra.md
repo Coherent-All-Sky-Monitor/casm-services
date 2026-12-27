@@ -104,9 +104,11 @@ size, within 16 MiB (63 board reads in steps, 19 as numbers). Health, timing, st
 every request. The route joins separately deflated JSON segments in one gzip
 member.
 `changes` keeps 16 results keyed by board, interval and read IDs, and retries a
-failed check after 120 s. In workspace mode a startup thread builds the index,
-loads each board's newest read and runs one `changes` pass, without hardware
-or storage writes. `CASM_MONITOR_SNAP_PREWARM=0` disables it.
+failed check after 120 s. In workspace mode the web process looks for new reads
+every 15 s, loads each board's newest read, runs one `changes` pass and, 8 s
+after the last board of an acquisition, draws the board figure, without hardware
+or production-store writes. The figure stays in memory until a visitor asks for
+it. See [Replies ready before a visit](architecture.md#replies-ready-before-a-visit).
 The legacy `/antennas` page includes **Selected input history** for the
 transmitted-band Kafka cache. The renderer refuses reads over 256 MiB or time
 averaging that would hide gaps. The **SNAPs** tab instead shows full-band

@@ -59,6 +59,24 @@ and `/api/scalars` for collector state. The figure collector omits Imaging
 from its schedule, and the worker skips queued Imaging targets. Use the
 [stored imaging API](api-imaging.md) to read previously rendered files.
 
+## Replies ready before a visit
+
+A thread in the web process makes the replies that pages open with as soon as new
+data arrives, one at a time, so no visitor waits for the computation and all
+visitors share the result (`web/ready.py`):
+
+| Reply | Looks for new data | Computed |
+| --- | --- | --- |
+| Visibilities opening spectra | every 15 s | once per integration |
+| SNAP spectra, checks and board figure | every 15 s | once per acquisition |
+| Search, rolling 24 h | | every 4 min |
+| Overview search activity | | every 90 s |
+
+Requests get the previous Search view until the next one is complete. The figures
+stay in memory until a visitor asks for them, so an unwatched monitor writes no
+files. The thread only reads the production store and contacts no hardware.
+`CASM_MONITOR_READY_REPLIES=0` disables it; replies are then computed on request.
+
 ## Configuration
 
 Use the [monitor YAML example](../config/monitor.example.yaml) for paths,

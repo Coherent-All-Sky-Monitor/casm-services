@@ -48,6 +48,7 @@ from .observation import build_router as build_observation_router
 from .science import build_router as build_science_router
 from .snap_workspace import build_router as build_snap_workspace_router
 from .review import build_router as build_review_router
+from .ready import ReadyReplies, Step
 from .t1 import build_router as build_t1_router
 from .commissioning import build_router as build_commissioning_router
 from .source_history import build_router as build_source_history_router
@@ -155,20 +156,21 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
         history = _app.state.visibility_playback
         if os.environ.get('CASM_MONITOR_HISTORY_PREWARM') == '1':
             history.start()
-        # One pass over the saved SNAP live view (5 boards, no hardware) so
-        # the first SNAPs/Overview visit after a restart is not the cold one.
-        snap_prewarm = None
-        if workspace and os.environ.get('CASM_MONITOR_SNAP_PREWARM', '1') != '0':
-            def run_snap_prewarm():
-                try:
-                    snap_workspace.prewarm()
-                except Exception:
-                    log.warning("SNAP live-view prewarm failed", exc_info=True)
-            snap_prewarm = threading.Thread(target=run_snap_prewarm, name='snap-prewarm', daemon=True)
-            snap_prewarm.start()
+        # The replies pages open with, ready as the data arrives. The short
+        # intervals only look for new data; the Search views are rolling
+        # windows, rebuilt before the saved copy expires.
+        ready = None
+        if workspace and os.environ.get('CASM_MONITOR_READY_REPLIES', '1') != '0':
+            ready = ReadyReplies([
+                Step('visibilities', 15, science_router.prepare_opening_view),
+                Step('activity', 90, lambda: t1_router.prepare(activity_only=True)),
+                Step('search', 240, lambda: t1_router.prepare(activity_only=False)),
+                Step('SNAP', 15, snap_workspace.prepare),
+            ])
+            ready.start()
         yield
-        if snap_prewarm is not None:
-            snap_prewarm.join(timeout=10)
+        if ready is not None:
+            ready.stop()
         history.stop()
         if refresher is not None:
             refresher.stop()
@@ -260,7 +262,8 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
     app.include_router(snap_workspace)
     app.state.visibility_playback.prepare_snaps = snap_workspace.prepare_history
     app.include_router(build_review_router(settings))
-    app.include_router(build_t1_router(reader, settings))
+    t1_router = build_t1_router(reader, settings)
+    app.include_router(t1_router)
     app.include_router(build_commissioning_router(settings))
     app.include_router(build_source_history_router())
     app.include_router(build_calibration_reference_router(settings))
