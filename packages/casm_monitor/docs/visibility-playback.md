@@ -142,9 +142,9 @@ disabled; the text wraps without a lone final word and adds no image requests.
 - Dynamic spectrum: a moving panel window ending at the saved playhead. Its
   duration is independent of the playback period. Every native frequency channel
   and saved 137.438953472-second integration is retained. Dark pixels mean missing/undefined values.
-- All pairs: dynamic spectra in an upper triangle, autos on the diagonal.
-  The lower triangle is intentionally blank. Reordering the matrix also
-  conjugates reversed pairs so cells still mean V(row, column).
+- All pairs: every pair of the array in one zoomable map, the map of the live
+  page ([below](#the-all-pairs-map)). With 2D cells the period runs across each
+  cell and a line marks the cursor; with 1D cells the spectra follow the cursor.
 
 Compact panels use at most four columns in plank order, with a 300 px target
 minimum width and 240 px minimum card height (October 5). Narrow screens use
@@ -925,8 +925,8 @@ block, in SNAP order, at native time and frequency resolution
 (`boardBlocks` in `frontend/src/components/vis/provisionalInputs.ts`; a board
 over 32 inputs splits into blocks of at most 32 by ADC). The board buttons above
 the plots jump to a block without smooth scrolling, so blocks passed on the way
-start nothing. All pairs keeps the board selector: 72 inputs are 2,628 pairs,
-about 5 GB for 24 h.
+start nothing. All pairs draws the whole array in one map
+([below](#the-all-pairs-map)).
 
 Live (`StripBoardBlock.tsx`, `useBlockSight.ts`): the blocks within one screen
 height of the viewport load first (IntersectionObserver with that margin,
@@ -960,9 +960,75 @@ else, so a jump to a board draws in about a second on a slow link. All boards
 follow one cursor time. Play waits for the boards on screen, and the zoom of a
 pair belongs to its board. The arrangement is SNAP order.
 
+### The All pairs map
+
+All pairs shows every pair of the array at once (84 inputs: 3,486 pairs) as an
+upper triangle, autocorrelations on the diagonal, V(row, column). The live page
+and History use the same map (`frontend/src/components/vis/PairMap.tsx`).
+
+- **2D** draws a waterfall in each cell, time to the right and frequency up;
+  **1D** draws a spectrum, of the latest integration or the mean of the window.
+- Zoom with the wheel at the pointer, with + and −, or with the keyboard; drag
+  to move. Fully zoomed out, the wheel scrolls the page. A click opens the pair
+  as a full plot, 2D or 1D.
+- **Order**: polarization then station (default), or SNAP and ADC. Reversed
+  pairs are conjugated, so a cell always means V(row, column).
+- **Scale**: each pair against its own median (default), or absolute. One
+  colour scale serves all cells and stands beside the map with its unit.
+
+A small cell has fewer pixels than the data have channels, so it shows samples:
+single native channels of single saved integrations, never averages. The
+channels are those that equal 85 modulo 2^a and the integrations those that
+2^b divides, so zooming in only adds samples, down to every channel and every
+integration. The line under the map names the steps on screen. The mean of a
+window is the exception by definition: it averages at most 40 evenly spaced
+integrations, at single channels. The full plot of a pair holds every channel
+and every integration.
+
+`GET /api/science/array/pair-map` lists the saved integrations of a window by
+observation, the inputs all of them have, and the night template window when
+`night` is given. `GET /api/science/array/pair-map/block` returns samples:
+
+| Parameter | Meaning |
+| --- | --- |
+| `quantity` | `amp`, `phase`, `real` or `imag` |
+| `pairs` | `row:first-last.other;row:...` in packet inputs, lower one first |
+| `at` | `observation~first~stop~step` in integration numbers, 1 to 16 times |
+| `first`, `stop`, `step`, `offset`, `skip` | native channels in [first, stop) that equal `offset` modulo `step`, without those that equal it modulo `skip` |
+| `format` | steps of the values: 2 (0.05 dB), 3 (0.5 dB) or 4 (1 dB); phase 1.4°, 1.4° or 5.7° |
+| `reference`, `night`, `night_estimator` | as in the strips |
+| `statistic=mean` | one spectrum per pair |
+
+The reply is a JSON header and the codes as differences from the previous
+integration. A block names saved integrations, which never change, so a browser
+keeps it for good. The server (`casm_monitor/web/pair_map.py`) holds 64 MB of
+finished replies, uses two threads and writes nothing. For many pairs at a few
+channels it reads the recorded files, where one 66 kB read holds a channel of
+every pair; for few pairs or many channels it reads the `vis_full` shards. Only
+integrations that have a shard are listed, so no growing file is read.
+
+The page (`frontend/src/lib/pairMapStore.ts`) asks for the coarse grids first,
+three requests at a time of at most 500,000 samples, the pairs in the middle of
+the view first. The first picture has the link for itself. It keeps at most
+128 MB per quantity and drops what is no longer drawn. The first picture
+downloads ahead while the page is at rest or the pointer is on **All pairs**.
+
+At 1.5 MB/s and 0.29 s round trip, 84 inputs and 24 h:
+
+| | Time | Size |
+| --- | ---: | ---: |
+| First picture, downloaded ahead | 0.0 s | |
+| First picture, open connection | 1.2 to 1.5 s | 0.5 MB |
+| First picture, after a pause of the connection | 4.3 to 4.7 s | 0.5 MB |
+| 8 times zoom, all samples of the view | 2 to 4 s | 1 MB |
+| History, one day, seek | 0.0 s | 0.8 MB for the day |
+
 ### All pairs from strips
 
-All pairs (upper triangle, autocorrelations on the diagonal) draws every cell
+With a delay model on, All pairs shows one board from strips instead of the map:
+the model is fitted per baseline, which the map does not do.
+
+This matrix (upper triangle, autocorrelations on the diagonal) draws every cell
 from cross strips at 3072 channels, the panels' pixel and hover rules.
 Antennas in matrix order `order`, column j is the cross strip table with
 reference `order[j]` and rows `order[0..j]`: its strips hold V(row, column) for

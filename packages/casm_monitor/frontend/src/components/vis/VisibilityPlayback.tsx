@@ -19,17 +19,18 @@ import '../../snap-playback.css';
 import '../../visibility-playback.css';
 import {HistoryGaps} from '../HistoryGaps';
 import {REFERENCE_LABELS,referenceLabel} from './processingTitles';
-import {baselineDescription} from './baselineGeometry';
 import {isPlaced,noPositions,stationRows} from './stations';
-import {antennaTag,blockLoad,boardBlocks,boards,isProvisional,PAGE_LIMIT,pageOf,rebuiltLines,type BoardBlock} from './provisionalInputs';
+import {antennaTag,blockLoad,boardBlocks,boards,isProvisional,PAGE_LIMIT,rebuiltLines,type BoardBlock} from './provisionalInputs';
 import {ArrayMap,type MapInput} from './ArrayMap';
 import {antennaMap,clickAntenna,pickedAntennas,type MapView} from './antennaMap';
+import {PairMap,PairMapAhead,type PairCell} from './PairMap';
+import type {PairQuantity} from '../../lib/pairMap';
 import {useBlockSight} from './useBlockSight';
 import {BOARD_NEAR_SCREENS} from './stripSettings';
 
 export type MovieOptions={mode:string;view:string;quantity:Quantity;reference:string;referenceInput:number;arrangement:string;windowHours:number;statistic:'latest'|'mean';log:boolean;powerScale:PowerScale;zone:PlaybackTimeZone;band:number[];selected:number[];end:number};
-/** `block`: the board whose movie holds the pair (all-boards History). */
-type Expanded={pair:number;a:Antenna;b:Antenna;conjugate:boolean;block?:string};
+/** `block`: the board whose movie holds the pair (all-boards History); `cell`: how the All pairs map drew it. */
+type Expanded={pair:number;a:Antenna;b:Antenna;conjugate:boolean;block?:string;cell?:PairCell};
 const MemoSpectrum=memo(Spectrum);
 
 /** One board of the all-boards History, as the dialog sees it. `current`: its
@@ -92,10 +93,19 @@ function FirstPicture({url,view,priority,onDone}:{url:string;view:HistoryView;pr
   useEffect(()=>{if(done)onDone?.();},[done]);
   return null;
 }
-/** The History dialog as it would open now, for the boards on screen (`sets`).
+/** Draws nothing: the saved times of a period. */
+function SavedTimes({url,view}:{url:string;view:HistoryView}){
+  useHistoryStrips({url,view,log:false,at:undefined,speed:1,aside:'table',attempt:0});
+  return null;
+}
+/** What the All pairs map draws in History. It downloads the whole period and the window before it, coarsely. */
+const mapOf=(o:MovieOptions,days:number)=>({quantity:o.quantity as PairQuantity,reference:o.reference,hours:o.windowHours,band:o.band,span:{hours:Math.min(168,days*24+o.windowHours),end:o.end}});
+/** The History dialog as it would open now, for the boards on screen (`sets`), or the map of `inputs`.
  * `asked`: the pointer is on its button. */
-export function HistoryAhead({options,sets,asked}:{options:MovieOptions;sets:number[][];asked:boolean}){
+export function HistoryAhead({options,sets,inputs,width,asked}:{options:MovieOptions;sets:number[][];inputs:Antenna[];width:number;asked:boolean}){
   const {days}=useHistoryPeriod(options.end),{view}=drawingOf(options);
+  if(options.view==='matrix')return days&&inputs.length?<><SavedTimes url={tableUrl(options,[inputs[0].packet_idx],days)} view={view}/>
+    <PairMapAhead {...mapOf(options,days)} inputs={inputs} width={width}/></>:null;
   return <>{sets.map((ids,k)=><FirstPicture key={k} url={tableUrl(options,ids,days)} view={view} priority={asked?0:AHEAD_FIRST}/>)}</>;
 }
 
@@ -113,18 +123,23 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   const drawing=useMemo(()=>drawingOf(options),[mode,options.quantity,options.powerScale,options.log,spectrum,mean]);
   // Fringe-stopping needs a position: inputs without one are left out of it.
   const selected=useMemo(()=>options.reference==='raw'?options.selected:options.selected.filter(id=>inputs.some(a=>a.packet_idx===id&&isPlaced(a))),[options.reference,options.selected,inputs]);
-  // Above PAGE_LIMIT inputs (one table's limit): Spectrum and Dynamic spectrum
-  // read one table per board as it scrolls into view; All pairs shows one board.
-  const [matrixBoard,setMatrixBoard]=useState<string|null>(null);
+  // Above PAGE_LIMIT inputs (one table's limit) Spectrum and Dynamic spectrum
+  // read one table per board as it scrolls into view.
   const groups=useMemo(()=>options.view!=='matrix'&&selected.length>PAGE_LIMIT?boardBlocks(selected,inputs):null,[options.view,selected,inputs]);
-  const matrixPage=options.view==='matrix'?pageOf(selected,inputs,matrixBoard):null;
-  const shownIds=matrixPage?.paged?matrixPage.shown:selected;
+  // All pairs is one map of the whole array with its own data (PairMap). Of the
+  // strips it needs the saved times, and those of the pair in the zoom.
+  const whole=options.view==='matrix',cell=whole?expanded?.cell:undefined,[mapReady,setMapReady]=useState(false),[mapError,setMapError]=useState('');
+  const mapInputs=useMemo(()=>inputs.filter(a=>selected.includes(a.packet_idx)),[inputs,selected]);
   const urlOf=(ids:number[])=>tableUrl(options,ids,days);
-  const own=useHistoryStrips({url:groups?'':urlOf(shownIds),view:drawing.view,log:drawing.log,at:cursor??undefined,speed,attempt});
+  const pairOptions=useMemo<MovieOptions|null>(()=>cell?{...options,mode:'cross',view:cell.kind==='1d'?'spectrum':'dynamic',statistic:cell.statistic,referenceInput:cell.b.packet_idx}:null,[cell,options]);
+  const pairDrawing=useMemo(()=>pairOptions?drawingOf(pairOptions):drawing,[pairOptions,drawing]);
+  const own=useHistoryStrips({url:cell?tableUrl(pairOptions!,[cell.a.packet_idx],days):groups||whole?'':urlOf(selected),view:pairDrawing.view,log:pairDrawing.log,at:cursor??undefined,speed,attempt});
+  const saved=useHistoryStrips({url:whole&&selected.length?urlOf(selected.slice(0,1)):'',view:drawing.view,log:false,at:cursor??undefined,speed,attempt,aside:'table'});
   // Board movies (all-boards History): the first board with a table gives the timeline.
   const [movies,setMovies]=useState<Map<string,BoardMovie>>(()=>new Map());
   const onMovie=useCallback((key:string,movie:BoardMovie|null)=>setMovies(old=>{const next=new Map(old);if(movie)next.set(key,movie);else next.delete(key);return next;}),[]);
-  const found=(groups?groups.map(g=>movies.get(g.key)):[report(own,0)]).filter((b):b is BoardMovie=>!!b);
+  const mapMovie:BoardMovie={m:saved.m,limits:null,current:mapReady,pictured:mapReady,until:mapReady?Infinity:-Infinity,full:0,total:0,priority:0,error:saved.error||mapError};
+  const found=(groups?groups.map(g=>movies.get(g.key)):[whole&&!cell?mapMovie:report(own,0)]).filter((b):b is BoardMovie=>!!b);
   // The boards on screen decide; the ones just out of it follow.
   const watched=found.some(b=>b.priority===0)?found.filter(b=>b.priority===0):found.filter(b=>b.priority<2);
   // While another period or choice loads its table, the last one keeps the timeline.
@@ -142,7 +157,7 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   const rangeControl=autoPower&&options.view==='spectrum'&&<div className="snap-movie-range vis-auto-range" role="group" aria-label="Auto power Y-axis range"><span>Y-axis</span>{([['antenna','Fit each antenna'],['shared','Shared across antennas'],['history','Fixed through history']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={autoRange===value} onClick={()=>{setPlaying(false);setAutoRange(value);}}>{label}</button>)}</div>;
   // Closed or left for another page, this window goes on loading (CarriedHistory).
   const leaving=useRef<HistoryRequest[]>([]);
-  useEffect(()=>{leaving.current=(groups?groups.map(g=>({ids:g.inputs,on:movies.get(g.key)?.priority===0})):[{ids:shownIds,on:true}]).sort((a,b)=>Number(b.on)-Number(a.on))
+  useEffect(()=>{leaving.current=(groups?groups.map(g=>({ids:g.inputs,on:movies.get(g.key)?.priority===0})):whole?[]:[{ids:selected,on:true}]).sort((a,b)=>Number(b.on)-Number(a.on))
     .map(({ids,on})=>({url:urlOf(ids),view:drawing.view,at:cursor??undefined,speed,reads:on?'all' as const:'picture' as const})).filter(r=>r.url);});
   useLayoutEffect(()=>{carried.set([]);return()=>carried.set(leaving.current);},[]);
   const change=(delta:Partial<MovieOptions>)=>{setPlaying(false);setExpanded(null);if(m)setCursor(m.times[index]);setOptions(o=>({...o,...delta}));};
@@ -182,7 +197,7 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   const everyInput=inputs.map(a=>a.packet_idx);
   const mapView:MapView={mode:options.mode,view:options.view,selected:everyInput.every(p=>options.selected.includes(p))?null:options.selected,referenceInput:options.referenceInput,pol:'both'};
   // Without antenna positions, and with one block per board, only SNAP order applies.
-  const arrangement=unplaced||groups?'snap':options.arrangement,ordered=movieOrder(antennas,shownIds,arrangement);
+  const arrangement=unplaced||groups?'snap':options.arrangement,ordered=movieOrder(antennas,selected,arrangement);
   const ref=antennas.find(a=>a.packet_idx===options.referenceInput);
   const compact=arrangement==='compact';
   const columns=compact?visibilityCompactColumns(ordered.length,size.width):playbackColumns(ordered.length||1,size.width,size.height),rows=Math.ceil(ordered.length/columns);
@@ -193,7 +208,7 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   // period under the pointer comes at once.
   const [hinted,setHinted]=useState(0),[read,setRead]=useState<ReadonlySet<string>>(()=>new Set());
   const onRead=useCallback((url:string)=>setRead(old=>old.has(url)?old:new Set(old).add(url)),[]);
-  const before=Date.parse(day+'T00:00:00Z')/1000-1,onStage=groups?groups.filter(g=>movies.get(g.key)?.priority===0).map(g=>g.inputs):[shownIds];
+  const before=Date.parse(day+'T00:00:00Z')/1000-1,onStage=groups?groups.filter(g=>movies.get(g.key)?.priority===0).map(g=>g.inputs):whole?[]:[selected];
   const choices=[...before>(m?.availability.start??Infinity)?[{end:endOf(dayOf(before)),days:span}]:[],...periods.filter(p=>p.days!==span).map(p=>({end:options.end,days:p.days}))]
     .map(c=>({...c,urls:onStage.map(ids=>tableUrl(options,ids,c.days,c.end))}));
   const waits=choices.findIndex(c=>c.urls.some(u=>!read.has(u))),settled=ready&&full===total&&!playing;
@@ -207,6 +222,8 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
     return pair<0?null:{pair,a,b,conjugate,...(block?{block}:{})};
   };
   const open=(p:Expanded)=>{setPlaying(false);setExpanded(p);};
+  const openCell=(c:PairCell)=>open({pair:-1,a:c.a,b:c.b,conjugate:false,cell:c});
+  const map=useMemo(()=>mapOf(options,days),[options,days]);
   const closeExpanded=()=>{setPlaying(false);setExpanded(null);};
   // A held frame keeps the quantity it was drawn for.
   const plot=(p:Expanded,f:HistoryFrame,mini=false)=>{
@@ -224,18 +241,19 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
     </article>;
   };
   const boardCard=(id:number,f:HistoryFrame,block:string)=>{const a=f.m.inputs.find(x=>x.packet_idx===id)??antennas.find(x=>x.packet_idx===id);return a?card(a,f,block):null;};
-  const matrix=(f:HistoryFrame)=> <div className="vis-movie-matrix"><table><thead><tr><th>V(row, column)</th>{ordered.map(a=><th key={a.packet_idx} scope="col">{a.station}</th>)}</tr></thead><tbody>{ordered.map((a,i)=><tr key={a.packet_idx}><th scope="row">{a.station}</th>{ordered.map((b,j)=>{const p=j>=i?pairFor(f.m,a,b):null;return <td key={b.packet_idx}>{p&&<button aria-label={`Enlarge playback ${a.station} × ${b.station}`} title={baselineDescription(a,b)} onClick={()=>open(p)}>{plot(p,f,true)}{i===j&&<small>auto</small>}</button>}</td>;})}</tr>)}</tbody></table></div>;
   const stations=stationRows(antennas);
-  const physical=(f:HistoryFrame)=> <div className="vis-movie-stations">{stations.rows.map(({name,cells})=><section key={name}><h4>{name}</h4><div>{cells.map((members,i)=>{const drawn=members.filter(a=>shownIds.includes(a.packet_idx));return drawn.length?<div className="vis-movie-station" key={i}>{drawn.map(a=>card(a,f))}</div>:<div className="vis-movie-empty-station" key={i}>E{i+1}<span>{members.length?'Hidden':'× No antenna'}</span></div>;})}</div></section>)}
+  const physical=(f:HistoryFrame)=> <div className="vis-movie-stations">{stations.rows.map(({name,cells})=><section key={name}><h4>{name}</h4><div>{cells.map((members,i)=>{const drawn=members.filter(a=>selected.includes(a.packet_idx));return drawn.length?<div className="vis-movie-station" key={i}>{drawn.map(a=>card(a,f))}</div>:<div className="vis-movie-empty-station" key={i}>E{i+1}<span>{members.length?'Hidden':'× No antenna'}</span></div>;})}</div></section>)}
     {ordered.some(a=>!isPlaced(a))&&<section><h4>No antenna</h4><div>{ordered.filter(a=>!isPlaced(a)).map(a=>card(a,f))}</div></section>}</div>;
   const reopen=()=>setAttempt(n=>n+1);
   // The zoomed baseline of `zm` at `zi`; `zf` once that movie is buffered there.
   const zoom=(z:Expanded,zm:HistoryMovie,zi:number,zf:HistoryFrame|null)=>{
+    const lines=(z.cell?pairOptions!:options).view==='spectrum',over=lines&&(z.cell?pairOptions!:options).statistic==='latest'?'':` · ${options.windowHours} h ${lines?'average':'window'}`;
     const zat=zm.times[zi],zseek=(i:number)=>{setPlaying(false);setCursor(zm.times[i]);};
     return <FigureZoom title={`${z.a.station}${z.a.packet_idx===z.b.packet_idx?'':` × ${z.b.station}`} · ${label} · ${playbackStamp(zat,options.zone)}`} onClose={closeExpanded} onBeforeDownload={()=>setPlaying(false)} downloadDisabled={!zf}
       controls={<div className="vis-zoom-playback" aria-label="Zoomed baseline playback">
         {autoPower&&<PowerScaleControl value={options.powerScale} onChange={powerScale=>{setPlaying(false);setOptions(o=>({...o,powerScale}));}}/>}
         {rangeControl}
+        {z.cell&&<div className="pair-plot-choice" role="group" aria-label="Plot of this pair">{([['2d','2D waterfall'],['1d','1D spectrum']] as const).map(([v,l])=><button key={v} aria-pressed={z.cell!.kind===v} onClick={()=>open({...z,cell:{...z.cell!,kind:v}})}>{l}</button>)}</div>}
         <div><button className="vis-zoom-play" onClick={toggle} disabled={!!error||(!ready&&!playing)} aria-label={playing?'Pause baseline playback':'Play baseline playback'}>{playing?'Pause':zi===zm.times.length-1?'Replay':'Play'}</button>
           <label>Speed<select aria-label="Zoomed baseline playback speed" value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{VISIBILITY_SPEEDS.map(s=><option key={s} value={s}>{s}× · ~{visibilityDuration(zm.times.length-zm.first_frame,s)}</option>)}</select></label>
           <label><input type="checkbox" aria-label="Loop zoomed baseline" checked={loop} onChange={e=>setLoop(e.target.checked)}/>Loop</label>
@@ -246,7 +264,7 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
         {!!error&&<div role="alert">{error}<button onClick={reopen}>Reload saved sequence</button></div>}
       </div>}
       >
-      <div className="vis-movie-expanded"><SpectrumClocks at={zat} lst={zm.lst[zi]}/><p>{z.a.station}{antennaTag(z.a)&&` · ${antennaTag(z.a)}`} <BaselineLabel antenna={z.a} reference={z.b}/> · {wiringLabel(z.a)}{z.a.packet_idx!==z.b.packet_idx&&<><br/>{z.b.station}{antennaTag(z.b)&&` · ${antennaTag(z.b)}`} · {wiringLabel(z.b)}</>} · {referenceLabel(options.reference)}<br/>{resolution}{windowed?` · ${options.windowHours} h ${options.view==='spectrum'?'average':'window'}`:''}</p>{zf?plot(z,zf):<div className="vis-zoom-buffering"><p role="status">{status}</p></div>}</div>
+      <div className="vis-movie-expanded"><SpectrumClocks at={zat} lst={zm.lst[zi]}/><p>{z.a.station}{antennaTag(z.a)&&` · ${antennaTag(z.a)}`} <BaselineLabel antenna={z.a} reference={z.b}/> · {wiringLabel(z.a)}{z.a.packet_idx!==z.b.packet_idx&&<><br/>{z.b.station}{antennaTag(z.b)&&` · ${antennaTag(z.b)}`} · {wiringLabel(z.b)}</>} · {referenceLabel(options.reference)}<br/>{resolution}{over}</p>{zf?plot(z,zf):<div className="vis-zoom-buffering"><p role="status">{status}</p></div>}</div>
     </FigureZoom>;
   };
   // Every board block's card grid fills the stage height, at least 170 px per row.
@@ -273,8 +291,7 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
         {autoPower&&<PowerScaleControl value={options.powerScale} onChange={powerScale=>change({powerScale})}/>}
         {rangeControl}
         <label>View<select aria-label="Playback view" value={options.view} onChange={e=>change({view:e.target.value,...(e.target.value==='matrix'?{mode:'cross'}:{})})}><option value="spectrum">Spectrum</option><option value="dynamic">Dynamic spectrum</option><option value="matrix">All pairs</option></select></label>
-        <label>Order<select aria-label="Playback arrangement" value={arrangement} disabled={unplaced||!!groups} title={unplaced?'Station order needs antenna positions':groups?'Every board is drawn as its own block':undefined} onChange={e=>change({arrangement:e.target.value})}><option value="compact">Compact panels</option><option value="snap">SNAP order</option><option value="physical">Station grid</option></select></label>
-        {matrixPage?.paged&&<div className="snap-movie-range" role="group" aria-label="Board shown">{matrixPage.boards.map(b=><button key={b} aria-pressed={b===matrixPage.board} onClick={()=>{setPlaying(false);setExpanded(null);setMatrixBoard(b);}}>Board {b}</button>)}</div>}
+        {!whole&&<label>Order<select aria-label="Playback arrangement" value={arrangement} disabled={unplaced||!!groups} title={unplaced?'Station order needs antenna positions':groups?'Every board is drawn as its own block':undefined} onChange={e=>change({arrangement:e.target.value})}><option value="compact">Compact panels</option><option value="snap">SNAP order</option><option value="physical">Station grid</option></select></label>}
         {groups&&<div className="snap-movie-range" role="group" aria-label="Jump to board">{groups.map(g=><button key={g.key} onClick={()=>document.getElementById(`history-${g.id}`)?.scrollIntoView({block:'start'})}>Board {g.key}</button>)}</div>}
         <details className="vis-movie-settings"><summary>Plot options & antennas</summary><div>
           <label>Panel window<select aria-label="Playback panel window" value={options.windowHours} onChange={e=>change({windowHours:Number(e.target.value)})}>{[[.5,'30 min'],[2,'2 h'],[6,'6 h'],[24,'24 h']].map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>
@@ -298,9 +315,10 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
         {groups?<div className="vis-movie-boards">{groups.map(g=>{const cols=playbackColumns(g.inputs.length,size.width,size.height-34);
           return <HistoryBoard key={g.key} block={g} url={urlOf(g.inputs)} quiet={quiet} options={drawing} at={cursor??undefined} speed={speed} attempt={attempt} stage={stage} height={boardHeight(g.inputs.length,cols)} columns={cols}
             expanded={expanded} card={boardCard} zoom={(zm,zi,zf)=>zoom(expanded!,zm,zi,zf)} onMovie={onMovie}/>;})}</div>
-        :frame&&!expanded?(options.view==='matrix'?matrix(frame):arrangement==='physical'?physical(frame):<div className="snap-movie-grid" style={{gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridTemplateRows:`repeat(${rows},minmax(${compact?240:170}px,1fr))`} as CSSProperties}>{ordered.map(a=>card(a,frame))}</div>):<div className="snap-movie-empty">{expanded?'Baseline open in zoom':status}</div>}
+        :whole?m&&days>0&&<PairMap inputs={mapInputs} {...map} zone={options.zone} end={at} height={Math.max(360,size.height-118)} onOpen={openCell} onReady={setMapReady} onError={setMapError}/>
+        :frame&&!expanded?(arrangement==='physical'?physical(frame):<div className="snap-movie-grid" style={{gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridTemplateRows:`repeat(${rows},minmax(${compact?240:170}px,1fr))`} as CSSProperties}>{ordered.map(a=>card(a,frame))}</div>):<div className="snap-movie-empty">{expanded?'Baseline open in zoom':status}</div>}
       </div>
-      {!groups&&expanded&&m&&zoom(expanded,m,index,frame)}
+      {!groups&&expanded&&m&&zoom(cell&&frame?{...expanded,...pairFor(frame.m,expanded.a,expanded.b)}:expanded,m,index,frame)}
       {ahead.flatMap(c=>c.urls.map(url=><FirstPicture key={url} url={url} view={drawing.view} priority={c.days===hinted?1:2} onDone={()=>onRead(url)}/>))}
     </section>
   </dialog>,document.body);

@@ -150,8 +150,10 @@ renders share their result; different render keys retain the 429 busy response.
 Memory limits, cold-start behavior and the disable setting are documented in
 [resources and storage](resources-and-storage.md#memory-and-bandwidth).
 
-**All pairs** is an upper triangle ordered north to south, then west to east:
-N(N−1)/2 cross-pairs and N diagonal autos for N selected antennas. The blank lower
+**All pairs** shows the whole array in one zoomable map
+([The All pairs map](visibility-playback.md#the-all-pairs-map)). With a delay
+model on it is a matrix of one board, described here: an upper triangle ordered
+north to south, then west to east, with N(N−1)/2 cross-pairs and N diagonal autos for N selected antennas. The blank lower
 triangle is intentional. Each cell contains an actual dynamic spectrum in
 `V(row, column)` order; reversed packet pairs are conjugated. Compact/larger
 thumbnail sizes and sticky row/column labels support scrolling. Click a cell

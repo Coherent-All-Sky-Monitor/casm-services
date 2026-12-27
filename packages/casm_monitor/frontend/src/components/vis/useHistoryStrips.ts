@@ -43,9 +43,9 @@ function limitsOf(held:Map<string,{limits:Limits[];from:number}>,key:string,scal
  * times and quantity, until the picture of a new view is here (a waterfall with
  * no last frame starts with its newest part); from then on every seek draws at
  * once, parts still on their way in the loading shade.
- * `aside`: a view that is not drawn reads its first picture, or all it would. */
+ * `aside`: a view that is not drawn reads its first picture, or all it would, or only its table of saved times. */
 export function useHistoryStrips({url,view,at,log,speed,priority=0,parked=false,aside,attempt}:{url:string;view:HistoryView;at:number|undefined;log:boolean;speed:number;
-  priority?:number;parked?:boolean;aside?:'picture'|'all';attempt:number}){
+  priority?:number;parked?:boolean;aside?:'table'|'picture'|'all';attempt:number}){
   const reads=useStripReads(!!aside),{cache,tables,loader,renewable}=reads;
   const table=url?tables.get(url):undefined;
   const [m,broken]=useMemo(():[HistoryMovie|null,string]=>{try{return [table?movieOf(table):null,''];}catch(e){return [null,(e as Error).message];}},[table]);
@@ -77,9 +77,9 @@ export function useHistoryStrips({url,view,at,log,speed,priority=0,parked=false,
   }
   useEffect(()=>{last.current=frame;});
 
-  const all=m&&!parked?historyPlan(list,first,index,from,speed,single):null,none:string[]=[];
+  const all=m&&!parked&&aside!=='table'?historyPlan(list,first,index,from,speed,single):null,none:string[]=[];
   const plan=all&&aside!=='picture'?all:{sketch:all?.sketch??none,next:none,foreground:none,background:none};
-  if(m&&!parked&&aside!=='picture'&&next){
+  if(m&&!parked&&(!aside||aside==='all')&&next){
     if(single){const k=next.chunkOf[index];if(!next.hasFull(k))plan.next.push(next.full[k]);}
     else for(let p=next.bucketOf[index];p>=next.bucketOf[first];p--)if(!next.pictured(p))plan.next.push(next.sketch[p]);
   }

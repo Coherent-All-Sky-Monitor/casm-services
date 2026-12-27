@@ -6,20 +6,23 @@ import "../array-vis.css";
 import "../array-vis-compact.css";
 import { FigureZoom } from "../components/FigureZoom";
 import { PairMatrix, PairTile } from "../components/vis/PairMatrix";
+import {PairMap,PairMapAhead,type MapTable,type PairCell,type PairKind} from '../components/vis/PairMap';
+import {PairPlot} from '../components/vis/PairPlot';
+import type {PairQuantity} from '../lib/pairMap';
 import { SnapPanels, StationPanels } from "../components/vis/StationPanels";
 import { HistoryAhead, VisibilityPlayback, type MovieOptions } from "../components/vis/VisibilityPlayback";
 import {PowerScale,powerLabel} from '../components/powerScale';
 import {PowerScaleControl} from '../components/PowerScaleControl';
 import {useDelayedBusy,usePreparedView} from '../components/RefreshState';
 import {InlinePlot} from '../components/PlotRange';
-import {useStripWaterfalls,type StripView} from '../components/vis/useStripWaterfalls';
+import {NEXT_QUANTITY,useStripWaterfalls,type StripView} from '../components/vis/useStripWaterfalls';
 import {noSamples,panelsOnScreen,repin} from '../components/vis/stripWaterfallModel';
 import {arraySnapshotUrl,otherSpectrumUrls,readErrorShown,snapshotFreshness,spectrumQuantity,stripInputsOf,stripWaterfalls,viewSnapshot,VIS_DEFAULTS as D,visStateKey,type VisSelection} from '../components/vis/visSelection';
 import {readCache} from '../lib/readCache';
 import {panelSpectrum} from '../lib/spectrumCodes';
 import {spectrumPrefetchUrl,useSpectrumPrefetch} from '../components/vis/useSpectrumPrefetch';
 import {LIGHT_SNAPSHOT,PAUSE_HIDDEN_STRIPS,SPECTRUM_PREFETCH,SPECTRUM_PREFETCH_MS,SPECTRUM_PREFETCH_START,STRIP_AHEAD} from '../components/vis/stripSettings';
-import {expiredWindow,nightBlocked,nightLine,nightOn,restoreNight,windowText,type NightChoice,type NightEstimator,type NightTemplate,type NightWindow} from '../components/vis/nightTemplate';
+import {expiredWindow,nightBlocked,nightLine,nightOn,nightParam,restoreNight,windowText,type NightChoice,type NightEstimator,type NightTemplate,type NightWindow} from '../components/vis/nightTemplate';
 import {NightLine} from '../components/vis/NightControls';
 import {DelayControl,ProcessingBar} from '../components/vis/ProcessingBar';
 import {DELAY_AMP_LINE,baselineFlag,baselineOf,delayBlocked,delayChosen,delayLine,delayNote,delayOf,pairNote as fitNote,sameDelay,validDelay,type DelayChoice,type DelayFit,type DelayModel} from '../components/vis/delayModel';
@@ -49,7 +52,7 @@ export default function ArrayVisibilityPage() {
   const [reference,setReference]=useSelection('reference',D.reference),[referenceInput,setReferenceInput]=useSelection('referenceInput',D.referenceInput),[hours,setHours]=useSelection('hours',D.hours);
   const [arrangement,setArrangement]=useSelection('arrangement',D.arrangement);
   const [powerScale,setPowerScale]=useSelection<PowerScale>('powerScale',D.powerScale);
-  const [playback,setPlayback]=useState(false),[askHistory,setAskHistory]=useState(false),[settled,setSettled]=useState(false);
+  const [playback,setPlayback]=useState(false),[askHistory,setAskHistory]=useState(false),[askPairs,setAskPairs]=useState(false),[settled,setSettled]=useState(false);
   const [zone,setZone]=useSelection('zone',D.zone),[statistic,setStatistic]=useSelection<"latest"|"mean">('statistic',D.statistic),[log,setLog]=useSelection('log',D.log);
   const [fmin,setFmin]=useSelection('fmin',D.fmin),[fmax,setFmax]=useSelection('fmax',D.fmax),[band,setBand]=useSelection('band',D.band);
   const [validationError,setError]=useState("");
@@ -74,6 +77,8 @@ export default function ArrayVisibilityPage() {
   // The drawn All pairs matrix's processing (a held matrix shows the previous one) and error.
   const [matrixProc,setMatrixProc]=useState<Processing|null>(null),[matrixError,setMatrixError]=useState('');
   const [pairFocus,setPairFocus]=useState<{a:Antenna;b:Antenna;p:PairTile;data:Snapshot;quantity:Quantity;processing:Processing;template:NightTemplate|null;fit:DelayFit|null}|null>(null);
+  // The whole-array map's table, and the cell opened from it.
+  const [mapTable,setMapTable]=useState<MapTable|null>(null),[mapReady,setMapReady]=useState(false),[cell,setCell]=useState<{cell:PairCell;kind:PairKind}|null>(null);
   const snapshotUrl=arraySnapshotUrl({mode,quantity,view,reference,referenceInput,hours,band,powerScale,statistic});
   // A read the page no longer needs (quick view switches) is cancelled.
   const {data:own,error:readError,busy:reading,refresh}=useCachedResource<Snapshot>(snapshotUrl,playback?0:60000,{maxAge:60000,abortable:true});
@@ -85,7 +90,7 @@ export default function ArrayVisibilityPage() {
     [loaded,quantity,view,powerScale,statistic,log,zone,hours,band,subtract,nightEstimator,nightWindow?.join(','),delayModel,reference]);
   const {shown:prepared,preparing,error:imageError}=usePreparedView(candidate,arrayImages);
   const preparedData=prepared?.data;
-  // Above the strip and history input limit All pairs shows one board.
+  // Above the strip limit, All pairs with a delay model shows one board.
   const [board,setBoard]=useState<string|null>(null);
   // Dynamic spectrum above the limit draws every board as its own block, each
   // reading its strips once it comes near the screen (StripBoardBlock).
@@ -137,12 +142,15 @@ export default function ArrayVisibilityPage() {
     retry:()=>{pageStrips.retry();blockReports.forEach(r=>r?.retry());},extra:pageStrips.extra};
   const shown:ArrayView|null=strips.shown??prepared;
   const data=shown?.data??null;
-  const display:Omit<ArrayView,'data'>=shown??{quantity,view,powerScale,statistic,log,zone,hours,band,night:subtract,nightEstimator,nightWindow,
+  // All pairs draws the whole array in one map that reads its own data, for the
+  // controls as they are; with a delay model, whose fit needs a board's own table, one board.
+  const wholeArray=stripWaterfalls&&view==='matrix'&&!delayModel;
+  const display:Omit<ArrayView,'data'>=(wholeArray?null:shown)??{quantity,view,powerScale,statistic,log,zone,hours,band,night:subtract,nightEstimator,nightWindow,
     ...(delayModel?{delayModel}:{})};
   // What the drawn view did; titles name it, and read as before without it.
-  const processing=titleProcessing(display.view,processingOf(data?.reference??reference,display.night,display.nightEstimator,display.delayModel),matrixProc);
+  const processing=titleProcessing(display.view,processingOf(wholeArray?reference:data?.reference??reference,display.night,display.nightEstimator,display.delayModel),wholeArray?null:matrixProc);
   // The window the drawn view subtracted and the delay model fit: its strip table's, or the All pairs matrix's.
-  const template=!processing.night?null:display.view==='matrix'?matrixNight:shown?.strips?.rev.m.night??null;
+  const template=!processing.night?null:wholeArray?mapTable?.night??null:display.view==='matrix'?matrixNight:shown?.strips?.rev.m.night??null;
   const fit=!processing.delay?null:display.view==='matrix'?matrixDelay:shown?.strips?.rev.m.delay??null;
   // An expanded inspection must not follow the background's rolling refresh;
   // it follows the live view only until its focused strip panel is complete and final.
@@ -155,13 +163,14 @@ export default function ArrayVisibilityPage() {
     return !!v&&(!s||!p||s.rev.complete&&p.final);
   });
   const pinned=pin.current.view;
+  const mapNight=subtract?{night:nightParam(nightWindow??null),nightEstimator}:{};
   const busy=reading||preparing||strips.busy,updating=useDelayedBusy(busy);
   // All pairs reports its own loading for the prefetch gate.
   const [matrixBusy,setMatrixBusy]=useState(false);
   // The all-boards page prefetches under the idle rules: boards further down still load.
   const frame=SPECTRUM_PREFETCH_START==='frame'&&view==='dynamic'&&!blocks;
   const nextSpectrum=spectrumPrefetchUrl({enabled:SPECTRUM_PREFETCH&&LIGHT_SNAPSHOT&&stripWaterfalls,view,statistic,playback,url:spectrumUrl,
-    busy:frame?!strips.shown||reading||preparing:busy,matrixBusy});
+    busy:frame?!strips.shown||reading||preparing:busy,matrixBusy:wholeArray?!mapReady:matrixBusy});
   // In Spectrum the snapshot holds one quantity: the others follow while the page is idle.
   useSpectrumPrefetch(nextSpectrum?[nextSpectrum]:SPECTRUM_PREFETCH&&view==='spectrum'&&!playback&&!busy
     ?otherSpectrumUrls({mode,quantity,view,reference,referenceInput,hours,band,powerScale,statistic}):[],SPECTRUM_PREFETCH_MS,!frame);
@@ -185,22 +194,26 @@ export default function ArrayVisibilityPage() {
   // Polarization filter by the layout's pol column; only when it names P1 and P2.
   const pols=polsOf(inputs),polShown:PolChoice=pols.length?pol:'both';
   const chosen=polFilter((selected??data?.default_inputs??[]).filter(p=>inputs.some(a=>a.packet_idx===p)),inputs,polShown);
+  const mapInputs=useMemo(()=>inputs.filter(a=>chosen.includes(a.packet_idx)),[data?.inputs,chosen.join()]);
   const membershipKnown=data?.membership?.status==='complete';
   // Provisional layout: no antenna numbers and no beamforming set.
   const provisional=!!data?.provisional,rebuilt=rebuiltLines(data);
   const presetLabel=provisional&&!membershipKnown?`All wired · ${data?.default_inputs.length}`:`Beamforming · ${membershipKnown?data?.default_inputs.length:'unknown'}`;
   const page=pageOf(chosen,inputs,board),boardPage=!!blocks&&display.view==='dynamic';
-  const limited=page.paged&&(display.view==='matrix'||display.view==='dynamic'&&!boardPage),drawn=limited?page.shown:chosen;
+  const limited=page.paged&&(display.view==='matrix'&&!wholeArray||display.view==='dynamic'&&!boardPage),drawn=limited?page.shown:chosen;
   // Jump without smooth scrolling: boards passed on the way do not start loading.
   const jump=(id:string)=>document.getElementById(id)?.scrollIntoView({block:'start'});
   // Without positions, and with one block per board, only SNAP order applies.
   const shownArrangement=unplacedLayout||boardPage?'snap':arrangement;
   // What History opens with. Its first picture is read ahead for the boards it
   // opens on: once this page has drawn everything on screen, or with the pointer on its button.
-  const history:MovieOptions|null=data?{mode:data.mode,view:display.view,quantity:display.quantity,reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:page.paged&&display.view==='matrix'?page.shown:chosen,end:data.t1}:null;
-  const historySets=display.view!=='matrix'&&chosen.length>PAGE_LIMIT?boardBlocks(chosen,inputs).slice(0,2).map(b=>b.inputs):history?.selected.length?[history.selected]:[];
+  const history:MovieOptions|null=data?{mode:wholeArray?'cross':data.mode,view:display.view,quantity:display.quantity,reference:wholeArray?reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:chosen,end:wholeArray?mapTable?.end??data.t1:data.t1}:null;
+  const historySets=display.view==='matrix'?[]:chosen.length>PAGE_LIMIT?boardBlocks(chosen,inputs).slice(0,2).map(b=>b.inputs):history?.selected.length?[history.selected]:[];
   const still=!!data&&!busy&&blockReports.every(r=>!r?.near||r.complete||!!r.error);
   useEffect(()=>{if(STRIP_AHEAD&&still)setSettled(true);},[still]);
+  // The first picture of All pairs downloads before its button is pressed, and then that of the likely next quantity.
+  const mapAhead=!STRIP_AHEAD||!stripWaterfalls||playback?null:wholeArray?mapReady?NEXT_QUANTITY[quantity] as PairQuantity:null
+    :askPairs||settled&&still&&(mode==='cross'||firstAhead)?quantity as PairQuantity:null;
   const grid=stationRows(inputs.filter(a=>chosen.includes(a.packet_idx)));
   const toggle=(p:number)=>setSelected(chosen.includes(p)?chosen.filter(i=>i!==p):[...chosen,p]);
   // The map to scale needs positions; a layout with antenna numbers keeps its station grid.
@@ -209,7 +222,7 @@ export default function ArrayVisibilityPage() {
   const change=(v:Partial<MapView>)=>{
     if(v.mode!==undefined)setMode(v.mode);if(v.view!==undefined)setView(v.view);if(v.selected!==undefined)setSelected(v.selected);
     if(v.referenceInput!==undefined)setReferenceInput(v.referenceInput);if(v.pol!==undefined)setPol(v.pol);
-    setFocus(null);setPairFocus(null);
+    setFocus(null);setPairFocus(null);setCell(null);
   };
   // A pair has one polarization at a time; Both adds the other one against the same reference.
   const choosePol=(v:PolChoice)=>{
@@ -278,7 +291,7 @@ export default function ArrayVisibilityPage() {
       {pols.length>0&&<div className="array-control-line"><label>Polarization</label><div className="choice-row" role="group" aria-label="Polarization">{(['both',...pols] as PolChoice[]).map(v=><button key={v} className={polShown===v?'active':''} aria-pressed={polShown===v} onClick={()=>choosePol(v)}>{v==='both'?'Both':`${v} only`}</button>)}</div></div>}
       <div className="array-control-line"><label>Quantity</label><div className="choice-row array-quantity">{QUANTITIES.map(([v,l])=><button key={v} className={quantity===v?'active':''} aria-pressed={quantity===v} onClick={()=>{setQuantity(v);setFocus(null);setPairFocus(null);}}>{mode==='auto'&&v==='amp'?'Power':l}</button>)}</div></div>
       {mode==='auto'&&quantity==='amp'&&<div className="array-control-line"><label>Power scale</label><PowerScaleControl value={powerScale} onChange={setPowerScale}/></div>}
-      <div className="array-control-line"><label>View</label><div className="choice-row">{[['spectrum','Spectrum'],['dynamic','Dynamic spectrum'],['matrix','All pairs']].map(([v,l])=><button key={v} className={view===v?'active':''} onClick={()=>{setView(v);if(v==='matrix')setMode('cross');setFocus(null);setPairFocus(null);}}>{l}</button>)}</div></div>
+      <div className="array-control-line"><label>View</label><div className="choice-row">{[['spectrum','Spectrum'],['dynamic','Dynamic spectrum'],['matrix','All pairs']].map(([v,l])=><button key={v} className={view===v?'active':''} {...v==='matrix'?{onPointerEnter:()=>setAskPairs(true),onFocus:()=>setAskPairs(true)}:{}} onClick={()=>{setView(v);if(v==='matrix')setMode('cross');setFocus(null);setPairFocus(null);}}>{l}</button>)}</div></div>
       <details className="array-options"><summary>{optionsSummary(hours,{reference,night:subtract,estimator:nightEstimator,...(delayModel?{delay:delayModel}:{})})}</summary><div className="field-row array-secondary"><label>Rolling window<select value={hours} onChange={e=>setHours(e.target.value)}><option value="0.5">30 minutes</option><option value="2">2 hours</option><option value="6">6 hours</option><option value="24">24 hours</option></select></label>{view==='spectrum'&&<label>Spectrum at<select value={statistic} onChange={e=>setStatistic(e.target.value as 'latest'|'mean')}><option value="latest">Latest integration</option><option value="mean">Window mean</option></select></label>}{view==='spectrum'&&quantity==='amp'&&mode!=='auto'&&<label>Vertical scale<select value={log?'log':'linear'} onChange={e=>setLog(e.target.value==='log')}><option value="log">Logarithmic</option><option value="linear">Linear</option></select></label>}<TimeZone value={zone} onChange={setZone}/></div></details>
       <div className="array-status" role="status"><span className={`live-dot ${fresh?.stale?'stale':''}`}/><span>{data?`${fresh?.updating?`Copy read ${fresh.copyMinutes.toFixed(0)} min ago, updating · `:fresh?.stale?`No new data for ${age.toFixed(0)} min · `:''}Latest ${dated(data.t1)} · ${age.toFixed(0)} min ago · ${data.samples} integrations`:'Loading the array snapshot…'}</span><span className="refresh-status">{(view==='dynamic'?strips.status:'')||(updating&&data?'Updating…':'')}</span>{strips.extra>0&&<span className="extra-connections" title="Waterfall strips also download through extra SSH tunnels (scripts/casm-monitor-tunnels)">{strips.extra} extra connection{strips.extra===1?'':'s'}</span>}<button disabled={busy} onClick={()=>{setError('');strips.retry();refresh();}}>Refresh</button></div>
       <details className="array-options"><summary>Plot notes</summary><p className="array-caption">{processing.night?nightNote(processing):''}{processing.delay?delayNote(processing.delay):''}{view==='spectrum'?(statistic==='latest'?'One recorded integration. Each panel has its own labelled scale.':'Window mean: mean |V|; Real/Imag from the complex mean; phase = angle of the complex mean.') :view==='dynamic'?'Time → · frequency ↑. Every integration retained. Colour ranges per panel; percentile display limits (phase: −π to π).':unplacedLayout?'Each cell is a pair of inputs, ordered by board and ADC.':`Each cell is a baseline. ${pols.length?'Inputs are ordered north to south, west to east, then pol 1 and pol 2.':'Antennas are ordered north to south, then west to east.'}`} {quantity==='phase'?'Zero-amplitude phase is undefined and left blank.':quantity==='amp'?(mode==='auto'?'Power is Re(Vᵢᵢ). Non-positive power is blank in dB. Averaging precedes conversion. No channel normalization.':'No channel normalization.'):''}</p></details>
@@ -304,6 +317,8 @@ export default function ArrayVisibilityPage() {
       {limited&&<div className="array-board-page" role="group" aria-label="Board shown"><p>{pageLine(false)}</p><div className="choice-row">{page.boards.map(b=><button key={b} className={b===page.board?'active':''} aria-pressed={b===page.board} onClick={()=>setBoard(b)}>Board {b}</button>)}</div></div>}
       {boardPage&&<nav className="array-board-page" aria-label="Jump to board"><p>{pageLine(true)}</p><div className="choice-row">{blocks!.map(b=><button key={b.key} onClick={()=>jump(b.id)}>Board {b.key}</button>)}</div></nav>}
       {chosen.length===0?<Notice>Select antennas on the layout map, or restore the Beamforming selection.</Notice>
+        :wholeArray?<PairMap inputs={mapInputs} quantity={quantity as PairQuantity} reference={reference} hours={Number(hours)} band={band} zone={zone} {...mapNight}
+          onOpen={c=>setCell({cell:c,kind:c.kind})} onTable={setMapTable} onReady={setMapReady} onError={setMatrixError}/>
         :display.view==='matrix'?<PairMatrix data={data} selected={drawn} quantity={display.quantity} zone={display.zone} hours={display.hours} band={display.band}
           night={display.night} nightEstimator={display.nightEstimator} nightWindow={display.nightWindow} delayModel={display.delayModel}
           onSelect={(a,b,p,source,q,proc)=>setPairFocus({a,b,p,data:source,quantity:q,processing:proc,template:proc.night?matrixNight:null,fit:proc.delay?matrixDelay:null})}
@@ -323,9 +338,10 @@ export default function ArrayVisibilityPage() {
             </div></div>}
         </>}
     </section>}
+    {mapAhead&&data&&<PairMapAhead key={mapAhead} inputs={mapInputs} width={results.current?.clientWidth??1200} quantity={mapAhead} reference={unplacedLayout?'raw':reference} hours={Number(hours)} band={band} {...wholeArray?mapNight:nightOn(nightChoice.night,'cross','matrix',stripWaterfalls)?{night:nightParam(nightChoice.window),nightEstimator:nightChoice.estimator}:{}}/>}
     {aheadViews.map(v=><StripsAhead {...v} key={v.id} paused={view==='spectrum'&&!own} onPicture={setFirstAhead}/>)}
     {playback&&history&&<VisibilityPlayback inputs={inputs} initial={history} onClose={()=>setPlayback(false)}/>}
-    {!playback&&history&&(settled||askHistory)&&<HistoryAhead options={history} sets={historySets} asked={askHistory}/>}
+    {!playback&&history&&(settled||askHistory)&&<HistoryAhead options={history} sets={historySets} inputs={mapInputs} width={results.current?.clientWidth??1200} asked={askHistory}/>}
     {focus!==null&&focused&&data&&<FigureZoom title={zoomTitle(focused.station,data.mode==='cross'&&panelFor(focused)?.is_auto?referenceAutoLabel(plainLabel,processing):label,display.view)} onClose={()=>setFocus(null)}
       controls={data.mode==='auto'&&display.quantity==='amp'?<PowerScaleControl value={display.powerScale} onChange={setPowerScale}/>:undefined}
       actions={<><p>Pinned snapshot. Cross panels use V(target, reference).</p>
@@ -333,6 +349,11 @@ export default function ArrayVisibilityPage() {
         {pinned?.delayModel&&pinned.strips?.rev.m.delay&&<p className="array-delay-line">{delayLine(pinned.strips.rev.m.delay)}</p>}
         {focusNote&&<p className="array-delay-baseline">{focusNote}</p>}</>}>
       {draw(focused,true)}
+    </FigureZoom>}
+    {cell&&data&&<FigureZoom title={zoomTitle(cell.cell.a===cell.cell.b?`${cell.cell.a.station} autocorrelation`:`${cell.cell.a.station} × ${cell.cell.b.station}`,cell.cell.a===cell.cell.b?plainLabel:crossLabel(plainLabel,display.quantity,processing),cell.kind==='2d'?'dynamic':'spectrum')} onClose={()=>setCell(null)}
+      controls={<div className="pair-plot-choice" role="group" aria-label="Plot of this pair">{([['2d','2D waterfall'],['1d','1D spectrum']] as const).map(([v,l])=><button key={v} aria-pressed={cell.kind===v} onClick={()=>setCell({...cell,kind:v})}>{l}</button>)}</div>}
+      actions={<p>V(row, column) · pinned snapshot.</p>}>
+      <PairPlot cell={cell.cell} kind={cell.kind} data={data} candidate={{data:{...data,mode:'cross',reference},quantity,view:'dynamic',powerScale,hours,band,night:subtract,nightEstimator,nightWindow}} hours={Number(display.hours)} log={display.log} zone={display.zone} sky={skyEvents} skySources={elevationSources}/>
     </FigureZoom>}
     {pairFocus&&<FigureZoom title={zoomTitle(`${pairFocus.a.station} × ${pairFocus.b.station}`,pairAuto?QUANTITIES.find(q=>q[0]===pairFocus.quantity)![1]
       :crossLabel(QUANTITIES.find(q=>q[0]===pairFocus.quantity)![1],pairFocus.quantity,pairFocus.processing),'dynamic')} onClose={()=>setPairFocus(null)}

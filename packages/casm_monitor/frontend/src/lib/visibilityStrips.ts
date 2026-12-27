@@ -15,7 +15,7 @@ export function fullTable(m:any):StripManifest{
   if(freq_axis){const [first,step,count]=freq_axis;table.freq_mhz=Array.from({length:count},(_,k)=>first+k*step);}
   return {...table,palettes:PALETTES,scales:stripColours.scales};
 }
-const PALETTES:Record<string,number[][]>=Object.fromEntries(Object.entries(stripColours.palettes).map(([name,hex])=>
+export const PALETTES:Record<string,number[][]>=Object.fromEntries(Object.entries(stripColours.palettes).map(([name,hex])=>
   [name,Array.from({length:hex.length/6},(_,i)=>[0,2,4].map(k=>parseInt(hex.slice(6*i+k,6*i+k+2),16)))]));
 /** Strip formats this page decodes: 3 compact codes, coarse steps (default);
  * 2 compact codes, fine steps; 1 float32 values; 4 sketches (coarser steps,
@@ -28,6 +28,8 @@ export const PHASE_MISSING=0xffff;
 export const PHASE_LEVELS=255;
 /** Not-yet-loaded integrations; distinct from the dark missing-data colour. */
 export const LOADING_RGB=[206,211,218];
+/** No data; the server's MISSING_RGB. */
+export const MISSING_RGB=[29,35,43];
 
 export type StripEncoding='amp'|'power'|'real'|'imag'|'phase';
 export type ScaleKind='amp'|'db'|'linear'|'signed'|'phase';

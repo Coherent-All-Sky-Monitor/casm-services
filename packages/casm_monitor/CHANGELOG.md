@@ -8,6 +8,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- All pairs shows every pair of the array in one zoomable map, live and in History: autocorrelations
+  on the diagonal, waterfalls or spectra in all cells, a click for the full plot. Before, it showed
+  one board at a time. Small cells show single channels and integrations, never averages; zooming in
+  adds the rest. At 1.5 MB/s and 0.3 s round trip 84 inputs (3,486 pairs) draw in 1.5 s (0.5 MB).
+  With a delay model it still shows one board.
+- `GET /api/science/array/pair-map` and `pair-map/block` give the saved integrations of a window and
+  samples of any pairs at chosen native channels.
 - SNAPs History draws its first saved read at once instead of loading the whole period first, with
   every channel. At 1 MB/s and 0.3 s round trip a day of 120 inputs opens in 0.6 s instead of 41 s
   and is all here after 13 s; seeks, steps and Play use what is here and ask for the rest in turn.
@@ -73,6 +80,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Visibilities no longer asks closed local ports again and again. Leaving a view and opening it while
+  the page looked for extra SSH tunnels could start an endless round of hundreds of requests a second
+  in the browser.
 - **Last week** in SNAPs History opens again: with ten boards a week holds more than the 4096 board
   reads allowed before. The limit is now 8192.
 - Source history left out detections whose ledger text words the result another way or names a null
