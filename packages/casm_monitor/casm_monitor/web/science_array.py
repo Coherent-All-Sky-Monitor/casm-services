@@ -50,8 +50,6 @@ PAIR_BATCH_SIZE = 16
 # Inputs one array snapshot may hold: every correlated input; SNAPSHOT_CELLS bounds the read.
 MAX_ARRAY_INPUTS = 128
 SNAPSHOT_CELLS = 64_000_000  # complex cells one snapshot reads (512 MB)
-# An input further than this from the median antenna input is marked on the array map.
-LEVEL_LIMIT_DB = 3.0
 _LEVELS: dict[tuple, dict] = {}
 MISSING_RGB = (29, 35, 43)
 # Time rows per colour-index block: bounds float64 temporaries to ~3 MB each.
@@ -1085,7 +1083,7 @@ def signal_levels(settings, reader):
             STREAM_FULL, t, t, [(p, p) for p in ids], allow_full_fallback=False)
         if not len(stamps):
             raise HTTPException(404, 'No saved visibility data in this interval')
-        reply = dict(t=float(stamps[-1]), limit_db=LEVEL_LIMIT_DB,
+        reply = dict(t=float(stamps[-1]),
                      levels={str(p): v for p, v in zip(ids, level_offsets(z[-1].real, placed))})
         with _CACHE_LOCK:
             _LEVELS.clear()

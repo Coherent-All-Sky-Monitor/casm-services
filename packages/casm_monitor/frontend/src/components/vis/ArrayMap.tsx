@@ -1,8 +1,7 @@
 import {useMemo,useState,type CSSProperties} from 'react';
 import {useCachedResource,useTabState} from '../CachedResource';
 import {boardOf,boards} from './provisionalInputs';
-import {antennaMap,levelText,place,polNumber,signalChecks,signalState,type MapAntenna,type SignalLevels} from './antennaMap';
-import {clock} from './clockFormat';
+import {antennaMap,levelText,place,polNumber,type MapAntenna,type SignalLevels} from './antennaMap';
 import '../../array-map.css';
 
 export type MapInput={packet_idx:number;station:string;provisional?:boolean;position_enu_m?:number[]|null;pol?:string|null;
@@ -17,20 +16,21 @@ const px=(m:number)=>Math.round(m*SCALE*10)/10;
 /** The antennas on the ground, north up: one mark per antenna, and everything
  * known about the one pointed at or picked in the card beside them.
  * `shown`: inputs the page draws, null for all; `picked`: the antennas singled
- * out, two of them a pair; `live`: colour the marks by signal level now. */
-export function ArrayMap({inputs,shown=null,picked,hint,live=true,zone,onPick,onShow}:{inputs:MapInput[];shown?:number[]|null;picked:string[];hint:string;live?:boolean;zone:string;
+ * out, two of them a pair; `live`: the page shows the array now, so the card
+ * gives the signal level too. */
+export function ArrayMap({inputs,shown=null,picked,hint,live=true,onPick,onShow}:{inputs:MapInput[];shown?:number[]|null;picked:string[];hint:string;live?:boolean;
   onPick:(name:string)=>void;/** Show these inputs; null: all of them. */onShow?:(ids:number[]|null)=>void}) {
   const map=useMemo(()=>antennaMap(inputs),[inputs]);
-  const [pointed,setPointed]=useState<string|null>(null),[stored,setColour]=useTabState<'signal'|'snap'>('arrayMap.colour','signal');
-  // A failed read keeps the last levels until they are too old.
-  const read=useCachedResource<SignalLevels>(live?'/api/science/array/levels':null,60000);
+  const [pointed,setPointed]=useState<string|null>(null),[stored,setColour]=useTabState<'plain'|'snap'>('arrayMap.colour','plain');
+  // Read only while the card of one antenna is open.
+  const read=useCachedResource<SignalLevels>(live&&(pointed||picked.length===1)?'/api/science/array/levels':null,60000);
   if(!map)return null;
-  const colour=live?stored:'none',newest=read.data,signal=newest&&Date.now()/1000-newest.t<STALE_S?newest:null;
+  const bySnap=live&&stored==='snap',signal=read.data&&Date.now()/1000-read.data.t<STALE_S?read.data:null;
   const find=(name:string|null|undefined)=>map.antennas.find(a=>a.name===name);
   const at=(a:Mark)=>[LEFT+px(a.x),TOP+px(a.y)],slot=(a:Mark)=>a.inputs[0].slot??'?';
   const drawn=(a:Mark)=>!shown||a.inputs.some(i=>shown.includes(i.packet_idx))||picked.includes(a.name);
   const pair=picked.length===2?picked.map(find).filter((a):a is Mark=>!!a):[],one=find(pointed)??(picked.length===1?find(picked[0]):undefined);
-  const checks=signalChecks(map.antennas,signal),same=(ids:number[])=>!!shown&&shown.length===ids.length&&ids.every(i=>shown.includes(i));
+  const same=(ids:number[])=>!!shown&&shown.length===ids.length&&ids.every(i=>shown.includes(i));
   const pick=(name:string)=>{setPointed(null);onPick(name);},show=(ids:number[])=>onShow?.(same(ids)?null:ids);
   // Several antennas shown, none of them singled out: name the SNAP or count the inputs.
   const several=!!shown&&!picked.length,snap=boards(inputs).find(([,members])=>same(members.map(a=>a.packet_idx)))?.[0];
@@ -49,26 +49,22 @@ export function ArrayMap({inputs,shown=null,picked,hint,live=true,zone,onPick,on
           :<span key={r.name} className="plan-row" style={style}>{r.name}</span>;})}
       {far.map(r=>{const last=Math.max(...map.antennas.filter(a=>a.inputs.some(i=>r.ids.includes(i.packet_idx))).map(a=>a.x));
         return <span key={r.name} className="plan-far" style={{left:LEFT+px(last)+RADIUS+12,top:TOP+px(r.y)}}>{r.far!.metres.toFixed(1)} m {r.far!.side} of {r.far!.from}</span>;})}
-      {map.antennas.map(a=>{const [x,y]=at(a),on=picked.includes(a.name),state=colour==='signal'?signalState(a.inputs,signal):'plain';
-        return <button type="button" key={a.name} aria-pressed={on} aria-label={`${a.name}${state==='check'?', check its signal':''}`}
-          className={`plan-mark ${colour==='snap'?`snap-${slot(a)}`:state} ${on?'picked':''} ${drawn(a)?'':'dim'}`} style={{left:x,top:y} as CSSProperties}
+      {map.antennas.map(a=>{const [x,y]=at(a),on=picked.includes(a.name);
+        return <button type="button" key={a.name} aria-pressed={on} aria-label={a.name}
+          className={`plan-mark ${bySnap?`snap-${slot(a)}`:''} ${on?'picked':''} ${drawn(a)?'':'dim'}`} style={{left:x,top:y} as CSSProperties}
           onMouseEnter={()=>setPointed(a.name)} onMouseLeave={()=>setPointed(null)} onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))setPointed(a.name);}} onBlur={()=>setPointed(null)} onClick={()=>pick(a.name)}/>;})}
     </div>
     <div className="plan-side">
       <div className="plan-card" aria-live="polite">
         {one?<AntennaCard antenna={one} signal={live?signal:undefined}/>:pair.length===2?<PairCard pair={pair}/>
           :several?<><strong>{snap?`SNAP ${snap}`:`${shown!.length} inputs`}</strong><p>{snap?`${shown!.length} inputs, `:''}{map.antennas.filter(drawn).length} antennas</p></>
-          :<>{picked.length>2?<strong>{picked.length} antennas</strong>:live&&<strong>{!signal?'Signal level unknown':checks.length?`${checks.length} antenna${checks.length>1?'s':''} to check`:'All antennas normal'}</strong>}
-            {live&&picked.length<3&&checks.map(c=><button type="button" className="plan-check" key={c.name} onClick={()=>pick(c.name)}><i/>{c.text}</button>)}
-            </>}
+          :picked.length>2&&<strong>{picked.length} antennas</strong>}
         {!pointed&&(pair.length<2)&&<p className="plan-hint">{hint}</p>}
         {!pointed&&shown&&onShow&&<button type="button" className="plan-all" onClick={()=>onShow(null)}>Show all antennas</button>}
       </div>
-      {live&&<div className="plan-foot"><div className="plan-colour" role="group" aria-label="Colour of the marks"><span>Color</span>{([['signal','Signal'],['snap','SNAP']] as const).map(([v,l])=><button type="button" key={v} aria-pressed={stored===v} onClick={()=>setColour(v)}>{l}</button>)}</div>
-        <div className="plan-key">{colour==='snap'?boards(inputs).map(([name,members])=>{const ids=members.map(a=>a.packet_idx);
-          return onShow?<button type="button" key={name} className={`snap-${name}`} aria-pressed={same(ids)} title={`Show the ${ids.length} inputs of SNAP ${name}`} onClick={()=>show(ids)}><i/>{name}</button>:<span key={name} className={`snap-${name}`}><i/>{name}</span>;})
-          :signal?<><span className="ok"><i/>Normal</span><span className="check"><i/>More than {signal.limit_db} dB off</span><span>{clock(signal.t,zone)}</span></>
-          :<span className="unknown"><i/>{newest?`No new data since ${clock(newest.t,zone)}`:read.error?'Signal levels unavailable':'Reading the signal levels…'}</span>}</div></div>}
+      {live&&<div className="plan-foot"><button type="button" className="plan-colour" aria-pressed={bySnap} onClick={()=>setColour(bySnap?'plain':'snap')}>Color by SNAP</button>
+        {bySnap&&<div className="plan-key">{boards(inputs).map(([name,members])=>{const ids=members.map(a=>a.packet_idx);
+          return onShow?<button type="button" key={name} className={`snap-${name}`} aria-pressed={same(ids)} title={`Show the ${ids.length} inputs of SNAP ${name}`} onClick={()=>show(ids)}><i/>{name}</button>:<span key={name} className={`snap-${name}`}><i/>{name}</span>;})}</div>}</div>}
     </div>
   </div>;
 }

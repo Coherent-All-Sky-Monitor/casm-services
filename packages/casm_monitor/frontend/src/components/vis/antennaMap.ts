@@ -1,5 +1,4 @@
-/** The array map: where each antenna is drawn, what a click on it shows, and
- * which antennas are away from the usual signal level. */
+/** The array map: where each antenna is drawn and what a click on it shows. */
 import type {PolChoice} from './provisionalInputs';
 import {byStation,location,rowName} from './stations';
 
@@ -56,21 +55,8 @@ export function antennaMap<T extends Input>(inputs:readonly T[]):AntennaMap<T>|n
 }
 
 /** Levels of `/api/science/array/levels`: dB from the median antenna input, null without power. */
-export type SignalLevels={t:number;limit_db:number;levels:Record<string,number|null>};
-export type SignalState='ok'|'check'|'unknown';
-const levelOf=(a:Input,s:SignalLevels|null|undefined)=>s?.levels[String(a.packet_idx)];
-export function signalState(inputs:readonly Input[],s:SignalLevels|null|undefined):SignalState{
-  const levels=inputs.map(a=>levelOf(a,s));
-  if(!s||levels.some(v=>v===undefined))return 'unknown';
-  return levels.some(v=>v===null||Math.abs(v!)>s.limit_db)?'check':'ok';
-}
+export type SignalLevels={t:number;levels:Record<string,number|null>};
 export const levelText=(v:number|null|undefined)=>v===undefined?'–':v===null?'None':`${v<0?'−':'+'}${Math.abs(v).toFixed(1)} dB`;
-/** One line per antenna to check, such as `C00E1 pol 2, 8 dB above the median`. */
-export function signalChecks<T extends Input>(antennas:readonly MapAntenna<T>[],s:SignalLevels|null|undefined){
-  return !s?[]:antennas.filter(a=>signalState(a.inputs,s)==='check').map(a=>({name:a.name,text:a.inputs.filter(i=>signalState([i],s)==='check').map(i=>{
-    const v=levelOf(i,s);
-    return `${a.name}${polNumber(i)?` pol ${polNumber(i)}`:''}, ${v===null?'no signal':`${Math.abs(v!).toFixed(0)} dB ${v!>0?'above':'below'} the median`}`;}).join('; ')}));
-}
 /** `P2` is pol 2. */
 export const polNumber=(a:Input)=>/^P(\d)$/.exec(a.pol??'')?.[1]??'';
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
 const module=name=>import(tsModule(new URL(`../src/components/vis/${name}.ts`,import.meta.url)));
 const {byStation,isPlaced,location,noPositions,rowName,stationRows}=await module('stations');
-const {antennaMap,clickAntenna,levelText,pairOf,pickedAntennas,place,signalChecks,signalState,togglePair}=await module('antennaMap');
+const {antennaMap,clickAntenna,levelText,pairOf,pickedAntennas,place,togglePair}=await module('antennaMap');
 const {movieOrder}=await module('visibilityPlaybackModel');
 
 // Two boards whose ADC pairs reach the elements of the plank in exchanged
@@ -124,14 +124,7 @@ test('on All pairs clicks collect antennas, and the last one taken away shows al
   assert.equal(click(two,'N21E1','C00E1').selected,null);
 });
 
-test('an antenna is marked for its level, for no power, and never on missing levels',()=>{
-  const levels=Object.fromEntries(inputs.map(a=>[a.packet_idx,-1.2])),of=name=>antennas.find(a=>a.name===name).inputs;
-  const s={t:0,limit_db:3,levels:{...levels,111:8.2,14:null,108:-57}};
-  assert.deepEqual(['N21E1','C00E1','N20E1'].map(n=>signalState(of(n),s)),['ok','check','check']);
-  // The input without an antenna is on no list.
-  assert.deepEqual(signalChecks(antennas,s).map(c=>c.text),['N20E1 pol 1, no signal','C00E1 pol 2, 8 dB above the median']);
-  assert.equal(signalState(of('N21E1'),null),'unknown');
-  assert.equal(signalState(of('N21E1'),{...s,levels:{2:0}}),'unknown');
+test('the card gives a level in dB, and tells no power from no reading',()=>{
   assert.deepEqual([levelText(-.8),levelText(8.24),levelText(null),levelText(undefined)],['−0.8 dB','+8.2 dB','None','–']);
 });
 

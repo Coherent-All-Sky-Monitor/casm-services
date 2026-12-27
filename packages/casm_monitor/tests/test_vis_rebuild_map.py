@@ -866,7 +866,7 @@ def test_signal_level_is_against_the_median_antenna_in_each_channel(collector_ct
     ctx.shards.write(vis_collector.STREAM_FULL, vis, t0=REINDEXED + 3600, t1=REINDEXED + 3600,
                      meta={'obs': 'o', 'inputs': ids, 't': [REINDEXED + 3600], 'index_epoch': REINDEXED})
     reply = science_array.signal_levels(settings, ctx.store)
-    assert (reply['t'], reply['limit_db'], len(reply['levels'])) == (REINDEXED + 3600, 3.0, n)
+    assert (reply['t'], len(reply['levels'])) == (REINDEXED + 3600, n)
     levels = reply['levels']
     assert (levels['5'], levels['6'], levels['7'], levels[str(UNLISTED)]) == (8.0, 0.0, None, -50.0)
     assert all(v == 0 for p, v in levels.items() if int(p) not in (5, 6, 7, UNLISTED))

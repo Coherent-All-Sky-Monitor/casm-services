@@ -49,7 +49,7 @@ function MappedArray({inputs,others}:{inputs:MapInput[];others:Json[]}) {
   };
   const idle=[...new Set(others.map(readOnlyLabel))].map(label=>`SNAP ${others.filter(b=>readOnlyLabel(b)===label).map(b=>b.slot??'?').join(', ')}: ${label}`);
   return <><div className="overview-panel-heading"><h3>Array</h3><span className="overview-now">{antennas.length} antennas · {inputs.filter(isPlaced).length} inputs</span></div>
-    <ArrayMap inputs={inputs} zone={LOCAL} picked={picked} onPick={name=>setPicked(p=>togglePair(p,name))} hint={picked.length?'Click another antenna for the baseline.':'Click an antenna, or two for their baseline.'}/>
+    <ArrayMap inputs={inputs} picked={picked} onPick={name=>setPicked(p=>togglePair(p,name))} hint={picked.length?'Click another antenna for the baseline.':'Click an antenna, or two for their baseline.'}/>
     {idle.length>0&&<p className="overview-caption">{idle.join(' · ')}</p>}
     <div className="overview-panel-footer"><Link to="/vis" onClick={open}>{picked.length?`Plots of ${picked.join(' × ')} →`:'Inspect inputs →'}</Link><Link to="/snaps">SNAPs →</Link></div>
   </>;

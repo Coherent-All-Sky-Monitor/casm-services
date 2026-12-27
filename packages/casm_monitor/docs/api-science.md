@@ -166,14 +166,14 @@ would load strip by strip; the route also serves the `MATRIX_WATERFALLS='tiles'`
 revert.
 
 `GET /api/science/array/levels` gives the signal level of every correlated
-input in the newest saved integration: `t`, `limit_db` and `levels`, a map from
+input in the newest saved integration: `t` and `levels`, a map from
 `packet_idx` to dB. The level is the median over the band of the input's
 autocorrelation against the median antenna input in the same channel, so the
 bandpass and narrow interference drop out. Inputs without an antenna have a
 level but do not count for the median. `null` means no power in half of the
-channels or more. The map marks an antenna when an input is further than
-`limit_db` (3 dB) from the median or has no power, and shows the levels as
-unknown when they are older than 15 minutes.
+channels or more. The page asks for it only while the card of one antenna is
+open, and shows a dash when it is older than 15 minutes. The marks on the map
+have one colour whatever the level.
 
 `GET /api/science/array/pairs` accepts `pairs=8:9,31:8` (ordered packet pairs),
 `t0`/`t1` pinned to the overview's actual integration endpoints, `quantity`

@@ -12,8 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
   signal level and position stand in a card beside it for the antenna pointed at. A click shows one
   antenna, a second click the pair with its baseline; a row name shows its SNAP.
-- The map marks antennas whose signal is more than 3 dB from the median antenna input, or that
-  have none (`GET /api/science/array/levels`). A switch colours it by SNAP instead.
+- The card of an antenna gives its signal in dB against the median antenna input
+  (`GET /api/science/array/levels`). A button colours the map by SNAP.
 - Visibilities waterfalls draw first from every 4th integration, at every frequency channel, and
   the other integrations fill in. The picture a click would show next (cross-correlations, phase)
   downloads ahead of the click. At 1 MB/s and 0.3 s round trip |V| of the crosses draws 0.8 s after
