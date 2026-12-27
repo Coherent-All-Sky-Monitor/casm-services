@@ -7,6 +7,7 @@ import './snap-health.css';
 import './overview.css';
 import './array-vis.css';
 import './array-vis-compact.css';
+import './array-map.css';
 import './spectrum-clocks.css';
 import './power-scale.css';
 import './snap-playback.css';

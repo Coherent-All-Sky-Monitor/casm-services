@@ -20,7 +20,8 @@ export async function referenceBaseline(catalog:Json,t0:string,t1:string,datedCa
   const inputs:Json[]=dated.inputs??[],inspected=new Set(dated.inspection_inputs??[]),ref=dated.reference_pair;
   const has=(p:number)=>inputs.some(a=>a.packet_idx===p);
   const found=dated.baselines?.find((b:Json)=>inspected.has(b.i)&&inspected.has(b.j))
-    ??(Array.isArray(ref)&&ref.length===2&&has(ref[0])&&has(ref[1])?{i:ref[0],j:ref[1]}:undefined);
+    ??(Array.isArray(ref)&&ref.length===2&&has(ref[0])&&has(ref[1])
+      ?{...dated.baselines?.find((b:Json)=>ref.includes(b.i)&&ref.includes(b.j)),i:ref[0],j:ref[1]}:undefined);
   if(!found)throw new Error(epoch?.provisional?'No reference baseline: antenna positions are not assigned on this map. Autocorrelations are on Visibilities.':'No reference pair available in this layout.');
   const stations=[found.i,found.j].map(p=>inputs.find(a=>a.packet_idx===p)?.station??`input ${p}`);
   const oldest=(catalog.availability??[]).find((a:Json)=>a.stream==='vis_full')?.t0;

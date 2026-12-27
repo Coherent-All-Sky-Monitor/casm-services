@@ -727,3 +727,152 @@ def test_render_figures_skip_vis_and_keep_snap_labels(monkeypatch, tmp_path, rep
         assert 'F · N36E1 P1 · ADC 0  (S6 A0, pkt 72)' in titles
     finally:
         store.close()
+
+
+UNLISTED = 83  # F ADC 11: correlated, but on no antenna
+
+
+def write_array_layout(path, exchanged=True):
+    """An array layout of the boards of the map. Element k of a plank is not on
+    the k-th ADC pair: the sky puts neighbouring pairs the other way round."""
+    names = 'antenna x y z snap adc packet_idx pol functional row col snap_ip slot'.split()
+    with maps.inputs.open(newline='') as fh:
+        inputs = [r for r in csv.DictReader(fh) if r['functional'] == '1' and r['plank']]
+    with path.open('w', newline='') as fh:
+        writer = csv.DictWriter(fh, names, lineterminator='\n')
+        writer.writeheader()
+        for r in inputs:
+            packet, adc = int(r['packet_idx']), int(r['adc'])
+            if packet == UNLISTED:
+                continue
+            element = (adc // 2 ^ 1 if exchanged else adc // 2) + 1
+            south = 36 - int(r['plank'][1:])
+            # Within a row, north differs by centimetres.
+            writer.writerow(dict(antenna=packet // 2 + 1, x=.4 * (element - 1), y=-.5 * south + .01 * (element % 3), z=0, snap=r['snap'],
+                                 adc=adc, packet_idx=packet, pol=adc % 2, functional=1, row=r['plank'], col=f'E{element}',
+                                 snap_ip=r['snap_ip'], slot=r['slot']))
+    return path
+
+
+@pytest.fixture
+def measured(dated, repo_settings, tmp_path):
+    """The provisional map with an array layout made after the rebuild."""
+    path = write_array_layout(tmp_path / 'casm_antenna_layout_2026-12-22.csv')
+    settings = dataclasses.replace(repo_settings, snap_layout_csv=path)
+    rowmap.configure_array(settings)
+    return SimpleNamespace(path=path, settings=settings)
+
+
+def test_every_input_has_the_station_pol_and_position_of_the_array_layout(measured):
+    listed = {int(r['packet_idx']): r for r in rowmap.read_layout(measured.path)}
+    inputs, _ = science.geometry(maps.inputs)
+    assert len(inputs) == 72 and len(listed) == 71
+    for a in inputs:
+        if a['packet_idx'] == UNLISTED:
+            assert a['position_enu_m'] is None and a['element'] is None and a['pol'] is None and a['station'] == 'F ADC 11'
+            continue
+        r = listed[a['packet_idx']]
+        pol = ('P1', 'P2')[int(r['pol'])]
+        assert a['station'] == f"{r['row']}{r['col']} {pol} · {r['slot']} ADC {r['adc']}"
+        assert (a['element'], a['pol']) == (r['row'] + r['col'], pol)
+        assert tuple(a['position_enu_m']) == tuple(float(r[axis]) for axis in 'xyz')
+    # The map's own ADC-order names would put the first pair on E1.
+    assert next(a for a in inputs if a['packet_idx'] == 0)['element'] == 'N31E2'
+
+
+def test_the_collector_and_the_spectra_page_use_the_same_stations(measured, monkeypatch):
+    from casm_monitor.web import snaps
+    pages = {a['packet_idx']: a['station'] for a in science.geometry(maps.inputs)[0]}
+    # The collector process reads the settings and configures no array.
+    monkeypatch.setattr(rowmap, 'ARRAY', {'layout': None, 'dated': None})
+    assert {a['packet_idx']: a['station'] for a in vis_collector.input_table(maps.inputs, measured.settings)} == pages
+    rows = {int(r['packet_idx']): r for r in rowmap.read_inputs(maps.inputs, measured.settings)}
+    assert rows[0]['input_label'] == 'N31E2 P1' and rows[0]['map_source'] == measured.path.name
+    assert snaps.input_wiring(True, None, placed=True) is None
+    assert snaps.input_wiring(True, None) == 'Antenna position not assigned'
+
+
+def test_an_array_layout_from_before_the_rebuild_names_no_input(dated, repo_settings, tmp_path):
+    path = write_array_layout(tmp_path / 'casm_antenna_layout_2026-12-17.csv')
+    undated = write_array_layout(tmp_path / 'layout.csv')
+    for old in (path, undated):
+        rowmap.configure_array(dataclasses.replace(repo_settings, snap_layout_csv=old))
+        assert rowmap.station_layout() is None
+        inputs, _ = science.geometry(maps.inputs)
+        assert all(a['position_enu_m'] is None for a in inputs) and inputs[0]['element'] == 'N31E1'
+
+
+def test_a_corrected_array_layout_takes_effect_without_a_restart(measured, tmp_path):
+    from casm_monitor.web.vis import input_positions
+    current = tmp_path / 'current'
+    current.symlink_to(measured.path)
+    rowmap.configure_array(dataclasses.replace(measured.settings, snap_layout_csv=current))
+    version, before = rowmap.layout_version(maps.inputs), input_positions(maps.inputs)
+    assert before[0][0] == .4
+    current.unlink()
+    current.symlink_to(write_array_layout(tmp_path / 'casm_antenna_layout_2026-12-23.csv', exchanged=False))
+    assert rowmap.layout_version(maps.inputs) != version
+    assert input_positions(maps.inputs)[0][0] == 0
+    assert next(a for a in science.geometry(maps.inputs)[0] if a['packet_idx'] == 0)['element'] == 'N31E1'
+
+
+def test_station_order_is_by_row_and_element_with_unplaced_inputs_last(measured):
+    order = [a['packet_idx'] for a in science.station_order(science.geometry(maps.inputs)[0])]
+    # Rows differ by half a metre, the antennas of one row by centimetres.
+    assert order[:11] == [74, 75, 72, 73, 78, 79, 76, 77, 82, 80, 81]  # F, the northern row
+    assert order[-13:] == [2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, UNLISTED]
+
+
+def test_baselines_join_inputs_of_one_polarization_at_their_true_distance(measured):
+    inputs, baselines = science.geometry(maps.inputs)
+    pol = {a['packet_idx']: a['pol'] for a in inputs}
+    assert len(baselines) == 36 * 35 // 2 + 35 * 34 // 2
+    assert all(pol[b['i']] == pol[b['j']] for b in baselines)
+    pair = next(b for b in baselines if (b['i'], b['j']) == (2, 8))  # E1 and E6 of the first row
+    assert pair['ew_m'] == pytest.approx(2) and pair['orientation'] == 'EW' and pair['same_plank']
+
+
+def test_fringe_stopping_needs_a_position_only_for_the_inputs_used(measured):
+    positions = {a['packet_idx']: a['position_enu_m'] for a in science.geometry(maps.inputs)[0]}
+    science.require_positions(positions, [0, 1, 82])
+    with pytest.raises(HTTPException) as refused:
+        science.require_positions(positions, [0, UNLISTED])
+    assert refused.value.status_code == 409 and 'input(s) 83' in refused.value.detail
+    layout = science.select_layout(REINDEXED + 3600, REINDEXED + 7200)
+    assert 'positions_note' not in science.rebuilt_fields(measured.settings, layout)
+    note = science.rebuilt_fields(measured.settings, layout, 'sun')['positions_note']
+    assert note == 'Fringe-stopping leaves out the inputs without an antenna: F ADC 11.'
+
+
+def test_signal_level_is_against_the_median_antenna_in_each_channel(collector_ctx, measured, monkeypatch):
+    from casm_monitor.web import science_array
+
+    ctx = collector_ctx
+    settings = dataclasses.replace(measured.settings, store_root=ctx.settings.store_root)
+    ids = [a['packet_idx'] for a in science.geometry(maps.inputs)[0]]
+    n, first, second = len(ids), np.triu_indices(len(ids))[0], np.triu_indices(len(ids))[1]
+    bandpass = np.array([1, 10, 100, 1000, 1000, 100, 10, 1.])
+    power = np.tile(bandpass, (n, 1))
+    power[ids.index(5)] *= 10 ** .8
+    power[ids.index(6), 3] = 1e9  # one channel of interference
+    power[ids.index(7)] = 0
+    power[ids.index(UNLISTED)] *= 1e-5  # no antenna: far below, and not in the median
+    vis = np.ones((len(first), 8), np.complex64)
+    vis[first == second] = power
+    monkeypatch.setattr(science_array, '_LEVELS', {})
+    with pytest.raises(HTTPException) as empty:
+        science_array.signal_levels(settings, ctx.store)
+    assert empty.value.status_code == 404
+    ctx.shards.write(vis_collector.STREAM_FULL, vis, t0=REINDEXED + 3600, t1=REINDEXED + 3600,
+                     meta={'obs': 'o', 'inputs': ids, 't': [REINDEXED + 3600], 'index_epoch': REINDEXED})
+    reply = science_array.signal_levels(settings, ctx.store)
+    assert (reply['t'], reply['limit_db'], len(reply['levels'])) == (REINDEXED + 3600, 3.0, n)
+    levels = reply['levels']
+    assert (levels['5'], levels['6'], levels['7'], levels[str(UNLISTED)]) == (8.0, 0.0, None, -50.0)
+    assert all(v == 0 for p, v in levels.items() if int(p) not in (5, 6, 7, UNLISTED))
+    assert science_array.signal_levels(settings, ctx.store) is reply  # held until the next integration
+
+
+def test_signal_level_without_a_placed_input_is_unknown():
+    from casm_monitor.web.science_array import level_offsets
+    assert level_offsets(np.ones((2, 4)), np.array([False, False])) == [None, None]

@@ -29,7 +29,14 @@ choice is kept while switching tabs, not across reloads.
 including sparse rows side by side. Each row's six-position key distinguishes
 selected antennas, hidden antennas (`off`), and slots without a wired antenna
 (`×`). Empty slots consume no full-size plot area. **Station grid** restores
-aligned E columns; the map always retains physical station positions. Layout
+aligned E columns, with the two polarizations of a station under each other; the
+map always retains physical station positions. On a provisional layout with
+positions the page draws one mark per antenna to scale
+(`frontend/src/components/vis/ArrayMap.tsx`, its rules in `antennaMap.ts`). A
+row further than three row spacings from its neighbour stands close to it and
+names its true distance. A click changes the controls of the page: it shows one
+antenna, with one shown already the pair of the two in a polarization both
+have, and on All pairs it adds an antenna. Layout
 compression never removes a temporal gap in the data. Phones stack the compact
 plots vertically. White figure surfaces apply to spectra, dynamic spectra,
 the matrix, enlarged panels and detailed Matplotlib exports.
@@ -157,6 +164,16 @@ matrix whose strips would exceed the tab's bound (18 or more antennas at 24 h)
 is drawn from the route below, with a line above it naming the choices that
 would load strip by strip; the route also serves the `MATRIX_WATERFALLS='tiles'`
 revert.
+
+`GET /api/science/array/levels` gives the signal level of every correlated
+input in the newest saved integration: `t`, `limit_db` and `levels`, a map from
+`packet_idx` to dB. The level is the median over the band of the input's
+autocorrelation against the median antenna input in the same channel, so the
+bandpass and narrow interference drop out. Inputs without an antenna have a
+level but do not count for the median. `null` means no power in half of the
+channels or more. The map marks an antenna when an input is further than
+`limit_db` (3 dB) from the median or has no power, and shows the levels as
+unknown when they are older than 15 minutes.
 
 `GET /api/science/array/pairs` accepts `pairs=8:9,31:8` (ordered packet pairs),
 `t0`/`t1` pinned to the overview's actual integration endpoints, `quantity`

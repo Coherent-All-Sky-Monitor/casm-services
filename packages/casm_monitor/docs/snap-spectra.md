@@ -27,7 +27,9 @@ and [input membership](api-vis.md#provisional-layout-snapprovisional_map).
 
 Generate the provisional input CSV from a configured board CSV and the
 `snap_named_inputs` table in the site configuration. Run from
-`packages/casm_monitor`. The output keeps antenna coordinates unknown.
+`packages/casm_monitor`. The output keeps antenna coordinates unknown. Its
+element names are placeholders in ADC order: the pages take station, pol and
+position from `snap.layout_csv` once that is dated on or after the rebuild.
 
 ```bash
 python scripts/make_provisional_layout.py /path/to/boards.csv /path/to/inputs.csv

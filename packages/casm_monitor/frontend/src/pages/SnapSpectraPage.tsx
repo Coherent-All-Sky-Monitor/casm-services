@@ -17,10 +17,12 @@ import {CasmLoadingFact} from '../components/CasmLoadingFact';
 import {InlinePlot} from '../components/PlotRange';
 import {LIVE_SPECTRA_URL, liveRefresh} from '../lib/snapLiveSpectra';
 import {boardSpectrum} from '../lib/spectrumCodes';
+import {location as stationAt,rowName} from '../components/vis/stations';
 import {boardHeading, inputSubtitle, inputTitle, notReadLine, provisionalLine} from '../lib/snapLabels';
 
 type Input = {key:string;ip:string;snap:number;slot:string|null;adc:number;station:string|null;antenna:number|null;functional:boolean;show_by_default?:boolean;packet_idx:number|null;board:Json;beamforming:boolean|null;label?:string|null;wiring?:string|null};
-const location=(i:Input)=>{const m=/N(\d+)E(\d+)/.exec(i.station??'');return {row:m?Number(m[1]):-1,col:m?Number(m[2]):-1};};
+/** Inputs without a station name (an outrigger, an unwired ADC) come after every row. */
+const location=(i:Input)=>/[NSC]\d+E\d+/.test(i.station??'')?stationAt(i):{row:-Infinity,col:-1};
 const useSelection=<T,>(key:string,initial:T)=>useTabState('snaps.'+key,initial);
 
 function Expanded(props:{input:Input;frame:Json;reference:Json|null;days:number;range:[number,number];powerReference:number;onClose:()=>void;onPick:(id:number,ts:number)=>void;historical:boolean;powerScale:PowerScale;onPowerScale:(scale:PowerScale)=>void}) {
@@ -84,7 +86,7 @@ export default function SnapSpectraPage() {
   const wired=inputs.filter(i=>i.functional&&i.station);
   const isVisible=(i:Input)=>overrides[i.key]??(!!provisional||allAdcs||i.show_by_default===true||(scope==='wired'?i.functional:membershipKnown?i.beamforming===true:previousMembers.current.has(i.key)));
   const visible=inputs.filter(isVisible);
-  const rows=[...new Set(wired.map(i=>location(i).row).filter(row=>row>=0))].sort((a,b)=>b-a);
+  const rows=[...new Set(wired.map(i=>location(i).row).filter(Number.isFinite))].sort((a,b)=>b-a);
   const sharedRange=useMemo(()=>{
     const values:(number|null)[]=[];
     for(const input of visible){values.push(...(boardSpectrum(frame,input.board,input.adc)??[]));values.push(...(boardSpectrum(frame,referenceFor(input.ip),input.adc)??[]));}
@@ -170,7 +172,7 @@ export default function SnapSpectraPage() {
     <p className="muted">{visible.length} panels · click a plot to enlarge and see its power trend.</p>
     </div>
     {provisional?<details className="snap-layout-key" open><summary>Boards <span>· {(frame?.boards??[]).filter((b:Json)=>b.role==='antenna').length} read · {(frame?.not_read??[]).length} not read</span></summary><ul className="snap-board-list">{(frame?.boards??[]).filter((b:Json)=>b.role==='antenna').map((b:Json)=><li key={b.ip}>{boardHeading(b).title} · {b.ip} · {boardHeading(b).detail}</li>)}</ul><p>Not read</p><ul className="snap-board-list snap-not-read">{(frame?.not_read??[]).map((b:Json)=><li key={b.ip}>{notReadLine(b)}</li>)}</ul></details>:
-    <details className="snap-layout-key" open><summary>Array layout <span>· {wired.length} wired · {membershipKnown?beamformingKeys.size:'?'} beamforming</span></summary><div className="snap-station-map"><div className="snap-map-columns"><strong>N ↑</strong>{[1,2,3,4,5,6].map(col=><span key={col}>E{col}</span>)}</div>{rows.map(row=><div key={row}><strong>N{String(row).padStart(2,'0')}</strong>{[1,2,3,4,5,6].map(col=>{const i=wired.find(a=>location(a).row===row&&location(a).col===col);return <button key={col} disabled={!i} aria-label={i?`${i.station} · Ant ${i.antenna}`:`N${row}E${col} · no antenna`} aria-pressed={!!i&&isVisible(i)} className={i?`${isVisible(i)?'shown':'panel-hidden'}${i.beamforming?' in-beamforming':''}`:''} onClick={()=>i&&toggle(i.key)} title={i?`${i.station} · Ant ${i.antenna} · SNAP ${i.snap} SLOT ${i.slot} ADC ${i.adc} · ${i.ip} · ${i.beamforming===null?'Beamforming unknown':i.beamforming?'In deployed CB weights':'Wired, outside deployed CB weights'}`:'No wired antenna'}>{i?i.antenna:'×'}</button>;})}</div>)}</div><p className="snap-map-legend"><span>Green: beamforming</span> · blue: other wired · faded: hidden · × empty</p></details>}
+    <details className="snap-layout-key" open><summary>Array layout <span>· {wired.length} wired · {membershipKnown?beamformingKeys.size:'?'} beamforming</span></summary><div className="snap-station-map"><div className="snap-map-columns"><strong>N ↑</strong>{[1,2,3,4,5,6].map(col=><span key={col}>E{col}</span>)}</div>{rows.map(row=><div key={row}><strong>{rowName(row)}</strong>{[1,2,3,4,5,6].map(col=>{const i=wired.find(a=>location(a).row===row&&location(a).col===col);return <button key={col} disabled={!i} aria-label={i?`${i.station} · Ant ${i.antenna}`:`${rowName(row)}E${col} · no antenna`} aria-pressed={!!i&&isVisible(i)} className={i?`${isVisible(i)?'shown':'panel-hidden'}${i.beamforming?' in-beamforming':''}`:''} onClick={()=>i&&toggle(i.key)} title={i?`${i.station} · Ant ${i.antenna} · SNAP ${i.snap} SLOT ${i.slot} ADC ${i.adc} · ${i.ip} · ${i.beamforming===null?'Beamforming unknown':i.beamforming?'In deployed CB weights':'Wired, outside deployed CB weights'}`:'No wired antenna'}>{i?i.antenna:'×'}</button>;})}</div>)}</div><p className="snap-map-legend"><span>Green: beamforming</span> · blue: other wired · faded: hidden · × empty</p></details>}
     </div>
     {!membershipKnown&&!provisional&&<Notice>Checking deployed beamforming membership. {previousMembers.current.size?'Keeping the previous panel selection; green membership marks return after a successful check.':'Select All wired or All 12 ADCs to inspect spectra while membership is unavailable.'} {membership.error}</Notice>}
     {(frame?.boards??[]).filter((b:Json)=>Object.keys(b.latest_errors??{}).length).map((b:Json)=><details className="snap-board-errors" key={b.ip}><summary>SNAP {b.feng_id} · {b.ip} · control-read details · {stamp(b.latest_attempt)}</summary><p>A failed management read does not establish that the board is unprogrammed or has stopped sending data. Firmware and PPS alignment remain unverified when the control interface cannot be read.</p><pre>{JSON.stringify(b.latest_errors,null,2)}</pre><p>Original reader messages are preserved above. Spectra below retain their actual successful-read timestamps; no hardware recovery is attempted.</p></details>)}

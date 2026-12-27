@@ -6,7 +6,7 @@ import {Notice} from '../Workspace';
 import {useCachedResource,useTabState} from '../CachedResource';
 import {HistoryCoverage,selectedPeriod,visibilityPeriods} from '../../lib/historyPeriods';
 import {playbackColumns,playbackNext,playbackStamp,PlaybackTimeZone} from '../snapPlaybackModel';
-import {Antenna,BaselineLabel,LayoutMap,location,QUANTITIES,Quantity,Spectrum,wiringLabel} from './ArrayPlots';
+import {Antenna,BaselineLabel,LayoutMap,QUANTITIES,Quantity,Spectrum,wiringLabel} from './ArrayPlots';
 import {AutoRangeMode,movieOrder,retainedStart,sharedSpectrumRange,VISIBILITY_SPEEDS,visibilityCompactColumns,visibilityDuration} from './visibilityPlaybackModel';
 import {VisibilityDynamic} from './VisibilityDynamic';
 import {historyUrl,useHistoryStrips,type HistoryFrame} from './useHistoryStrips';
@@ -20,7 +20,10 @@ import '../../visibility-playback.css';
 import {HistoryGaps} from '../HistoryGaps';
 import {REFERENCE_LABELS,referenceLabel} from './processingTitles';
 import {baselineDescription} from './baselineGeometry';
+import {isPlaced,noPositions,stationRows} from './stations';
 import {antennaTag,blockLoad,boardBlocks,boards,isProvisional,PAGE_LIMIT,pageOf,rebuiltLines,type BoardBlock} from './provisionalInputs';
+import {ArrayMap,type MapInput} from './ArrayMap';
+import {antennaMap,clickAntenna,pickedAntennas,type MapView} from './antennaMap';
 import {useBlockSight} from './useBlockSight';
 import {BOARD_NEAR_SCREENS} from './stripSettings';
 
@@ -108,12 +111,14 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   const autoPower=mode==='auto'&&options.quantity==='amp';
   const spectrum=options.view==='spectrum',mean=spectrum&&options.statistic==='mean',windowed=!spectrum||mean;
   const drawing=useMemo(()=>drawingOf(options),[mode,options.quantity,options.powerScale,options.log,spectrum,mean]);
+  // Fringe-stopping needs a position: inputs without one are left out of it.
+  const selected=useMemo(()=>options.reference==='raw'?options.selected:options.selected.filter(id=>inputs.some(a=>a.packet_idx===id&&isPlaced(a))),[options.reference,options.selected,inputs]);
   // Above PAGE_LIMIT inputs (one table's limit): Spectrum and Dynamic spectrum
   // read one table per board as it scrolls into view; All pairs shows one board.
   const [matrixBoard,setMatrixBoard]=useState<string|null>(null);
-  const groups=useMemo(()=>options.view!=='matrix'&&options.selected.length>PAGE_LIMIT?boardBlocks(options.selected,inputs):null,[options.view,options.selected,inputs]);
-  const matrixPage=options.view==='matrix'?pageOf(options.selected,inputs,matrixBoard):null;
-  const shownIds=matrixPage?.paged?matrixPage.shown:options.selected;
+  const groups=useMemo(()=>options.view!=='matrix'&&selected.length>PAGE_LIMIT?boardBlocks(selected,inputs):null,[options.view,selected,inputs]);
+  const matrixPage=options.view==='matrix'?pageOf(selected,inputs,matrixBoard):null;
+  const shownIds=matrixPage?.paged?matrixPage.shown:selected;
   const urlOf=(ids:number[])=>tableUrl(options,ids,days);
   const own=useHistoryStrips({url:groups?'':urlOf(shownIds),view:drawing.view,log:drawing.log,at:cursor??undefined,speed,attempt});
   // Board movies (all-boards History): the first board with a table gives the timeline.
@@ -171,9 +176,13 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
       if(next===null)setPlaying(false);else setCursor(m.times[next]);
     },Math.max(0,deadline.current-performance.now()));return()=>window.clearTimeout(timer);
   },[playing,waiting,m,index,next,speed]);
-  const antennas=m?.inputs??inputs,provisional=isProvisional(antennas);
+  const antennas=m?.inputs??inputs,provisional=isProvisional(antennas),unplaced=noPositions(antennas);
+  // The map to scale holds every input of the page, also those the movie leaves out.
+  const marks=useMemo(()=>isProvisional(inputs)?antennaMap(inputs)?.antennas??null:null,[inputs]);
+  const everyInput=inputs.map(a=>a.packet_idx);
+  const mapView:MapView={mode:options.mode,view:options.view,selected:everyInput.every(p=>options.selected.includes(p))?null:options.selected,referenceInput:options.referenceInput,pol:'both'};
   // Without antenna positions, and with one block per board, only SNAP order applies.
-  const arrangement=provisional||groups?'snap':options.arrangement,ordered=movieOrder(antennas,shownIds,arrangement);
+  const arrangement=unplaced||groups?'snap':options.arrangement,ordered=movieOrder(antennas,shownIds,arrangement);
   const ref=antennas.find(a=>a.packet_idx===options.referenceInput);
   const compact=arrangement==='compact';
   const columns=compact?visibilityCompactColumns(ordered.length,size.width):playbackColumns(ordered.length||1,size.width,size.height),rows=Math.ceil(ordered.length/columns);
@@ -216,7 +225,9 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
   };
   const boardCard=(id:number,f:HistoryFrame,block:string)=>{const a=f.m.inputs.find(x=>x.packet_idx===id)??antennas.find(x=>x.packet_idx===id);return a?card(a,f,block):null;};
   const matrix=(f:HistoryFrame)=> <div className="vis-movie-matrix"><table><thead><tr><th>V(row, column)</th>{ordered.map(a=><th key={a.packet_idx} scope="col">{a.station}</th>)}</tr></thead><tbody>{ordered.map((a,i)=><tr key={a.packet_idx}><th scope="row">{a.station}</th>{ordered.map((b,j)=>{const p=j>=i?pairFor(f.m,a,b):null;return <td key={b.packet_idx}>{p&&<button aria-label={`Enlarge playback ${a.station} × ${b.station}`} title={baselineDescription(a,b)} onClick={()=>open(p)}>{plot(p,f,true)}{i===j&&<small>auto</small>}</button>}</td>;})}</tr>)}</tbody></table></div>;
-  const physical=(f:HistoryFrame)=> <div className="vis-movie-stations">{[...new Set(antennas.map(a=>location(a).row))].sort((a,b)=>b-a).map(row=><section key={row}><h4>N{String(row).padStart(2,'0')}</h4><div>{[1,2,3,4,5,6].map(col=>{const a=antennas.find(a=>location(a).row===row&&location(a).col===col);return a&&shownIds.includes(a.packet_idx)?card(a,f):<div className="vis-movie-empty-station" key={col}>E{col}<span>{a?'Hidden':'× No antenna'}</span></div>;})}</div></section>)}</div>;
+  const stations=stationRows(antennas);
+  const physical=(f:HistoryFrame)=> <div className="vis-movie-stations">{stations.rows.map(({name,cells})=><section key={name}><h4>{name}</h4><div>{cells.map((members,i)=>{const drawn=members.filter(a=>shownIds.includes(a.packet_idx));return drawn.length?<div className="vis-movie-station" key={i}>{drawn.map(a=>card(a,f))}</div>:<div className="vis-movie-empty-station" key={i}>E{i+1}<span>{members.length?'Hidden':'× No antenna'}</span></div>;})}</div></section>)}
+    {ordered.some(a=>!isPlaced(a))&&<section><h4>No antenna</h4><div>{ordered.filter(a=>!isPlaced(a)).map(a=>card(a,f))}</div></section>}</div>;
   const reopen=()=>setAttempt(n=>n+1);
   // The zoomed baseline of `zm` at `zi`; `zf` once that movie is buffered there.
   const zoom=(z:Expanded,zm:HistoryMovie,zi:number,zf:HistoryFrame|null)=>{
@@ -235,14 +246,14 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
         {!!error&&<div role="alert">{error}<button onClick={reopen}>Reload saved sequence</button></div>}
       </div>}
       >
-      <div className="vis-movie-expanded"><SpectrumClocks at={zat} lst={zm.lst[zi]}/><p>{z.a.station}{antennaTag(z.a)&&` · ${antennaTag(z.a)}`} <BaselineLabel antenna={z.a} reference={z.b}/> · {wiringLabel(z.a)}{z.a.packet_idx!==z.b.packet_idx&&<><br/>{z.b.station} · ant {z.b.antenna} · {wiringLabel(z.b)}</>} · {referenceLabel(options.reference)}<br/>{resolution}{windowed?` · ${options.windowHours} h ${options.view==='spectrum'?'average':'window'}`:''}</p>{zf?plot(z,zf):<div className="vis-zoom-buffering"><p role="status">{status}</p></div>}</div>
+      <div className="vis-movie-expanded"><SpectrumClocks at={zat} lst={zm.lst[zi]}/><p>{z.a.station}{antennaTag(z.a)&&` · ${antennaTag(z.a)}`} <BaselineLabel antenna={z.a} reference={z.b}/> · {wiringLabel(z.a)}{z.a.packet_idx!==z.b.packet_idx&&<><br/>{z.b.station}{antennaTag(z.b)&&` · ${antennaTag(z.b)}`} · {wiringLabel(z.b)}</>} · {referenceLabel(options.reference)}<br/>{resolution}{windowed?` · ${options.windowHours} h ${options.view==='spectrum'?'average':'window'}`:''}</p>{zf?plot(z,zf):<div className="vis-zoom-buffering"><p role="status">{status}</p></div>}</div>
     </FigureZoom>;
   };
   // Every board block's card grid fills the stage height, at least 170 px per row.
   const boardHeight=(n:number,cols:number)=>Math.max(size.height-34,Math.ceil(n/cols)*178);
   return createPortal(<dialog ref={dialog} className="snap-movie vis-movie" aria-label="Visibility history playback" onCancel={e=>{if(e.target===e.currentTarget){e.preventDefault();onClose();}}}>
     <section className="snap-movie-content">
-      <header className="snap-movie-header"><div><h2>Visibility history</h2><span>{ordered.length} {provisional?'inputs':'antennas'}{groups?` · ${groups.length} boards`:''} · {referenceLabel(options.reference)} · {m?`${((m.channel_width_mhz??Math.abs(m.freq_mhz[1]-m.freq_mhz[0]))*1000).toFixed(2)} kHz · ${m.integration_s.toFixed(2)} s per integration`:'native channels'}</span></div>
+      <header className="snap-movie-header"><div><h2>Visibility history</h2><span>{ordered.length} {provisional?'input':'antenna'}{ordered.length===1?'':'s'}{groups?` · ${groups.length} boards`:''} · {referenceLabel(options.reference)} · {m?`${((m.channel_width_mhz??Math.abs(m.freq_mhz[1]-m.freq_mhz[0]))*1000).toFixed(2)} kHz · ${m.integration_s.toFixed(2)} s per integration`:'native channels'}</span></div>
         <div className="snap-movie-clock">{m&&at!==undefined?<SpectrumClocks at={at} lst={m.lst[index]} dark/>:<strong>{day}</strong>}<small role="status">{status}{m?` · integration ${index-m.first_frame+1} / ${m.times.length-m.first_frame}`:''}</small></div>
         <button onClick={onClose} autoFocus aria-label="Close visibility playback">Close ×</button></header>
       {m&&(rebuiltLines(m).length>0||m.layout_start!==undefined)&&<div className="array-rebuilt-notes" role="note">{rebuiltLines(m).map(line=><p key={line}>{line}</p>)}{m.layout_start!==undefined&&<p>{m.window_note??`History starts at ${playbackStamp(m.layout_start,options.zone)}, the layout change. Earlier saved data are other inputs and are not joined.`}</p>}</div>}
@@ -262,18 +273,22 @@ export function VisibilityPlayback({initial,inputs,onClose}:{initial:MovieOption
         {autoPower&&<PowerScaleControl value={options.powerScale} onChange={powerScale=>change({powerScale})}/>}
         {rangeControl}
         <label>View<select aria-label="Playback view" value={options.view} onChange={e=>change({view:e.target.value,...(e.target.value==='matrix'?{mode:'cross'}:{})})}><option value="spectrum">Spectrum</option><option value="dynamic">Dynamic spectrum</option><option value="matrix">All pairs</option></select></label>
-        <label>Order<select aria-label="Playback arrangement" value={arrangement} disabled={provisional||!!groups} title={provisional?'Station order needs antenna positions':groups?'Every board is drawn as its own block':undefined} onChange={e=>change({arrangement:e.target.value})}><option value="compact">Compact panels</option><option value="snap">SNAP order</option><option value="physical">Station grid</option></select></label>
+        <label>Order<select aria-label="Playback arrangement" value={arrangement} disabled={unplaced||!!groups} title={unplaced?'Station order needs antenna positions':groups?'Every board is drawn as its own block':undefined} onChange={e=>change({arrangement:e.target.value})}><option value="compact">Compact panels</option><option value="snap">SNAP order</option><option value="physical">Station grid</option></select></label>
         {matrixPage?.paged&&<div className="snap-movie-range" role="group" aria-label="Board shown">{matrixPage.boards.map(b=><button key={b} aria-pressed={b===matrixPage.board} onClick={()=>{setPlaying(false);setExpanded(null);setMatrixBoard(b);}}>Board {b}</button>)}</div>}
         {groups&&<div className="snap-movie-range" role="group" aria-label="Jump to board">{groups.map(g=><button key={g.key} onClick={()=>document.getElementById(`history-${g.id}`)?.scrollIntoView({block:'start'})}>Board {g.key}</button>)}</div>}
         <details className="vis-movie-settings"><summary>Plot options & antennas</summary><div>
           <label>Panel window<select aria-label="Playback panel window" value={options.windowHours} onChange={e=>change({windowHours:Number(e.target.value)})}>{[[.5,'30 min'],[2,'2 h'],[6,'6 h'],[24,'24 h']].map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>
-          <label>Processing<select value={options.reference} onChange={e=>change({reference:e.target.value})}>{Object.entries(REFERENCE_LABELS).map(([v,l])=><option value={v} key={v} disabled={provisional&&v!=='raw'}>{l}</option>)}</select></label>
+          <label>Processing<select value={options.reference} onChange={e=>change({reference:e.target.value})}>{Object.entries(REFERENCE_LABELS).map(([v,l])=><option value={v} key={v} disabled={unplaced&&v!=='raw'}>{l}</option>)}</select></label>
           {options.view==='spectrum'&&<><label>Spectrum<select aria-label="Playback spectrum statistic" value={options.statistic} onChange={e=>change({statistic:e.target.value as 'latest'|'mean'})}><option value="latest">One integration</option><option value="mean">Window average</option></select></label>{!autoPower&&options.quantity==='amp'&&<label>Amplitude scale<select value={options.log?'log':'linear'} onChange={e=>change({log:e.target.value==='log'})}><option value="log">Logarithmic</option><option value="linear">Linear</option></select></label>}</>}
           <label>Time labels<select aria-label="Visibility playback time zone" value={options.zone} onChange={e=>change({zone:e.target.value as PlaybackTimeZone})}><option value="America/Los_Angeles">OVRO local</option><option value="UTC">UTC</option></select></label>
-          <p>Fit each antenna follows the displayed auto-power spectrum. Shared across antennas uses one scale for all selected autos over the saved history; Fixed through history keeps a separate history-wide scale for each antenna. Spectra and dynamic spectra retain every native frequency channel. No time interpolation or channel normalization. Auto power uses Re(Vᵢᵢ); non-positive power is blank in dB.{groups?` More than ${PAGE_LIMIT} inputs: each board has its own saved sequence, read as it scrolls into view; boards play together once every board near the view is buffered.`:''}</p>
-          <LayoutMap inputs={antennas} selected={options.selected} reference={options.referenceInput} mode={options.mode} onToggle={id=>{const selected=options.selected.includes(id)?options.selected.filter(i=>i!==id):[...options.selected,id];if(selected.length)change({selected});}}/>
-          {provisional?boards(antennas).map(([slot,members])=><button key={slot} onClick={()=>change({selected:members.map(a=>a.packet_idx)})}>Board {slot}</button>)
+          {marks?<ArrayMap inputs={inputs as MapInput[]} live={false} zone={options.zone} picked={pickedAntennas(marks,mapView)} shown={mapView.selected}
+              hint={options.view==='matrix'?'Click antennas to choose the pairs to show.':'Click an antenna to see it alone, and a second one to see the pair.'}
+              onPick={name=>{const {pol:_,selected,...next}=clickAntenna(marks,mapView,name);change({...next,...(selected===undefined?{}:{selected:selected??everyInput})});}}
+              onShow={ids=>change({selected:ids??everyInput})}/>
+            :<LayoutMap inputs={antennas} selected={options.selected} reference={options.referenceInput} mode={options.mode} onToggle={id=>{const selected=options.selected.includes(id)?options.selected.filter(i=>i!==id):[...options.selected,id];if(selected.length)change({selected});}}/>}
+          {marks?null:provisional?boards(antennas).map(([slot,members])=><button key={slot} onClick={()=>change({selected:members.map(a=>a.packet_idx)})}>Board {slot}</button>)
             :<><button onClick={()=>change({selected:antennas.filter(a=>a.beamforming).map(a=>a.packet_idx)})} disabled={!antennas.some(a=>a.beamforming)}>Beamforming</button><button onClick={()=>change({selected:antennas.map(a=>a.packet_idx)})}>All wired</button></>}
+          <p>Fit each antenna follows the displayed auto-power spectrum. Shared across antennas uses one scale for all selected autos over the saved history; Fixed through history keeps a separate history-wide scale for each antenna. Spectra and dynamic spectra retain every native frequency channel. No time interpolation or channel normalization. Auto power uses Re(Vᵢᵢ); non-positive power is blank in dB.{groups?` More than ${PAGE_LIMIT} inputs: each board has its own saved sequence, read as it scrolls into view; boards play together once every board near the view is buffered.`:''}</p>
         </div></details>
       </div>
       {m&&<HistoryGaps times={m.times} start={Math.max(m.start,retainedStart(m))} end={m.end} cadence={m.integration_s} zone={options.zone}/>}

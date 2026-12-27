@@ -2,6 +2,7 @@ import {useEffect,useState,type ReactNode} from 'react';
 import {api,Json,Notice} from './Workspace';
 import {FigureZoom} from './FigureZoom';
 import {Antenna,DynamicSpectrum,location,wiringLabel,Quantity,QUANTITIES} from './vis/ArrayPlots';
+import {rowName} from './vis/stations';
 import {StationPanels,SnapPanels} from './vis/StationPanels';
 import {CalibrationCurve,CalLine} from './CalibrationCurve';
 import {LOCAL} from './timeZones';
@@ -27,7 +28,7 @@ function Panels({inputs,arrangement,draw}:{inputs:Antenna[];arrangement:string;d
   if(arrangement==='snap')return <SnapPanels {...props}/>;
   if(arrangement==='compact')return <StationPanels {...props}/>;
   const rows=[...new Set(inputs.map(a=>location(a).row))].sort((a,b)=>b-a);
-  return <div className="cal-physical-scroll"><div className="cal-physical-grid"><div className="cal-physical-row"><strong>North ↑</strong>{[1,2,3,4,5,6].map(c=><span key={c}>E{c}</span>)}</div>{rows.map(row=><div className="cal-physical-row" key={row}><strong>N{String(row).padStart(2,'0')}</strong>{[1,2,3,4,5,6].map(col=>{const a=inputs.find(a=>location(a).row===row&&location(a).col===col);return <div key={col}>{a?draw(a):<span className="cal-empty-slot">×<small>No selected antenna</small></span>}</div>;})}</div>)}</div></div>;
+  return <div className="cal-physical-scroll"><div className="cal-physical-grid"><div className="cal-physical-row"><strong>North ↑</strong>{[1,2,3,4,5,6].map(c=><span key={c}>E{c}</span>)}</div>{rows.map(row=><div className="cal-physical-row" key={row}><strong>{rowName(row)}</strong>{[1,2,3,4,5,6].map(col=>{const a=inputs.find(a=>location(a).row===row&&location(a).col===col);return <div key={col}>{a?draw(a):<span className="cal-empty-slot">×<small>No selected antenna</small></span>}</div>;})}</div>)}</div></div>;
 }
 
 export function AmplitudeHelp({scheme}:{scheme:string}){

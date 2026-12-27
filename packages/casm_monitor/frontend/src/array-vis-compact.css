@@ -241,3 +241,8 @@
 .array-board-page .choice-row {margin:0;}
 .board-block {scroll-margin-top:12px;}
 .board-block-status {margin-left:auto;color:var(--muted);font-size:12px;}
+.antenna-plot-row.unplaced .antenna-plot {grid-column:auto;}
+.vis-movie-station {display:grid;gap:8px;align-content:start;}
+/* The map to scale stands on the page's own dark ground. */
+.array-page .array-layout-panel.to-scale {min-height:420px;padding:18px 22px;border:0;border-radius:14px;background:#0d131c;}
+@media(min-width:1101px){.array-overview-controls:has(.to-scale) {grid-template-columns:minmax(420px,1.1fr) minmax(0,1fr);}}

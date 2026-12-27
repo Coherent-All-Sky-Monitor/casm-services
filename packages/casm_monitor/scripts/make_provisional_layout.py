@@ -6,7 +6,9 @@ unknown (``pos_type`` unknown, x/y/z blank) and ``antenna`` is blank;
 need an integer. On a plank board the element and polarization come from the
 rough ADC-order map (ADC 2k is element k+1 P1, ADC 2k+1 is element k+1 P2):
 ``row`` is the plank, ``col`` the element, ``pol`` P1 or P2 and
-``map_source`` says where the names came from. Named inputs of other boards
+``map_source`` says where the names came from. These names are placeholders:
+the pages use the array layout instead once it describes the rebuilt array
+(``rowmap.read_inputs``). Named inputs of other boards
 come from the snap_named_inputs CSV (slot, adc, row, col, pol). ``functional`` is 1 only for a named input (an antenna is
 connected). ``state`` copies the board state: Visibilities and the Kafka row
 map carry every correlated input of an ``up`` board, named or not, so rerun

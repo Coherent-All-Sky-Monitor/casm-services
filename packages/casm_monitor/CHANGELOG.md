@@ -8,6 +8,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
+  up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
+  signal level and position stand in a card beside it for the antenna pointed at. A click shows one
+  antenna, a second click the pair with its baseline; a row name shows its SNAP.
+- The map marks antennas whose signal is more than 3 dB from the median antenna input, or that
+  have none (`GET /api/science/array/levels`). A switch colours it by SNAP instead.
 - Visibilities waterfalls draw first from every 4th integration, at every frequency channel, and
   the other integrations fill in. The picture a click would show next (cross-correlations, phase)
   downloads ahead of the click. At 1 MB/s and 0.3 s round trip |V| of the crosses draws 0.8 s after
@@ -52,6 +58,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With `snap.provisional_map` set, stations, polarizations and positions come from the array
+  layout (`snap.layout_csv`) when that is dated on or after the rebuild. The map named the
+  inputs of a plank in ADC order, which put 72 of them on a neighbouring antenna. Fringe-stopping
+  and baseline lengths work again for every input with a position.
+- The rows C00 and S19 have their place in station order. Before, every station outside the
+  N rows counted as row 0.
 - History, All pairs: a whole 12-input board (78 pairs) is drawn. The server refused more than 66.
 - A busy SSH tunnel no longer makes the page drop its second loopback name: the check waits 15 s
   for the reply instead of 1.5 s.

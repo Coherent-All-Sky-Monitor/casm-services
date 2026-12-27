@@ -16,6 +16,7 @@ import io
 import json
 import secrets
 import threading
+import warnings
 import zlib
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -49,6 +50,9 @@ PAIR_BATCH_SIZE = 16
 # Inputs one array snapshot may hold: every correlated input; SNAPSHOT_CELLS bounds the read.
 MAX_ARRAY_INPUTS = 128
 SNAPSHOT_CELLS = 64_000_000  # complex cells one snapshot reads (512 MB)
+# An input further than this from the median antenna input is marked on the array map.
+LEVEL_LIMIT_DB = 3.0
+_LEVELS: dict[tuple, dict] = {}
 MISSING_RGB = (29, 35, 43)
 # Time rows per colour-index block: bounds float64 temporaries to ~3 MB each.
 COLOUR_BLOCK_ROWS = 128
@@ -666,7 +670,7 @@ def snapshot(settings, reader, *, hours=24., reference_input=8, mode='auto', ref
     of the reply, a quantity name keeps only that one, as fixed steps, and
     ``matrix='none'`` leaves out the matrix; the other fields are those of the
     full reply."""
-    from .science import UNKNOWN_POSITIONS, geometry, select_layout, bounded_rows, load_selection
+    from .science import UNKNOWN_POSITIONS, geometry, select_layout, station_order, bounded_rows, load_selection
     if resolution not in ('full','avg8') or statistic not in ('latest','mean'):
         raise HTTPException(400, 'Choose native or averaged cache and latest or mean spectrum')
     if spectra not in ('all', 'none', *QUANTITIES) or matrix not in ('all', 'none'):
@@ -687,15 +691,14 @@ def snapshot(settings, reader, *, hours=24., reference_input=8, mode='auto', ref
     from .science import rolling_note, rolling_start
     t0 = rolling_start(t1-hours*3600, t1)
     layout = select_layout(t0,t1)
-    inputs,_ = geometry(layout['path'])
-    unplaced = [i for i in inputs if i['position_enu_m'] is None]
-    if unplaced and len(unplaced) < len(inputs):
+    inputs, _ = geometry(layout['path'])
+    known = [i for i in inputs if i['position_enu_m'] is not None]
+    if known and len(known) < len(inputs) and not layout.get('provisional'):
         raise HTTPException(409, 'Wired antenna has no position in the dated layout')
-    if unplaced and reference != 'raw':
+    if not known and reference != 'raw':
         raise HTTPException(409, UNKNOWN_POSITIONS)
-    # Without positions the order is chassis slot, then ADC.
-    inputs.sort(key=lambda a:(-a['position_enu_m'][1],a['position_enu_m'][0]) if a['position_enu_m']
-                else (0, str(a.get('slot') or ''), a.get('adc') or 0, a['packet_idx']))
+    # Fringe-stopping leaves out inputs without an antenna position.
+    inputs = station_order(inputs if reference == 'raw' else known)
     membership = beamforming_membership(settings, reader, inputs)
     inputs = [dict(a, beamforming=a['packet_idx'] in membership['inputs']
                    if membership['status'] == 'complete' else None) for a in inputs]
@@ -791,7 +794,7 @@ def _build_entry(settings, vstore, key, layout, inputs, membership, pairs, rows,
                                      [(rank[i],rank[j]) for i,j in matrix_pairs],mt)
         from .science import ALL_WIRED, rebuilt_fields
         defaults = [i['packet_idx'] for i in inputs if i['beamforming']]
-        extra = rebuilt_fields(settings, layout)
+        extra = rebuilt_fields(settings, layout, reference)
         if extra and not defaults:
             defaults = [i['packet_idx'] for i in inputs]
             extra['selection_note'] = ALL_WIRED
@@ -930,7 +933,7 @@ def pair_snapshot(settings, reader, *, pairs, t0, t1, quantity='amp', reference=
     delay_model.choose fit window whose delay model is removed from the cross
     pairs after fringe-stopping (native only, with a fringe-stop source).
     """
-    from .science import UNKNOWN_POSITIONS, geometry, placed, select_layout, bounded_rows, load_selection
+    from .science import geometry, placed, require_positions, select_layout, bounded_rows, load_selection
     if resolution not in ('full','avg8'):
         raise HTTPException(400, 'Unknown resolution')
     stream = STREAM_FULL if resolution == 'full' else STREAM_AVG8
@@ -956,8 +959,8 @@ def pair_snapshot(settings, reader, *, pairs, t0, t1, quantity='amp', reference=
     wired = set(placed(inputs))
     if any(i not in wired for p in pairs for i in p):
         raise HTTPException(400, 'Each packet must be wired in the selected dated layout')
-    if reference != 'raw' and any(i['position_enu_m'] is None for i in inputs if i['packet_idx'] in wired):
-        raise HTTPException(409, UNKNOWN_POSITIONS)
+    if reference != 'raw':
+        require_positions({i['packet_idx']: i['position_enu_m'] for i in inputs}, {i for p in pairs for i in p})
     stored = [tuple(sorted(p)) for p in pairs]
     vstore = VisStore(settings, reader)
     rows = bounded_rows(vstore, stream, t0, t1, stored, max_cells=64_000_000)
@@ -1041,6 +1044,59 @@ OPENING_VIEW = dict(resolution='full', statistic='latest', mode='auto', referenc
 CROSS_VIEW = dict(OPENING_VIEW, mode='cross', spectra='none')
 
 
+def level_offsets(power, placed):
+    """Signal level of each input (dB) against the median antenna input.
+
+    ``power``: autocorrelation power, inputs by channels. The median over the
+    ``placed`` rows is taken in each channel, so the bandpass drops out, and an
+    input's level is its median difference over the band. None: no power in
+    half of the channels or more.
+    """
+    db = np.full(power.shape, np.nan)
+    good = np.isfinite(power) & (power > 0)
+    db[good] = 10 * np.log10(power[good])
+    if not np.any(placed):
+        return [None] * len(db)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)  # channels and inputs without power
+        off = db - np.nanmedian(db[placed], axis=0)
+        level = np.nanmedian(off, axis=1)
+    enough = np.isfinite(off).sum(axis=1) * 2 > db.shape[1]
+    return [round(float(v), 1) if ok else None for v, ok in zip(level, enough)]
+
+
+def signal_levels(settings, reader):
+    """Level of every correlated input in the newest saved integration."""
+    from .science import geometry, select_layout
+    clause, args = rowmap.epoch_sql(settings)
+    newest = reader.query('SELECT MAX(t1) AS t FROM shards WHERE stream=?' + clause, (STREAM_FULL, *args))
+    if not newest or newest[0]['t'] is None:
+        raise HTTPException(404, f'No {STREAM_FULL} visibility cache available')
+    t = float(newest[0]['t'])
+    layout = select_layout(t, t)
+    inputs, _ = geometry(layout['path'])
+    ids = [i['packet_idx'] for i in inputs]
+    # An input of a provisional layout without a position has no antenna.
+    placed = np.array([i['position_enu_m'] is not None or not i.get('provisional') for i in inputs])
+    key = (str(settings.store_root), layout['id'], t, tuple(ids), tuple(placed))
+
+    def compute():
+        z, stamps, _, _ = VisStore(settings, reader).series(
+            STREAM_FULL, t, t, [(p, p) for p in ids], allow_full_fallback=False)
+        if not len(stamps):
+            raise HTTPException(404, 'No saved visibility data in this interval')
+        reply = dict(t=float(stamps[-1]), limit_db=LEVEL_LIMIT_DB,
+                     levels={str(p): v for p, v in zip(ids, level_offsets(z[-1].real, placed))})
+        with _CACHE_LOCK:
+            _LEVELS.clear()
+            _LEVELS[key] = reply
+        return reply
+
+    with _CACHE_LOCK:
+        held = _LEVELS.get(key)
+    return held if held is not None else single_flight(('levels', key), compute)
+
+
 def register_routes(router,settings,reader):
     def opening_view():
         """The gzipped snapshot the Visibilities page opens with."""
@@ -1056,6 +1112,10 @@ def register_routes(router,settings,reader):
                 raise
 
     router.opening_view, router.prepare_opening_view = opening_view, prepare
+    @router.get('/array/levels')
+    def array_levels():
+        return signal_levels(settings, reader)
+
     @router.get('/array/hover')
     def array_hover(id: str):
         return hover_store.response(id)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Evidence, initialWindow, isoInput, Json, LOCAL, Notice, TimeWindow, TimeZone } from "../components/Workspace";
 import {useCachedResource, useTabState} from '../components/CachedResource';
@@ -10,7 +10,11 @@ import { snapHealthLabel } from "../components/SnapHealth";
 import { readBoards, readOnly, readOnlyLabel } from "../lib/snapLabels";
 import { injectionRecovery } from "../components/injectionRecovery";
 import { location, wiringLabel } from "../components/vis/ArrayPlots";
-import { boards as boardsOf } from "../components/vis/provisionalInputs";
+import { boards as boardsOf, type PolChoice } from "../components/vis/provisionalInputs";
+import { antennaMap, clickAntenna, togglePair, type MapView } from "../components/vis/antennaMap";
+import { VIS_DEFAULTS, visStateKey } from "../components/vis/visSelection";
+import { ArrayMap, type MapInput } from "../components/vis/ArrayMap";
+import { isPlaced, noPositions, rowName } from "../components/vis/stations";
 import { ROLLING_POLL_MS, rollingQuery } from "../lib/rollingSearch";
 // The photo is a site file served by the monitor. The thumbnail is 2x the
 // 220 CSS px box; the dialog and link use the original.
@@ -30,11 +34,34 @@ function Stat({title,value,note,status,label,to}:{title:string;value:string;note
   return <Link className={`overview-stat ${status}`} to={to}><span>{title}</span><strong>{value}</strong><small>{note}</small><b className="overview-status">{label}</b></Link>;
 }
 
-/** Provisional map: correlated inputs by board, then boards read but not
- * correlated (TX off, spectra only); no station grid, no deployed membership
- * (the deployed weights belong to the array before the rebuild). */
+/** The antennas on the ground, and the way to the plots of the ones picked. */
+function MappedArray({inputs,others}:{inputs:MapInput[];others:Json[]}) {
+  const [picked,setPicked]=useState<string[]>([]),antennas=useMemo(()=>antennaMap(inputs)?.antennas??[],[inputs]);
+  const [mode,setMode]=useTabState(visStateKey('mode'),VIS_DEFAULTS.mode),[view,setView]=useTabState(visStateKey('view'),VIS_DEFAULTS.view);
+  const [,setSelected]=useTabState(visStateKey('selected'),VIS_DEFAULTS.selected),[reference,setReference]=useTabState(visStateKey('referenceInput'),VIS_DEFAULTS.referenceInput);
+  const [,setPol]=useTabState<PolChoice>('vis.pol','both');
+  // The same clicks on the Visibilities map, from every antenna shown.
+  const open=()=>{
+    if(!picked.length)return;
+    let v:MapView={mode:'auto',view:mode==='cross'?'spectrum':view,selected:null,referenceInput:reference,pol:'both'};
+    for(const name of picked)v={...v,...clickAntenna(antennas,v,name)};
+    setMode(v.mode);setView(v.view);setSelected(v.selected);setReference(v.referenceInput);setPol(v.pol);
+  };
+  const idle=[...new Set(others.map(readOnlyLabel))].map(label=>`SNAP ${others.filter(b=>readOnlyLabel(b)===label).map(b=>b.slot??'?').join(', ')}: ${label}`);
+  return <><div className="overview-panel-heading"><h3>Array</h3><span className="overview-now">{antennas.length} antennas · {inputs.filter(isPlaced).length} inputs</span></div>
+    <ArrayMap inputs={inputs} zone={LOCAL} picked={picked} onPick={name=>setPicked(p=>togglePair(p,name))} hint={picked.length?'Click another antenna for the baseline.':'Click an antenna, or two for their baseline.'}/>
+    {idle.length>0&&<p className="overview-caption">{idle.join(' · ')}</p>}
+    <div className="overview-panel-footer"><Link to="/vis" onClick={open}>{picked.length?`Plots of ${picked.join(' × ')} →`:'Inspect inputs →'}</Link><Link to="/snaps">SNAPs →</Link></div>
+  </>;
+}
+
+/** Provisional map without positions: the
+ * correlated inputs by board, then boards read but not correlated (TX off,
+ * spectra only); no deployed membership (the deployed weights belong to the
+ * array before the rebuild). */
 function ProvisionalArray({inputs,others}:{inputs:Json[];others:Json[]}) {
-  const groups=boardsOf(inputs as {packet_idx:number;slot?:string|null;adc?:number|null;plank?:string|null}[]);
+  const known=inputs as MapInput[],groups=boardsOf(known),mapped=!noPositions(known);
+  if(mapped)return <MappedArray inputs={known} others={others}/>;
   return <><div className="overview-panel-heading"><h3>Array & calibration</h3><span className="overview-now">Now</span></div>
     <div className="overview-array-counts"><strong>{groups.length}</strong><span>boards</span><b>{inputs.length}</b><span>inputs</span></div>
     <ul className="overview-board-list">{groups.map(([slot,members])=><li key={slot}><strong>Slot {slot}</strong><span>{members[0]?.plank?`${members[0].plank} · `:''}{members.length} input{members.length===1?'':'s'}</span></li>)}
@@ -52,7 +79,7 @@ function ArrayContext({catalog,observation,snaps}:{catalog:Json;observation:Json
   const antenna=inputs.find((a:Json)=>a.packet_idx===focus),cal=catalog.transit_calibrations?.[0];
   return <><div className="overview-panel-heading"><h3>Array & calibration</h3><span className="overview-now">Now</span></div>
     <div className="overview-array-counts"><strong>{known?selected.size:'?'}</strong><span>beamforming</span><b>{inputs.length}</b><span>wired</span></div>
-    <div className="overview-map" aria-label="Current station layout; north up, east right"><div className="overview-map-direction"><span>North ↑</span><span>East →</span></div><div className="overview-map-grid"><span/>{[1,2,3,4,5,6].map(c=><span key={c}>E{c}</span>)}{rows.map(row=><div className="overview-map-row" key={row}><span>N{String(row).padStart(2,'0')}</span>{[1,2,3,4,5,6].map(col=>{const a=inputs.find((i:Json)=>location(i as any).row===row&&location(i as any).col===col);return a?<button key={col} className={selected.has(a.packet_idx)?'beamforming':''} aria-pressed={focus===a.packet_idx} aria-label={`${a.station}, antenna ${a.antenna}${selected.has(a.packet_idx)?', beamforming':''}`} title={`${a.station} · ant ${a.antenna} · ${!known?'Membership unknown':selected.has(a.packet_idx)?'In deployed CB weights':'Other wired input'}`} onClick={()=>setFocus(a.packet_idx)}>{a.antenna}{selected.has(a.packet_idx)&&<small>BF</small>}</button>:<span className="overview-map-empty" key={col} title={`N${row}E${col}: no wired antenna`}>×</span>;})}</div>)}</div></div>
+    <div className="overview-map" aria-label="Current station layout; north up, east right"><div className="overview-map-direction"><span>North ↑</span><span>East →</span></div><div className="overview-map-grid"><span/>{[1,2,3,4,5,6].map(c=><span key={c}>E{c}</span>)}{rows.map(row=><div className="overview-map-row" key={row}><span>{rowName(row)}</span>{[1,2,3,4,5,6].map(col=>{const a=inputs.find((i:Json)=>location(i as any).row===row&&location(i as any).col===col);return a?<button key={col} className={selected.has(a.packet_idx)?'beamforming':''} aria-pressed={focus===a.packet_idx} aria-label={`${a.station}, antenna ${a.antenna}${selected.has(a.packet_idx)?', beamforming':''}`} title={`${a.station} · ant ${a.antenna} · ${!known?'Membership unknown':selected.has(a.packet_idx)?'In deployed CB weights':'Other wired input'}`} onClick={()=>setFocus(a.packet_idx)}>{a.antenna}{selected.has(a.packet_idx)&&<small>BF</small>}</button>:<span className="overview-map-empty" key={col} title={`${rowName(row)}E${col}: no wired antenna`}>×</span>;})}</div>)}</div></div>
     <p className="overview-caption">Green / BF: beamforming · blue: other wired · × empty{!known?' · membership unknown':''}</p>
     <p className="overview-antenna-detail">{antenna?`${antenna.station} · ant ${antenna.antenna} · ${wiringLabel(antenna as any)}`:'Select an antenna for wiring details.'}</p>
     <div className="overview-panel-footer"><Link to="/vis">Inspect antennas →</Link><Link to="/cal">Calibration →</Link></div>

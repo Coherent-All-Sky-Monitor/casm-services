@@ -34,8 +34,9 @@ test('visibility speed choices and duration estimates count saved frames, not lo
   assert.equal(visibilityDuration(1,.5),'2s');assert.equal(visibilityDuration(0,32),'0s');
 });
 
-test('SNAP order follows wiring metadata and compact follows position',()=>{
-  const a=[{packet_idx:18,snap:1,adc:6,position_enu_m:[0,-5,0]},{packet_idx:8,snap:0,adc:8,position_enu_m:[0,0,0]},{packet_idx:2,snap:0,adc:2,position_enu_m:[1,0,0]}];
+test('SNAP order follows wiring metadata and compact follows the stations',()=>{
+  // N21E2 stands a centimetre north of N21E1; the row still runs west to east.
+  const a=[{packet_idx:18,snap:1,adc:6,station:'N20E1',position_enu_m:[0,-5,0]},{packet_idx:8,snap:0,adc:8,station:'N21E1',position_enu_m:[0,0,0]},{packet_idx:2,snap:0,adc:2,station:'N21E2',position_enu_m:[1,.01,0]}];
   assert.deepEqual(movieOrder(a,[2,8,18],'snap').map(a=>a.packet_idx),[2,8,18]);
   assert.deepEqual(movieOrder(a,[2,8,18],'compact').map(a=>a.packet_idx),[8,2,18]);
 });

@@ -155,6 +155,8 @@ SNAP order retains its viewport-fit sizing and sorts by
 the dated layout's SNAP/slot/ADC fields. Station grid preserves empty and hidden
 positions. The expandable antenna map distinguishes current recorded
 beamforming members from other wired inputs; it is not historical membership.
+On a provisional layout with positions it is the map of the live page
+([map](api-science.md)), without the signal levels, which are only for now.
 
 For reference R, cross panels show V(target, R), including R's auto if selected.
 Changing reference pauses, preserves the selected timestamp and options, and

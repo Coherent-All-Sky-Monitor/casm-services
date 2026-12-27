@@ -41,6 +41,7 @@ from .movie_transport import IMMUTABLE, accepts_gzip, etag_matches, movie_respon
 from .visibility_cache import ReadThrough, RowCache, manifest_identity
 
 from .. import vis_ops
+from ..collectors import rowmap
 from ..collectors.vis import DT_S, STREAM_AVG8, STREAM_FULL
 from ..store.shards import ensure_contained
 from . import delay_model as delay_models, night_mean
@@ -404,7 +405,6 @@ class PlaybackStore:
             self.stop_event.wait(2)
 
     def availability(self, stream=STREAM_AVG8):
-        from ..collectors import rowmap
         clause, args = rowmap.epoch_sql(self.settings)
         row = self.reader.query('SELECT MIN(t0) AS start, MAX(t1) AS end FROM shards WHERE stream=?' + clause,
                                 (stream, *args))[0]
@@ -453,8 +453,7 @@ class PlaybackStore:
         from .science import geometry, select_layout
         layout = select_layout(t0, t1)
         try:
-            stat = os.stat(layout['path'])
-            key = (layout['path'], stat.st_mtime_ns, stat.st_size)
+            key = rowmap.layout_version(layout['path'])
         except (OSError, TypeError, KeyError):
             key = None
         with self.meta_lock:
@@ -501,7 +500,6 @@ class PlaybackStore:
             raise HTTPException(400, 'Choose 1–32 distinct wired inputs, 1/2/3/4/7 days, a 0.1–24 h window and increasing MHz bounds')
         if buffer_bytes is not None and (not 1 <= buffer_bytes <= 2*1024**3 or encoding not in ('power', 'complex')):
             raise HTTPException(400, 'Invalid browser buffer budget or encoding')
-        from ..collectors import rowmap
         if end is not None and rowmap.ARRAY.get('index') is not None and end <= rowmap.ARRAY['index']:
             raise HTTPException(409, rowmap.ARRAY['refusal'])  # an explicit end at or before the origin
         if reuse_id and end is not None:
@@ -536,13 +534,14 @@ class PlaybackStore:
         if context > end:
             raise HTTPException(404, 'No saved integrations in the playback period')
         layout, antennas = self.dated_geometry(context, end)
-        antennas.sort(key=lambda a: (-a['position_enu_m'][1], a['position_enu_m'][0]) if a['position_enu_m'] else (math.inf, math.inf))
-        from .science import UNKNOWN_POSITIONS, placed
+        from .science import placed, require_positions, station_order
+        antennas = station_order(antennas)
         wired = set(placed(antennas))
         if not set(inputs) <= wired or mode == 'cross' and reference_input not in wired:
             raise HTTPException(400, 'Selected inputs and reference must be wired in the dated layout')
-        if reference != 'raw' and any(a['position_enu_m'] is None for a in antennas if a['packet_idx'] in wired):
-            raise HTTPException(409, UNKNOWN_POSITIONS)
+        if reference != 'raw':
+            require_positions({a['packet_idx']: a['position_enu_m'] for a in antennas},
+                              {*inputs, *([reference_input] if mode == 'cross' else [])})
         membership = beamforming_membership(self.settings, self.reader, antennas)
         antennas = [dict(a, beamforming=a['packet_idx'] in membership['inputs'] if membership['status']=='complete' else None) for a in antennas]
         selected = [a['packet_idx'] for a in antennas if a['packet_idx'] in inputs]
@@ -615,7 +614,7 @@ class PlaybackStore:
                               requested_start=start, native_available_start=available["start"],
                               retained_start=retained, layout=layout, membership=membership,
                               source_shards=[r['id'] for r in rows], availability=available,
-                              **rebuilt_fields(self.settings, layout),
+                              **rebuilt_fields(self.settings, layout, reference),
                               **({'layout_start': boundary, 'window_note': note} if clipped else {}))
                 public.update(prepared=False, limits=[], lst=[], palettes={})
                 entry = dict(public=public, specs=specs, cost=manifest_cost(public))
@@ -723,21 +722,19 @@ class PlaybackStore:
         return view
 
     def wired_positions(self, t0, t1):
-        """ENU positions of the wired inputs of the dated layout, built once per layout file version."""
-        from .science import select_layout
+        """ENU position, or None, of the wired inputs of the dated layout, built once per layout file version."""
+        from .science import placed, select_layout
         layout = select_layout(t0, t1)
         try:
-            stat = os.stat(layout['path'])
-            key = (layout['path'], stat.st_mtime_ns, stat.st_size)
+            key = rowmap.layout_version(layout['path'])
         except (OSError, TypeError, KeyError):
             key = None
         with self.meta_lock:
             positions = self.wired.get(key) if key else None
         if positions is None:
             _, antennas = self.dated_geometry(t0, t1)
-            # A layout without positions keeps its inputs, position None.
-            positions = ({a['packet_idx']: a['position_enu_m'] for a in antennas if a['position_enu_m'] is not None}
-                         or {a['packet_idx']: None for a in antennas})
+            wired = set(placed(antennas))
+            positions = {a['packet_idx']: a['position_enu_m'] for a in antennas if a['packet_idx'] in wired}
             if key:
                 with self.meta_lock:
                     self.wired[key] = positions

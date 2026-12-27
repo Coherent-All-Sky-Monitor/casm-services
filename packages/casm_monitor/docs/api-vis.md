@@ -107,6 +107,14 @@ labels read its `inputs_csv` (`rowmap.array_layout`) instead of
 and weights keep `layout_csv`. Removing the block returns every consumer to
 `layout_csv`: no code change.
 
+The map says which inputs exist. Its element names follow the ADC order and are
+a guess. When `layout_csv` has a date in its file name on or after
+`snap.rewired.utc`, it is the only source of the station, polarization and
+position of each input (`rowmap.read_inputs`, matched by board IP, ADC and
+`packet_idx`); an input it does not list has no station. A new `layout_csv`
+takes effect without a restart of the web process. With an older or undated
+`layout_csv` the names of the map stay and no input has a position.
+
 - Cached inputs (`rowmap.carried`): on a layout with a `state` column (the
   provisional layout) every input of an `up` board with a correlator input
   (`corr_input`), antenna or not; on a layout without one, `functional = 1`.
@@ -125,12 +133,14 @@ and weights keep `layout_csv`. Removing the block returns every consumer to
   index or the layout is provisional.
 - `/api/science/catalog` adds `reference_pair`: the `snap.provisional_map.reference_pair`
   packet_idx pair (two different non-negative integers) when both inputs are
-  in the layout, else null. The Overview Visibility snapshot draws it when no
-  positioned baseline exists; the caption then shows the two input labels
-  without a length.
+  in the layout, else null. The Overview Visibility snapshot draws it on a
+  provisional layout. `baselines` then lists only this pair, with its length
+  when both inputs have a position; without positions the caption shows the two
+  input labels alone.
 - `inputs[]` rows of a provisional layout add `provisional: true`, `plank`,
-  `pol`, `corr_input`, `map_source` and `label`; `station` is the full label
-  (`"<station> <pol> · <slot> ADC 3"`: the map's element and pol, then slot and ADC) and
+  `element` (`N21E2`, or null), `pol`, `corr_input`, `map_source` and `label`;
+  `station` is the full label
+  (`"<station> <pol> · <slot> ADC 3"`: element and pol, then slot and ADC) and
   `antenna` is the provisional id `9000 + packet_idx`, never an antenna
   number. Inputs the correlator drops are listed with `corr_input: null`.
 - The page's **Polarization** control (Both, P1 only, P2 only) filters the
@@ -153,10 +163,16 @@ and weights keep `layout_csv`. Removing the block returns every consumer to
   `layout_start`. An explicit range across a later dated layout start is
   refused with 400 "Split this selection at the dated layout boundary".
   Views never join integrations across a boundary.
-- Positions are unknown: fringe-stopping (Sun, Cyg A, Cas A, Tau A), delay
-  models and baseline geometry answer 409 "Antenna positions are unknown for
-  the rebuilt array ... use Raw." The night template, source elevation strip,
-  |V|, Real, Imag and phase in Raw keep working.
+- Fringe-stopping (Sun, Cyg A, Cas A, Tau A), delay models and baseline
+  geometry need a position for every input used. `/api/science/array` leaves the
+  others out of a fringe-stopped reply and names them in `positions_note`; the
+  strip, pair and playback routes answer 409 "No antenna position for input(s)
+  ..." when asked for one. Without any position the answer is 409 "Antenna
+  positions are unknown for the rebuilt array ... use Raw." The night template,
+  source elevation strip, |V|, Real, Imag and phase in Raw need none.
+- Inputs are ordered north to south by row, west to east, then by pol; inputs
+  without a position come last, by slot and ADC (`science.station_order`, and
+  `byStation` in `frontend/src/components/vis/stations.ts`).
 - Antenna-numbered work on data after the rebuild (calibration builds,
   calibration diagnostics, the calibration transit view and the source
   transit beam) answers "No layout for the rebuilt array yet: antenna numbers
@@ -228,7 +244,8 @@ and weights keep `layout_csv`. Removing the block returns every consumer to
   the newest check covered another number of inputs than the layout in force
   carries (a board joined or left).
 - `/api/science/array` replies on a provisional layout add `provisional`
-  (map date, note and `order_note`, `null` unless configured), `positions_note`, `not_correlated`,
+  (map date, note and `order_note`, `null` unless configured), `positions_note`
+  (only when positions limit the view), `not_correlated`,
   `rewired`, `reindexed` (`note` `null` unless configured), `frequency_note` (only when
   configured), and, with no beamforming set, `default_inputs` = every
   cached input plus `selection_note`. When the inputs at native resolution

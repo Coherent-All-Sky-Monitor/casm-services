@@ -118,8 +118,9 @@ Returns the board and input inventory from the configured layout.
   slot order. Antenna cards add `plank`, `serial`, `note`, `state` (`up`,
   `tx_off`, `spectra_only` or `standby`), and `polled: false` for a `standby`
   board; a `tx_off` or `spectra_only` board is read and has no `polled` key. Each input without an antenna adds
-  `label` (`"<slot> · <station> <pol> · ADC 3"`: slot, the map's element and pol, ADC) and `wiring` (`"Antenna position not
-  assigned"` or `"No antenna connected"`). Boards the map lists as not up
+  `label` (`"<slot> · <station> <pol> · ADC 3"`: slot, element and pol, ADC) and `wiring` (`"Antenna position not
+  assigned"` or `"No antenna connected"`; null when the layout gives its position). Element and pol come from
+  the array layout as in Visibilities ([provisional layout](api-vis.md#provisional-layout-snapprovisional_map)). Boards the map lists as not up
   come last as `role: "not_up"` cards with no `inputs`. An IP the map lists
   is never a relay. Without the block the reply is unchanged.
 - A configured board map that is missing, unreadable or breaks a map rule

@@ -99,18 +99,19 @@ def input_label(board: dict[str, Any], row: dict[str, str], adc: int) -> str:
     return " · ".join(part for part in (head, middle, f"ADC {adc}") if part)
 
 
-def input_wiring(functional: bool, antenna: int | None) -> str | None:
-    """Plain wiring status for an input shown without an antenna number."""
+def input_wiring(functional: bool, antenna: int | None, placed: bool = False) -> str | None:
+    """Plain wiring status for an input shown without an antenna number.
+    ``placed``: the layout gives its position."""
     if not functional:
         return "No antenna connected"
-    return "Antenna position not assigned" if antenna is None else None
+    return "Antenna position not assigned" if antenna is None and not placed else None
 
 
 def board_table(
     layout_path: Any = None,
     snap_map_path: Any = None,
     *, outrigger: Any = None, outrigger_adc: int = 7,
-    relays: Any = None, input_labels: bool = False,
+    relays: Any = None, input_labels: bool = False, settings: Any = None,
 ) -> list[dict[str, Any]]:
     """Core cards, optional standalone receiver, PPS relays and not-up boards.
 
@@ -120,11 +121,12 @@ def board_table(
     is an antenna card with ``polled: false``; a ``tx_off`` or
     ``spectra_only`` board is a read antenna card with that ``state``.
     ``input_labels`` (provisional maps) adds ``label`` and ``wiring`` to every
-    input without an antenna and orders boards by slot.
+    input without an antenna and orders boards by slot. ``settings`` names the
+    array layout its elements come from (:func:`rowmap.read_inputs`).
     """
     # Resolved per call (not as a default argument) so the paths stay
     # patchable and a re-pointed ``current`` symlink is picked up.
-    layout = rowmap.read_layout(layout_path or rowmap.LAYOUT_CSV)
+    layout = rowmap.read_inputs(layout_path or rowmap.LAYOUT_CSV, settings)
     by_board: dict[tuple[int | None, str], dict[int, dict[str, str]]] = {}
     for row in layout:
         adc = _int(row.get("adc"))
@@ -187,7 +189,7 @@ def board_table(
             }
             if input_labels:
                 item["label"] = None if antenna is not None else input_label(board, row, adc)
-                item["wiring"] = input_wiring(functional, antenna)
+                item["wiring"] = input_wiring(functional, antenna, bool((row.get("x") or "").strip()))
             inputs.append(item)
         board["inputs"] = inputs
         boards.append(board)
@@ -218,7 +220,7 @@ def snap_inventory(settings: Settings) -> list[dict[str, Any]]:
     return board_table(settings.snap_inputs_csv, settings.snap_boards_csv,
                        outrigger=outrigger_board(settings), outrigger_adc=settings.snap_outrigger_adc,
                        relays=[b.ip for b in relay_boards(settings)],
-                       input_labels=settings.snap_map_provisional)
+                       input_labels=settings.snap_map_provisional, settings=settings)
 
 
 def configured_board_table(settings: Settings) -> list[dict[str, Any]]:

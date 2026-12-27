@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Evidence, Notice, TimeZone, LOCAL } from "../components/Workspace";
 import {useCachedResource, useTabState} from '../components/CachedResource';
-import { Antenna, axisLabel, BaselineLabel, DynamicSpectrum, LayoutMap, location, QUANTITIES, Quantity, Snapshot, Spectrum, wiringLabel } from "../components/vis/ArrayPlots";
+import { Antenna, axisLabel, BaselineLabel, DynamicSpectrum, LayoutMap, QUANTITIES, Quantity, Snapshot, Spectrum, wiringLabel } from "../components/vis/ArrayPlots";
 import "../array-vis.css";
 import "../array-vis-compact.css";
 import { FigureZoom } from "../components/FigureZoom";
@@ -26,7 +26,10 @@ import {DELAY_AMP_LINE,baselineFlag,baselineOf,delayBlocked,delayChosen,delayLin
 import {crossAxisLabel,crossLabel,nightNote,optionsSummary,processingOf,resultsHeading,titleProcessing,zoomTitle,type Processing,referenceAutoFooter,referenceAutoLabel,altitudeLine} from '../components/vis/processingTitles';
 import {skyShown,useSkyEvents} from '../components/vis/skyEvents';
 import {barReasons} from '../components/vis/processingBar';
+import {isPlaced,location,noPositions,stationRows} from '../components/vis/stations';
 import {antennaTag,boardBlocks,boards,nextBlock,PAGE_LIMIT,sketchBlocks,pageLine,pageOf,polFilter,polsOf,rebuiltLines,type PolChoice} from '../components/vis/provisionalInputs';
+import {ArrayMap,type MapInput} from '../components/vis/ArrayMap';
+import {antennaMap,clickAntenna,pairOf,pickedAntennas,type MapView} from '../components/vis/antennaMap';
 import {StripBoardBlock,type BlockReport} from '../components/vis/StripBoardBlock';
 import {StripsAhead,type AheadView} from '../components/vis/StripsAhead';
 
@@ -174,30 +177,45 @@ export default function ArrayVisibilityPage() {
     setNightChoice({...nightChoice,window:null});
     setNightNotice(`The set night window ${windowText(w[0],w[1])} is older than the retained data; back to the automatic window.`);
   },[strips.error,matrixError]);
-  // Fringe-stopping needs antenna positions, which a provisional layout lacks.
-  useEffect(()=>{if(data?.provisional&&reference!=='raw')setReference('raw');},[data?.provisional,reference]);
+  // Fringe-stopping needs antenna positions, which a provisional layout can lack.
+  const unplacedLayout=!!data&&noPositions(data.inputs);
+  useEffect(()=>{if(unplacedLayout&&reference!=='raw')setReference('raw');},[unplacedLayout,reference]);
   useEffect(()=>{const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setFocus(null);};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[]);
   const inputs=data?.inputs??[];
   // Polarization filter by the layout's pol column; only when it names P1 and P2.
   const pols=polsOf(inputs),polShown:PolChoice=pols.length?pol:'both';
   const chosen=polFilter((selected??data?.default_inputs??[]).filter(p=>inputs.some(a=>a.packet_idx===p)),inputs,polShown);
   const membershipKnown=data?.membership?.status==='complete';
-  // Provisional layout: no positions, no beamforming set; inputs by board and ADC.
+  // Provisional layout: no antenna numbers and no beamforming set.
   const provisional=!!data?.provisional,rebuilt=rebuiltLines(data);
   const presetLabel=provisional&&!membershipKnown?`All wired · ${data?.default_inputs.length}`:`Beamforming · ${membershipKnown?data?.default_inputs.length:'unknown'}`;
   const page=pageOf(chosen,inputs,board),boardPage=!!blocks&&display.view==='dynamic';
   const limited=page.paged&&(display.view==='matrix'||display.view==='dynamic'&&!boardPage),drawn=limited?page.shown:chosen;
   // Jump without smooth scrolling: boards passed on the way do not start loading.
   const jump=(id:string)=>document.getElementById(id)?.scrollIntoView({block:'start'});
-  const shownArrangement=provisional?'snap':arrangement;
+  // Without positions, and with one block per board, only SNAP order applies.
+  const shownArrangement=unplacedLayout||boardPage?'snap':arrangement;
   // What History opens with. Its first picture is read ahead for the boards it
   // opens on: once this page has drawn everything on screen, or with the pointer on its button.
   const history:MovieOptions|null=data?{mode:data.mode,view:display.view,quantity:display.quantity,reference:data.reference,referenceInput:data.reference_input,arrangement:shownArrangement,windowHours:Number(display.hours),statistic:display.statistic,log:display.log,powerScale:display.powerScale,zone:display.zone as 'UTC'|'America/Los_Angeles',band:display.band,selected:page.paged&&display.view==='matrix'?page.shown:chosen,end:data.t1}:null;
   const historySets=display.view!=='matrix'&&chosen.length>PAGE_LIMIT?boardBlocks(chosen,inputs).slice(0,2).map(b=>b.inputs):history?.selected.length?[history.selected]:[];
   const still=!!data&&!busy&&blockReports.every(r=>!r?.near||r.complete||!!r.error);
   useEffect(()=>{if(STRIP_AHEAD&&still)setSettled(true);},[still]);
-  const rows=[...new Set(inputs.filter(a=>chosen.includes(a.packet_idx)).map(a=>location(a).row))].sort((a,b)=>b-a);
+  const grid=stationRows(inputs.filter(a=>chosen.includes(a.packet_idx)));
   const toggle=(p:number)=>setSelected(chosen.includes(p)?chosen.filter(i=>i!==p):[...chosen,p]);
+  // The map to scale needs positions; a layout with antenna numbers keeps its station grid.
+  const antennas=useMemo(()=>data?.provisional?antennaMap(data.inputs)?.antennas??null:null,[data?.inputs,data?.provisional]);
+  const mapView:MapView={mode,view,selected,referenceInput,pol:polShown},picked=antennas?pickedAntennas(antennas,mapView):[];
+  const change=(v:Partial<MapView>)=>{
+    if(v.mode!==undefined)setMode(v.mode);if(v.view!==undefined)setView(v.view);if(v.selected!==undefined)setSelected(v.selected);
+    if(v.referenceInput!==undefined)setReferenceInput(v.referenceInput);if(v.pol!==undefined)setPol(v.pol);
+    setFocus(null);setPairFocus(null);
+  };
+  // A pair has one polarization at a time; Both adds the other one against the same reference.
+  const choosePol=(v:PolChoice)=>{
+    const [first,second]=mode==='cross'&&view!=='matrix'&&picked.length===2?picked.map(n=>antennas!.find(a=>a.name===n)!.inputs):[];
+    change({pol:v,...(!second?{}:v==='both'?{selected:second.map(a=>a.packet_idx)}:pairOf(first,second,v)??{})});
+  };
   const focused=inputs.find(a=>a.packet_idx===focus);
   const panelFor=(a:Antenna)=>data?.panels.find(p=>p.input===a.packet_idx);
   const focusNote=focused&&pinned?.delayModel&&pinned.data.mode==='cross'?fitNote(pinned.strips?.rev.m.delay,focused.packet_idx,pinned.data.reference_input):'';
@@ -212,6 +230,8 @@ export default function ArrayVisibilityPage() {
   const label=data?.mode==='auto'?(display.quantity==='amp'?'Power':plainLabel):crossLabel(plainLabel,display.quantity,processing);
   const heading=resultsHeading({view:display.view,mode:data?.mode??mode,station:targetReference?.station??'reference',label:data?.mode==='auto'&&display.quantity==='amp'?'Power':plainLabel,
     q:display.quantity,p:processing,dates:data?`${dated(data.t0)}–${dated(data.t1)} ${display.zone===LOCAL?'OVRO local':'UTC'}`:''});
+  // The polarizations of one station stand under each other.
+  const gridRowOf=(a:Antenna)=>1+Math.max(0,...grid.rows.flatMap(r=>r.cells.map(cell=>cell.findIndex(i=>i.packet_idx===a.packet_idx))));
   const draw=(selectedAntenna:Antenna,expanded=false,base:ArrayView|null=shown)=>{
     const source=expanded?pinned:base,data=source?.data;
     const a=data?.inputs.find(a=>a.packet_idx===selectedAntenna.packet_idx);
@@ -226,7 +246,7 @@ export default function ArrayVisibilityPage() {
     const flag=baselineFlag(baseline),note=baseline?fitNote(source.strips?.rev.m.delay,a.packet_idx,data.reference_input):'';
     // Strip waterfalls not listed yet: the axes around the loading shade.
     const plot=view==='dynamic'?(tile||strip||stripWaterfalls&&!readError?<DynamicSpectrum tile={tile} strip={strip} data={data} zone={zone} quantity={quantity} valueLabel={autoPower?powerLabel(powerScale):processed?crossAxisLabel(axisLabel(quantity),quantity,own):undefined} fine={expanded} sky={skyEvents} skySources={elevationSources} skyExpanded={expanded} note={note}/>:<p>{readError?'Dynamic spectrum unavailable · refresh to retry.':'Loading dynamic spectrum…'}</p>):<Spectrum values={panelSpectrum(data,p,spectrumQuantity(data.mode,quantity),statistic)} freq={data.freq_mhz} quantity={quantity} log={log&&quantity==='amp'&&!autoPower} powerScale={autoPower?powerScale:undefined}/>;
-    return <article className={`antenna-plot ${a.beamforming?'in-beamforming':''} ${expanded?'expanded':''}`} key={a.packet_idx} data-packet={a.packet_idx} style={expanded||shownArrangement!=='physical'?undefined:{gridColumn:location(a).col+1}}>
+    return <article className={`antenna-plot ${a.beamforming?'in-beamforming':''} ${expanded?'expanded':''}`} key={a.packet_idx} data-packet={a.packet_idx} style={expanded||shownArrangement!=='physical'||!isPlaced(a)?undefined:{gridColumn:location(a).col+1,gridRow:gridRowOf(a)}}>
       <header><button className="plot-title" onClick={()=>setFocus(a.packet_idx)}>{a.station}{antennaTag(a)&&<small>{antennaTag(a)}</small>}<BaselineLabel antenna={a} reference={plotReference}/><small className="wiring-label">{wiringLabel(a)}</small></button><span title={plotReference?wiringLabel(plotReference):undefined}>{p.is_auto?'auto':`× ${plotReference?.station??'ref'}`}</span></header>
       {expanded?plot:<InlinePlot key={`${data.mode}/${data.reference}/${data.reference_input}/${quantity}/${view}/${statistic}/${log}/${powerScale}/${zone}/${source.hours}/${source.band.join(',')}/${source.night}/${source.nightEstimator}/${source.nightWindow}/${source.delayModel}`} onExpand={()=>setFocus(a.packet_idx)}>{plot}</InlinePlot>}
       <footer><span className="plot-resolution">{((data.channel_width_mhz??Math.abs(data.freq_mhz[1]-data.freq_mhz[0]))*1000).toFixed(2)} kHz · {statistic==='mean'&&view==='spectrum'?`${data.samples} × `:''}{data.integration_s.toFixed(2)} s</span><span>{noSamples(view==='dynamic'&&stripWaterfalls,strip?.valid,p.valid_fraction)?'No samples':p.is_auto&&data.mode==='cross'?referenceAutoFooter(own):`${label}${view==='spectrum'&&statistic==='mean'?' · mean':''}`}{flag&&<span className="delay-flag" title={note}> · {flag}</span>}</span>{!expanded&&<button aria-label={`Expand ${a.station}`} onClick={()=>setFocus(a.packet_idx)}>↗</button>}</footer>
@@ -237,28 +257,31 @@ export default function ArrayVisibilityPage() {
   const age=fresh?.age??0;
   // Processing bar directly above the plots, its operator lines in the same order under it.
   const bar=<ProcessingBar night={{choice:nightChoice,onChange:chooseNight,reason:nightReason,template:subtract?template:null,newest:data?.t1}}
-    fringe={{value:reference,onChange:setReference,reason:provisional?data?.positions_note:undefined,extra:<DelayControl choice={delayChoice} onChange={setDelayChoice} reason={delayReason}/>}}
+    fringe={{value:reference,onChange:setReference,reason:unplacedLayout?data?.positions_note:undefined,extra:<DelayControl choice={delayChoice} onChange={setDelayChoice} reason={delayReason}/>}}
     sky={{on:elevation,onChange:setElevation,reason:skyReason,sources:elevationSources,onSourcesChange:setElevationSources}}
     notes={<>{subtract&&template&&<NightLine template={template}/>}
       {data?.reference_altitude&&<p className="array-reference-line" role="note">{altitudeLine(data.reference_altitude,display.zone)}</p>}
       {fit?<p className="array-delay-line" role="note">{delayLine(fit)}</p>
         :delayChosen(delayChoice,mode,view,stripWaterfalls,reference)&&quantity==='amp'&&<p className="array-delay-line" role="note">{DELAY_AMP_LINE}</p>}
       {skyOn&&data&&sky.error&&<p className="sky-notice" role="note">Source elevation unavailable ({sky.error}); the plots are unchanged.</p>}</>}/>;
-  return <div className="workspace-page array-page"><div className="page-heading array-page-heading"><div><p className="eyebrow">ARRAY SNAPSHOT</p><h2>Visibilities</h2><p className="muted">{chosen.length} {provisional?'inputs':'antennas'} selected · Rolling visibilities · {shownArrangement==='snap'&&view!=='matrix'?'SNAP / ADC order':'station order'}.</p></div></div>
+  return <div className="workspace-page array-page"><div className="page-heading array-page-heading"><div><p className="eyebrow">ARRAY SNAPSHOT</p><h2>Visibilities</h2><p className="muted">{chosen.length} {provisional?'input':'antenna'}{chosen.length===1?'':'s'} selected · Rolling visibilities · {shownArrangement==='snap'&&view!=='matrix'?'SNAP / ADC order':'station order'}.</p></div></div>
     <div className="vis-history-mode"><button aria-pressed={!playback} onClick={()=>setPlayback(false)}>Live</button><button aria-pressed={playback} disabled={!data||!chosen.length} onPointerEnter={()=>setAskHistory(true)} onPointerLeave={()=>setAskHistory(false)} onFocus={()=>setAskHistory(true)} onBlur={()=>setAskHistory(false)} onClick={()=>setPlayback(true)}>History</button><p>Live · rolling snapshot</p></div>
     {error&&<Notice>{error}</Notice>}
     {nightNotice&&<Notice>{nightNotice}</Notice>}
     {data?.window_note&&<Notice>{data.window_note}</Notice>}
     {rebuilt.length>0&&<div className="array-rebuilt-notes" role="note">{rebuilt.map(line=><p key={line}>{line}</p>)}</div>}
-    <div className="array-overview-controls"><section className="array-layout-panel"><div className="section-heading"><h3>Array layout</h3><span>{chosen.length} / {inputs.length||'…'}</span></div><LayoutMap inputs={inputs} selected={chosen} reference={referenceInput} mode={view==='matrix'?'all':mode} onToggle={toggle}/><div className="array-preset-buttons"><button className={selected===null?'active':''} aria-pressed={selected===null} onClick={()=>setSelected(null)}>{presetLabel}</button>{provisional?boards(inputs).map(([slot,members])=><button key={slot} onClick={()=>{setSelected(members.map(a=>a.packet_idx));setBoard(slot);}}>Board {slot}</button>):<button onClick={()=>setSelected(inputs.map(a=>a.packet_idx))}>All wired</button>}<button onClick={()=>setSelected([])}>Clear</button></div>{data&&!membershipKnown&&!provisional&&<Notice>Beamforming membership is unavailable or does not match this layout. Select wired antennas manually.</Notice>}</section>
+    <div className="array-overview-controls">{antennas||!data?<section className="array-layout-panel to-scale" aria-label="Array layout">{antennas&&<ArrayMap inputs={inputs as MapInput[]} zone={zone} picked={picked}
+      shown={selected===null&&polShown==='both'?null:chosen} onPick={name=>change(clickAntenna(antennas,mapView,name))} onShow={ids=>change({selected:ids,pol:'both'})}
+      hint={view==='matrix'?'Click antennas to choose the pairs to show.':picked.length?`${mode==='cross'?'This is the reference. ':''}Click another antenna to see the pair.`:'Click an antenna to see its spectrum, and a second one to see the pair.'}/>}</section>
+      :<section className="array-layout-panel"><div className="section-heading"><h3>Array layout</h3><span>{chosen.length} / {inputs.length||'…'}</span></div><LayoutMap inputs={inputs} selected={chosen} reference={referenceInput} mode={view==='matrix'?'all':mode} onToggle={toggle}/><div className="array-preset-buttons"><button className={selected===null?'active':''} aria-pressed={selected===null} onClick={()=>setSelected(null)}>{presetLabel}</button>{provisional?boards(inputs).map(([slot,members])=><button key={slot} onClick={()=>{setSelected(members.map(a=>a.packet_idx));setBoard(slot);}}>Board {slot}</button>):<button onClick={()=>setSelected(inputs.map(a=>a.packet_idx))}>All wired</button>}<button onClick={()=>setSelected([])}>Clear</button></div>{data&&!membershipKnown&&!provisional&&<Notice>Beamforming membership is unavailable or does not match this layout. Select wired antennas manually.</Notice>}</section>}
     <section className="array-control-panel"><div className="array-control-line"><label>Correlation</label><div className="choice-row">{[['auto','Autocorrelations'],['cross','Cross-correlations']].map(([v,l])=><button key={v} className={mode===v?'active':''} onClick={()=>{setMode(v);setView(v==='cross'?'dynamic':'spectrum');setFocus(null);setPairFocus(null);}}>{l}</button>)}{mode==='cross'&&view!=='matrix'&&<label className="array-reference">Reference<select aria-label="Reference antenna" value={referenceInput} onChange={e=>setReferenceInput(Number(e.target.value))}>{inputs.map(a=><option value={a.packet_idx} key={a.packet_idx}>{a.station}{antennaTag(a)?` · ${antennaTag(a)}`:''}</option>)}</select></label>}</div></div>
-      {pols.length>0&&<div className="array-control-line"><label>Polarization</label><div className="choice-row" role="group" aria-label="Polarization">{(['both',...pols] as PolChoice[]).map(v=><button key={v} className={polShown===v?'active':''} aria-pressed={polShown===v} onClick={()=>{setPol(v);setFocus(null);setPairFocus(null);}}>{v==='both'?'Both':`${v} only`}</button>)}</div></div>}
+      {pols.length>0&&<div className="array-control-line"><label>Polarization</label><div className="choice-row" role="group" aria-label="Polarization">{(['both',...pols] as PolChoice[]).map(v=><button key={v} className={polShown===v?'active':''} aria-pressed={polShown===v} onClick={()=>choosePol(v)}>{v==='both'?'Both':`${v} only`}</button>)}</div></div>}
       <div className="array-control-line"><label>Quantity</label><div className="choice-row array-quantity">{QUANTITIES.map(([v,l])=><button key={v} className={quantity===v?'active':''} aria-pressed={quantity===v} onClick={()=>{setQuantity(v);setFocus(null);setPairFocus(null);}}>{mode==='auto'&&v==='amp'?'Power':l}</button>)}</div></div>
       {mode==='auto'&&quantity==='amp'&&<div className="array-control-line"><label>Power scale</label><PowerScaleControl value={powerScale} onChange={setPowerScale}/></div>}
       <div className="array-control-line"><label>View</label><div className="choice-row">{[['spectrum','Spectrum'],['dynamic','Dynamic spectrum'],['matrix','All pairs']].map(([v,l])=><button key={v} className={view===v?'active':''} onClick={()=>{setView(v);if(v==='matrix')setMode('cross');setFocus(null);setPairFocus(null);}}>{l}</button>)}</div></div>
       <details className="array-options"><summary>{optionsSummary(hours,{reference,night:subtract,estimator:nightEstimator,...(delayModel?{delay:delayModel}:{})})}</summary><div className="field-row array-secondary"><label>Rolling window<select value={hours} onChange={e=>setHours(e.target.value)}><option value="0.5">30 minutes</option><option value="2">2 hours</option><option value="6">6 hours</option><option value="24">24 hours</option></select></label>{view==='spectrum'&&<label>Spectrum at<select value={statistic} onChange={e=>setStatistic(e.target.value as 'latest'|'mean')}><option value="latest">Latest integration</option><option value="mean">Window mean</option></select></label>}{view==='spectrum'&&quantity==='amp'&&mode!=='auto'&&<label>Vertical scale<select value={log?'log':'linear'} onChange={e=>setLog(e.target.value==='log')}><option value="log">Logarithmic</option><option value="linear">Linear</option></select></label>}<TimeZone value={zone} onChange={setZone}/></div></details>
       <div className="array-status" role="status"><span className={`live-dot ${fresh?.stale?'stale':''}`}/><span>{data?`${fresh?.updating?`Copy read ${fresh.copyMinutes.toFixed(0)} min ago, updating · `:fresh?.stale?`No new data for ${age.toFixed(0)} min · `:''}Latest ${dated(data.t1)} · ${age.toFixed(0)} min ago · ${data.samples} integrations`:'Loading the array snapshot…'}</span><span className="refresh-status">{(view==='dynamic'?strips.status:'')||(updating&&data?'Updating…':'')}</span>{strips.extra>0&&<span className="extra-connections" title="Waterfall strips also download through extra SSH tunnels (scripts/casm-monitor-tunnels)">{strips.extra} extra connection{strips.extra===1?'':'s'}</span>}<button disabled={busy} onClick={()=>{setError('');strips.retry();refresh();}}>Refresh</button></div>
-      <details className="array-options"><summary>Plot notes</summary><p className="array-caption">{processing.night?nightNote(processing):''}{processing.delay?delayNote(processing.delay):''}{view==='spectrum'?(statistic==='latest'?'One recorded integration. Each panel has its own labelled scale.':'Window mean: mean |V|; Real/Imag from the complex mean; phase = angle of the complex mean.') :view==='dynamic'?'Time → · frequency ↑. Every integration retained. Colour ranges per panel; percentile display limits (phase: −π to π).':provisional?'Each cell is a pair of inputs, ordered by board and ADC.':'Each cell is a baseline. Antennas are ordered north to south, then west to east.'} {quantity==='phase'?'Zero-amplitude phase is undefined and left blank.':quantity==='amp'?(mode==='auto'?'Power is Re(Vᵢᵢ). Non-positive power is blank in dB. Averaging precedes conversion. No channel normalization.':'No channel normalization.'):''}</p></details>
+      <details className="array-options"><summary>Plot notes</summary><p className="array-caption">{processing.night?nightNote(processing):''}{processing.delay?delayNote(processing.delay):''}{view==='spectrum'?(statistic==='latest'?'One recorded integration. Each panel has its own labelled scale.':'Window mean: mean |V|; Real/Imag from the complex mean; phase = angle of the complex mean.') :view==='dynamic'?'Time → · frequency ↑. Every integration retained. Colour ranges per panel; percentile display limits (phase: −π to π).':unplacedLayout?'Each cell is a pair of inputs, ordered by board and ADC.':`Each cell is a baseline. ${pols.length?'Inputs are ordered north to south, west to east, then pol 1 and pol 2.':'Antennas are ordered north to south, then west to east.'}`} {quantity==='phase'?'Zero-amplitude phase is undefined and left blank.':quantity==='amp'?(mode==='auto'?'Power is Re(Vᵢᵢ). Non-positive power is blank in dB. Averaging precedes conversion. No channel normalization.':'No channel normalization.'):''}</p></details>
       <details className="array-options"><summary>Frequency range & evidence</summary><form className="field-row" onSubmit={e=>{e.preventDefault();const lo=Number(fmin),hi=Number(fmax);if(lo>0&&hi>lo&&hi<1000)setBand([lo,hi]);else setError('Choose increasing frequency bounds in MHz.');}}><label>Min MHz<input type="number" value={fmin} step="any" onChange={e=>setFmin(e.target.value)}/></label><label>Max MHz<input type="number" value={fmax} step="any" onChange={e=>setFmax(e.target.value)}/></label><button>Apply band</button></form><p>Beamforming follows the inspected nonzero coherent-beam weights in the latest recorded deployment, matched to this layout. It is current membership, not historical membership or an antenna-health check. Toggle any wired station; manual selections survive refresh. Spectra and dynamic spectra retain all native channels, with no additional time averaging unless Window mean is selected.</p>{data&&<Evidence value={data.provenance}/>}</details>
     </section></div>
     {data&&<p className="array-resolution" role="note">Frequency: {((data.channel_width_mhz??Math.abs(data.freq_mhz[1]-data.freq_mhz[0]))*1000).toFixed(2)} kHz · {data.freq_mhz.length} native channels · Time: {data.integration_s.toFixed(2)} s per integration{display.view==='spectrum'&&display.statistic==='mean'?` · mean of ${data.samples} integrations over ${display.hours} h`:""}</p>}
@@ -268,14 +291,14 @@ export default function ArrayVisibilityPage() {
         <h3>{heading.subject} {heading.label&&<span>· {heading.label}</span>}</h3>
         {heading.detail&&<span>{heading.detail}</span>}
       </div>
-      {display.view!=='matrix'&&chosen.length>0&&provisional&&<div className="array-arrangement"><p className="array-arrangement-provisional">Boards by chassis slot, then ADC. Station grid needs antenna positions.</p></div>}
-      {display.view!=='matrix'&&chosen.length>0&&!provisional&&<div className="array-arrangement">
+      {display.view!=='matrix'&&chosen.length>0&&unplacedLayout&&<div className="array-arrangement"><p className="array-arrangement-provisional">Boards by chassis slot, then ADC. Station grid needs antenna positions.</p></div>}
+      {display.view!=='matrix'&&chosen.length>0&&!unplacedLayout&&!boardPage&&<div className="array-arrangement">
         <div className="choice-row" aria-label="Plot arrangement">
           <button className={arrangement==='compact'?'active':''} aria-pressed={arrangement==='compact'} onClick={()=>setArrangement('compact')}>Compact panels</button>
           <button className={arrangement==='snap'?'active':''} aria-pressed={arrangement==='snap'} onClick={()=>setArrangement('snap')}>SNAP order</button>
           <button className={arrangement==='physical'?'active':''} aria-pressed={arrangement==='physical'} onClick={()=>setArrangement('physical')}>Station grid</button>
         </div>
-        <p>{arrangement==='snap'?'Compact panels grouped by SNAP / slot, then ascending ADC.':`${arrangement==='compact'?'Rows packed north → south; panels west → east.':'Aligned station columns, north up and east right.'} Position keys: × no wired antenna · off hidden · ● shown.`}</p>
+        <p>{arrangement==='snap'?'Compact panels grouped by SNAP / slot, then ascending ADC.':`${arrangement==='compact'?'Rows packed north → south; panels west → east.':'Aligned station columns, north up and east right.'} Position keys: × no wired antenna · ${pols.length?'●○ P1 shown, P2 hidden':'off hidden · ● shown'}.`}</p>
       </div>}
       {bar}
       {limited&&<div className="array-board-page" role="group" aria-label="Board shown"><p>{pageLine(false)}</p><div className="choice-row">{page.boards.map(b=><button key={b} className={b===page.board?'active':''} aria-pressed={b===page.board} onClick={()=>setBoard(b)}>Board {b}</button>)}</div></div>}
@@ -292,10 +315,11 @@ export default function ArrayVisibilityPage() {
             :shownArrangement==='snap'?<SnapPanels inputs={inputs} selected={drawn} draw={draw}/>
             :<div className="antenna-grid-scroll"><div className="antenna-plot-grid">
               <div className="antenna-grid-header"><span>North ↑</span>{[1,2,3,4,5,6].map(c=><span key={c}>E{c}</span>)}</div>
-              {rows.map(row=><div className="antenna-plot-row" key={row}>
-                <span className="antenna-row-label">N{String(row).padStart(2,'0')}</span>
-                {inputs.filter(a=>location(a).row===row&&chosen.includes(a.packet_idx)).sort((a,b)=>location(a).col-location(b).col).map(a=>draw(a))}
+              {grid.rows.map(({name,cells})=><div className="antenna-plot-row" key={name}>
+                <span className="antenna-row-label">{name}</span>
+                {cells.flat().map(a=>draw(a))}
               </div>)}
+              {grid.unplaced.length>0&&<div className="antenna-plot-row unplaced"><span className="antenna-row-label">No antenna</span>{grid.unplaced.map(a=>draw(a))}</div>}
             </div></div>}
         </>}
     </section>}

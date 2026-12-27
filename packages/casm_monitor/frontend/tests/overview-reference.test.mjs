@@ -37,3 +37,12 @@ test('no pair in the layout is an error that names the reason',async()=>{
   await assert.rejects(read(catalog(none),at(-24),at(0)),/No reference pair available/);
   await assert.rejects(read(catalog({...none,layouts:[{id:'p',date:'2026-01-01',provisional:true}]}),at(-24),at(0)),/positions are not assigned/);
 });
+
+test('the configured pair of a provisional map has its length once the layout gives positions',async()=>{
+  const map={layouts:[{id:'p',date:'2026-01-01',provisional:true}],inspection_inputs:[]};
+  assert.equal((await read(catalog(map),at(-24),at(0))).label,'N1E1 × N1E3');
+  // Listed either way round; the pair keeps its configured order.
+  const placed=catalog({...map,baselines:[{i:8,j:2,length_m:2.2,orientation:'EW'}]});
+  const r=await read(placed,at(-24),at(0));
+  assert.deepEqual([r.pair,r.label],[[2,8],'N1E1 × N1E3 · 2.20 m EW']);
+});

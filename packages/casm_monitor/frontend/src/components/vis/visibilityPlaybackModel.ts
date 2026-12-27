@@ -1,4 +1,5 @@
 import type {Antenna} from './ArrayPlots';
+import {byStation} from './stations';
 
 export type AutoRangeMode='antenna'|'shared'|'history';
 
@@ -30,10 +31,8 @@ export function visibilityDuration(frames:number,speed:number){
 }
 
 export function movieOrder(inputs:Antenna[],selected:number[],order:string){
-  // Inputs without positions (a provisional layout) keep slot and ADC order.
-  return inputs.filter(a=>selected.includes(a.packet_idx)).sort((a,b)=>a.provisional||b.provisional
-    ?(a.slot??'').localeCompare(b.slot??'')||(a.adc??Infinity)-(b.adc??Infinity)||a.packet_idx-b.packet_idx
-    :order==='snap'
-    ?(a.snap??Infinity)-(b.snap??Infinity)||(a.slot??'').localeCompare(b.slot??'')||(a.adc??Infinity)-(b.adc??Infinity)||a.packet_idx-b.packet_idx
-    :b.position_enu_m[1]-a.position_enu_m[1]||a.position_enu_m[0]-b.position_enu_m[0]);
+  // A provisional layout orders boards by chassis slot.
+  return inputs.filter(a=>selected.includes(a.packet_idx)).sort(order!=='snap'?byStation:(a,b)=>
+    (a.provisional||b.provisional?0:(a.snap??Infinity)-(b.snap??Infinity))
+    ||(a.slot??'').localeCompare(b.slot??'')||(a.adc??Infinity)-(b.adc??Infinity)||a.packet_idx-b.packet_idx);
 }
