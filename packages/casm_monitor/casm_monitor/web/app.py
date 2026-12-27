@@ -191,7 +191,9 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
 
     app = FastAPI(title="casm_monitor", version=__version__, lifespan=lifespan)
     from .compression import TextCompression
+    from .pictures import PictureCompression
     app.add_middleware(TextCompression)
+    app.add_middleware(PictureCompression)
     app.state.settings = settings
     app.state.reader = reader
     app.state.writer = writer

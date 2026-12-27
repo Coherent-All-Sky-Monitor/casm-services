@@ -249,6 +249,12 @@ def action_params(body, record):
             'compare_amplitudes': bool(body.get('compare_amplitudes', False))}
 
 
+def job_list(jobs):
+    """Jobs without their results: an export's file list alone is 70 kB, and the
+    page reads results from ``actions``."""
+    return [{k: v for k, v in job.items() if k != 'result'} for job in jobs]
+
+
 def build_router(settings, store):
     router = APIRouter(prefix='/api/calibration')
     version_lock = threading.Lock()
@@ -306,7 +312,7 @@ def build_router(settings, store):
                 builds.append(dict(tag=record['params']['tag'], created=record['created'],
                     antennas=record['params']['antennas'], has_cal=bool(summary.get('paths', {}).get('cal_h5')),
                     has_weights=bool(summary.get('has_weights')), imported=bool(record.get('imported'))))
-        return dict(defaults=defaults, builds=builds, jobs=store.list_jobs(limit=60), array_note=array_note(settings),
+        return dict(defaults=defaults, builds=builds, jobs=job_list(store.list_jobs(limit=60)), array_note=array_note(settings),
                     export_roots=[str(root) for root in settings.cal_export_roots],
                     isolation=str(settings.store_root), upload_armed=bool(settings.allow_upload),
                     runtime_activation='Unverified: no consumer identity acknowledgement',
@@ -498,7 +504,8 @@ def build_router(settings, store):
         for path in sorted(root.glob('actions/*/result.json')):
             actions.append(read_json(path))
         actions.sort(key=lambda item: item.get('finished', ''))
-        jobs = [job for job in store.list_jobs(limit=300) if job['params'].get('tag', job['params'].get('build_tag')) == tag]
+        jobs = job_list(job for job in store.list_jobs(limit=300)
+                        if job['params'].get('tag', job['params'].get('build_tag')) == tag)
         return dict(request=record, summary=read_json(root / 'summary.json'), actions=actions,
                     export=next((a['result'] for a in reversed(actions) if a.get('action') == 'export'), None),
                     review=read_json(root / 'review.json'), artifacts=artifact_entries(settings, tag), jobs=jobs,

@@ -59,6 +59,19 @@ def test_create_is_durable_isolated_and_immutable(setup):
     assert store.get_job(job['id'])['state'] == 'cancelled'
 
 
+def test_job_lists_leave_out_results(setup):
+    """An export's result lists every written file; the page never reads it here."""
+    settings, store, client, body = setup
+    job = client.post('/api/calibration/builds', json=body).json()['job_id']
+    store.execute('UPDATE jobs SET result=? WHERE id=?', (json.dumps({'files': ['x' * 1000]}), job))
+    for url in ('/api/calibration', '/api/calibration/builds/test_revision'):
+        listed = client.get(url).json()['jobs']
+        assert [j['id'] for j in listed] == [job]
+        assert listed[0]['state'] == 'queued' and listed[0]['params']['tag'] == 'test_revision'
+        assert 'result' not in listed[0]
+    assert store.get_job(job)['result']['files']
+
+
 def test_four_hour_windows_are_accepted(setup):
     _, _, client, body = setup
     day = body['source_window'][0][:10]

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from ..observation import cache_dir
 from ..collectors import rowmap
+from .pictures import PICTURES
 from .snaps import build_router as snap_router, _time_arg, db_to_linear, STREAM_FULL, STREAM_SUB, SUB_SPAN_S
 
 _LOCK = threading.Lock()
@@ -117,6 +118,7 @@ def build_router(settings, reader):
                 figure = render_board(identity, boards, snapshots, code)
                 held.clear()
                 held[identity] = figure
+                PICTURES.submit(figure[0])
 
     router.prepare = prepare
 

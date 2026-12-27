@@ -21,6 +21,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The web process computes the SNAP checks, the board figure, the rolling Search views and the
   opening spectra as new data arrives. Before, the first visitor waited 1 to 6 s for each.
   `CASM_MONITOR_READY_REPLIES=0` turns this off and replaces `CASM_MONITOR_SNAP_PREWARM=0`.
+- Pages show plots as lossless WebP: the same pixels in about 40% of the bytes. Downloads and
+  scripts still get the PNG file.
+- `/api/calibration` and `/api/calibration/builds/{tag}` list jobs without their results, which
+  the page never used: 3 kB instead of 515 kB. The results stay in `actions`.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed

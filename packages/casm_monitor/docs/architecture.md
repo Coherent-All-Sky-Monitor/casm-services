@@ -77,6 +77,13 @@ stay in memory until a visitor asks for them, so an unwatched monitor writes no
 files. The thread only reads the production store and contacts no hardware.
 `CASM_MONITOR_READY_REPLIES=0` disables it; replies are then computed on request.
 
+## Plots as WebP
+
+Plots are saved and served as PNG. When a browser draws one in a page, the server
+sends the same pixels as lossless WebP, about 40% of the bytes (`web/pictures.py`):
+a candidate plot is 0.11 MB instead of 0.31 MB. Downloads, scripts and the review
+queue get the PNG file. Encoded plots stay in a 48 MiB memory cache.
+
 ## Configuration
 
 Use the [monitor YAML example](../config/monitor.example.yaml) for paths,

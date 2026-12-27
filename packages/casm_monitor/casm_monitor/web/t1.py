@@ -48,6 +48,7 @@ from .. import hella_log
 from ..util import iso
 from . import json_parts
 from .movie_transport import etag_matches, not_modified
+from .pictures import PICTURES
 from .search import window
 
 MAX_ROWS = 700000
@@ -679,6 +680,7 @@ def build_router(reader, settings):
                 write_product(f"{digest}.png", content)
             else:
                 held[f"{digest}.png"] = content
+                PICTURES.submit(content)
             data[plot_key] = f"/api/t1/products/{digest}.png"
             if hover is not None:
                 data["plot_hover"] = dict(hover, plot_url=data[plot_key])
