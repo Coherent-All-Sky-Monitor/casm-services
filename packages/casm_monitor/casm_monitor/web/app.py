@@ -166,6 +166,7 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
                 Step('activity', 90, lambda: t1_router.prepare(activity_only=True)),
                 Step('search', 240, lambda: t1_router.prepare(activity_only=False)),
                 Step('SNAP', 15, snap_workspace.prepare),
+                Step('calibration', 900, calibration_router.prepare),
             ])
             ready.start()
         yield
@@ -251,7 +252,8 @@ def create_app(settings: Settings | None = None, *, read_only: bool = False) -> 
     app.include_router(build_cal_router(reader, writer, settings))
     if calibration_store is not None:
         from .calibration_workspace import build_router as build_calibration_workspace_router, review_gate, export_stage_gate
-        app.include_router(build_calibration_workspace_router(calibration_settings, calibration_store))
+        calibration_router = build_calibration_workspace_router(calibration_settings, calibration_store)
+        app.include_router(calibration_router)
         app.include_router(build_cal_router(calibration_store, calibration_store, calibration_settings,
                            prefix='/api/calibration/deployment', review_gate=review_gate, stage_gate=export_stage_gate))
     app.include_router(build_search_router(reader, settings))

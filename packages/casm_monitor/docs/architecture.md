@@ -71,6 +71,7 @@ visitors share the result (`web/ready.py`):
 | SNAP spectra, checks and board figure | every 15 s | once per acquisition |
 | Search, rolling 24 h | | every 4 min |
 | Overview search activity | | every 90 s |
+| Calibration defaults and sky plan | every 15 min | once per deployed weights file and date |
 
 Requests get the previous Search view until the next one is complete. The figures
 stay in memory until a visitor asks for them, so an unwatched monitor writes no

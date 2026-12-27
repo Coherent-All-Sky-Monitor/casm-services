@@ -625,6 +625,11 @@ def build_router(settings, store):
         save_json(root / 'review.json', record)
         return record
 
+    def prepare():
+        """Compute what the page opens with: the deployed antennas and the plan of the default date."""
+        from .calibration_planning import sky_plan as plan
+        plan(workspace_defaults(settings)['date'])
+
     @router.get('/builds/{tag}/artifacts/{token}')
     def artifact(tag: str, token: str):
         for item in artifact_entries(settings, tag):
@@ -651,4 +656,5 @@ def build_router(settings, store):
             raise HTTPException(404, 'Unknown job')
         return dict(state=store.cancel_job(identity))
 
+    router.prepare = prepare
     return router

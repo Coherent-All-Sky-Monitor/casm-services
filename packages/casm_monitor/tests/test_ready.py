@@ -119,3 +119,12 @@ def test_previous_search_view_is_served_while_the_next_is_made(tmp_path, monkeyp
         finish.set()
         worker.join()
     assert client.get('/api/t1').json()['number'] == 2
+
+
+def test_calibration_prepares_the_plan_of_the_date_the_page_opens_with(monkeypatch):
+    from casm_monitor.web import calibration_planning, calibration_workspace
+    planned = []
+    monkeypatch.setattr(calibration_workspace, 'workspace_defaults', lambda settings: dict(date='2026-12-22'))
+    monkeypatch.setattr(calibration_planning, 'sky_plan', planned.append)
+    calibration_workspace.build_router(object(), object()).prepare()
+    assert planned == ['2026-12-22']

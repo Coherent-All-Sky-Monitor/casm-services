@@ -19,6 +19,7 @@ import json
 import shutil
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -334,6 +335,24 @@ def test_deployed_cb_antennas_reads_populated_slots(cal_settings: Settings):
     assert cd.deployed_cb_antennas(None)["error"] == "no deployed weights file on record"
     missing = cd.deployed_cb_antennas("/nonexistent/x.h5")
     assert missing["antennas"] == [] and "does not exist" in missing["error"]
+
+
+def test_visitors_who_come_together_share_one_read_of_the_weights(cal_settings: Settings, monkeypatch):
+    import h5py
+    weights = cd.deployed_product(cal_settings)["weights_file"]
+    opened, real = [], h5py.File
+
+    def slow_open(*args, **kwargs):
+        opened.append(args[0])
+        time.sleep(.05)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(h5py, "File", slow_open)
+    cd._populated_antennas.cache_clear()
+    with ThreadPoolExecutor(5) as pool:
+        out = list(pool.map(cd.deployed_cb_antennas, [weights] * 5))
+    assert [o["antennas"] for o in out] == [ANTENNAS] * 5
+    assert len(opened) == 1
 
 
 def test_ref_ant_falls_back_to_lowest_when_9_absent(tmp_path: Path):
