@@ -85,6 +85,41 @@ def test_row_written_after_last_refresh_is_still_tagged(tmp_path):
     assert daemon.conn.execute("SELECT count(*) FROM triggers").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("behind_s", [0, 14, 40, 100, 400])
+@pytest.mark.parametrize("path", ["slow", "fast"])
+def test_injection_is_known_when_data_stamps_run_behind_utc(tmp_path, path, behind_s):
+    """The ledger holds host time. Data stamps fall behind it, 14 s per day
+    with a sample clock 160 ppm slow, until the SNAPs are synced again."""
+    daemon = make_daemon(tmp_path)
+    prime_cache(daemon)
+    insert_injection(daemon, event_epoch(1000) + 22.0 + behind_s, beam=10, dm=100.0)
+
+    if path == "slow":
+        run_process(daemon, [make_cluster(beam=10, samp=1000, dm=100.0)])
+        tags = daemon.conn.execute("SELECT tags FROM clusters").fetchone()[0]
+        assert "injection" in tags
+    else:
+        batch = t2d.wire.Batch(gulp=0, utc_start=UTC_START_S, tsamp_s=timing.TSAMP_S,
+                               cands=[make_cluster(beam=10, samp=1000, dm=100.0).peak])
+        asyncio.run(daemon._fast_path(batch))
+    assert daemon.conn.execute("SELECT count(*) FROM triggers").fetchone()[0] == 0
+    daemon.conn.close()
+
+
+@pytest.mark.parametrize("ledger_minus_stamp_s", [-90.0, 700.0])
+def test_burst_far_from_the_injection_still_triggers(tmp_path, ledger_minus_stamp_s):
+    """Same beam and DM as an injection, but not at its time."""
+    daemon = make_daemon(tmp_path)
+    prime_cache(daemon)
+    insert_injection(daemon, event_epoch(1000) + ledger_minus_stamp_s, beam=10, dm=100.0)
+
+    run_process(daemon, [make_cluster(beam=10, samp=1000, dm=100.0)])
+
+    assert "injection" not in daemon.conn.execute("SELECT tags FROM clusters").fetchone()[0]
+    assert daemon.conn.execute("SELECT count(*) FROM triggers").fetchone()[0] == 1
+    daemon.conn.close()
+
+
 def test_no_matching_row_still_triggers(tmp_path):
     daemon = make_daemon(tmp_path)
     prime_cache(daemon)

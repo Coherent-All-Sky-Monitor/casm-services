@@ -298,13 +298,16 @@ recovery. `reconcile()` requires the cluster's peak beam to match and restricts
 the raw T1 scan to that beam. T2 uses this same beam rule for slow and fast
 injection tags, including the forced ledger refresh before a blind trigger.
 No pointing table is needed and there is no neighbouring-beam fallback.
+The ledger holds host time, and data stamps fall behind it while the SNAP sample
+clock runs slow. T2 therefore accepts a stamp from 600 s before to 60 s after the
+ledger time, with a DM within 10% or 5 pc/cm3, whichever is larger.
 Real-event sky clustering is unchanged.
 
 The exact-beam correction went live on October 21 at 19:05 UTC. The subsequent
 arrival-window implementation went live at 19:40:31 UTC (12:40:31 PDT), after
 an approved injector-only restart.
-It does not change T2 tagging (+/-60 s data time and a 10%/5 DM tolerance),
-real-event filtering, the injection parameter distribution, or historical rows.
+It does not change T2 tagging, real-event filtering, the injection parameter
+distribution, or historical rows.
 
 Live recovery checkpoints the candidate file offset and cluster primary key
 before the FIFO write. It polls new output every 5 s while dump/plot work runs.

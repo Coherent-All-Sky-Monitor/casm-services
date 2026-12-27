@@ -78,10 +78,13 @@ BEAM_QUOTA_DIVISOR = 64
 # rank, so a bright storm elsewhere cannot evict a single-beam FRB.
 BEAM_FLOOR = 4
 
-# Injection match half-window, s. The ledger row is written at FIFO write time
-# and the pulse enters the stream up to ~24 s earlier, so event_utc sits well
-# before inject_utc; 60 s covers that lead plus clock slop on both sides.
-INJECTION_MATCH_WINDOW_S = 60
+# How far a cluster stamp may sit before and after its ledger row, s. The row is
+# written at FIFO write time, up to ~24 s after the pulse enters the stream.
+# Data stamps also fall behind the host clock while the SNAP sample clock runs
+# slow (14 s per day at 160 ppm), and only a SNAP sync takes that back. The beam
+# and DM have to match as well, so a long window on this side is safe.
+INJECTION_LEAD_MAX_S = 600
+INJECTION_LAG_MAX_S = 60
 
 # Injection ledger cache lifetime, s, for the per-gulp refresh.
 INJECTION_CACHE_TTL_S = 30
@@ -689,6 +692,11 @@ class T2Daemon:
 
     # ------------------------------------------------------------ fast path
 
+    @staticmethod
+    def _near_injection(event_epoch: float, inj_epoch: float) -> bool:
+        """True when a data stamp can belong to a ledger row written at inj_epoch."""
+        return -INJECTION_LEAD_MAX_S <= event_epoch - inj_epoch <= INJECTION_LAG_MAX_S
+
     def _cand_injection_match(self, epoch: float, beam: int, dm: float,
                               sky: cluster.SkyTable | None = None) -> bool:
         """Match a synthetic pulse in its exact global beam.
@@ -697,7 +705,7 @@ class T2Daemon:
         injection matching. Real-event sky clustering is separate.
         """
         for inj_epoch, inj_beam, inj_dm in self._inj_cache:
-            if (abs(epoch - inj_epoch) <= INJECTION_MATCH_WINDOW_S
+            if (self._near_injection(epoch, inj_epoch)
                     and beam == inj_beam
                     and abs(dm - inj_dm) <= max(0.1 * inj_dm, 5)):
                 return True
@@ -788,7 +796,7 @@ class T2Daemon:
                          sky: cluster.SkyTable | None = None) -> bool:
         """Require the cluster peak in the injected global beam, ignoring sky."""
         for inj_epoch, inj_beam, inj_dm in self._inj_cache:
-            if (abs(event_epoch - inj_epoch) <= INJECTION_MATCH_WINDOW_S
+            if (self._near_injection(event_epoch, inj_epoch)
                     and cl.peak.beam == inj_beam
                     and cl.dm_lo - max(0.1 * inj_dm, 5) <= inj_dm
                     and inj_dm <= cl.dm_hi + max(0.1 * inj_dm, 5)):
