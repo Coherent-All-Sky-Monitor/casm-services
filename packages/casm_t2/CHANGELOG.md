@@ -17,6 +17,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The `t2-inject` unit example turns off NumPy huge pages. The replay after each shot made the kernel compact
+  memory on the machine that runs the live search. Copy the new line into an installed unit.
 - `t2d` knows an injection up to 600 s before its ledger time, not 60 s. With a slow sample clock the
   data stamps fall behind UTC, and past 60 s `t2d` asked for a dump of each bright injection.
 - The injection ledger counted some detected injections as missed. A detection of at least 1.5 times
