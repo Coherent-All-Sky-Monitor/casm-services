@@ -115,11 +115,9 @@ WIDTH_EDGES = [float(i) for i in range(WIDTH_INDEX_MAX + 2)]           # 9 bins
 class SearchConfig:
     """Search-collector settings.
 
-    Defaults are the production values. They are overridden from the YAML's
-    ``search:`` block when the :class:`~casm_monitor.config.Settings` object
-    exposes the raw mapping (it does not today, and that module is owned
-    elsewhere), and by ``CASM_MONITOR_SEARCH_*`` environment variables, which is
-    how a smoke run points the collector at a scratch directory.
+    Defaults are the production values. ``CASM_MONITOR_SEARCH_*`` environment
+    variables override them, which is how a smoke run points the collector at a
+    scratch directory.
     """
 
     cands_dir: Path = field(default_factory=lambda: site_path("hella_cands_dir"))
@@ -158,27 +156,10 @@ def _env_int(name: str, default: int) -> int:
 
 
 def search_config(settings: Settings) -> SearchConfig:
-    """Build the config from ``settings``, the YAML ``search:`` block and env."""
-    defaults = SearchConfig
-    raw = getattr(settings, "raw", None)
-    block: dict[str, Any] = {}
-    if isinstance(raw, dict):
-        candidate = raw.get("search")
-        if isinstance(candidate, dict):
-            block = candidate
-    cfg = SearchConfig(
-        cands_dir=Path(block.get("cands_dir", settings.hella_cands_dir)),
-        t2_db=Path(block.get("t2_db", settings.t2_db)),
-        secondary_ssh=str(block.get("secondary_ssh", settings.secondary_ssh)),
-        cadence_s=float(block.get("cadence_s", settings.cadence("search", defaults.cadence_s))),
-        raw_ttl_days=float(block.get("raw_ttl_days", defaults.raw_ttl_days)),
-        backfill_hours=float(block.get("backfill_hours", defaults.backfill_hours)),
-        max_tick_bytes=int(block.get("max_tick_bytes", defaults.max_tick_bytes)),
-        max_backfill_bytes=int(block.get("max_backfill_bytes", defaults.max_backfill_bytes)),
-        ssh_timeout_s=float(block.get("ssh_timeout_s", defaults.ssh_timeout_s)),
-        retention_interval_s=float(block.get("retention_interval_s", defaults.retention_interval_s)),
-        rate_window_s=float(block.get("rate_window_s", defaults.rate_window_s)),
-    )
+    """Build the config from ``settings`` and the environment."""
+    cfg = SearchConfig(cands_dir=Path(settings.hella_cands_dir), t2_db=Path(settings.t2_db),
+                       secondary_ssh=str(settings.secondary_ssh),
+                       cadence_s=settings.cadence("search", SearchConfig.cadence_s))
     env_dir = os.environ.get("CASM_MONITOR_SEARCH_CANDS_DIR")
     env_t2 = os.environ.get("CASM_MONITOR_SEARCH_T2_DB")
     return SearchConfig(

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -409,13 +410,36 @@ def _empty_trash(trash: Path) -> None:
             log.warning("trash entry %s still not deletable: %s", entry, exc)
 
 
-def store_disk_usage(store_root: str | os.PathLike[str]) -> int:
-    """Total bytes under ``store_root`` (cheap enough at M0 sizes)."""
+def _tree_bytes(root: str | os.PathLike[str], skip: str | None = None) -> int:
+    """Bytes of the files under ``root``, without its top-level folder ``skip``."""
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(store_root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        if skip in dirnames and os.path.samefile(dirpath, root):
+            dirnames.remove(skip)
         for fn in filenames:
             try:
                 total += os.stat(os.path.join(dirpath, fn)).st_size
             except OSError:
                 pass
+    return total
+
+
+def store_disk_usage(store: Store, sample: int = 3) -> int:
+    """Bytes under the store root, with the shards estimated.
+
+    A visibility shard is thousands of files, so a walk over all shards takes
+    minutes. The newest ``sample`` shards of each stream are measured, and their
+    bytes per array element are applied to the rest of the stream.
+    """
+    elements: dict[str, int] = {}
+    for row in store.query("SELECT stream, shape, COUNT(*) AS n FROM shards GROUP BY stream, shape"):
+        elements[row["stream"]] = (elements.get(row["stream"], 0)
+                                   + int(row["n"]) * math.prod(json.loads(row["shape"])))
+    total = _tree_bytes(store.store_root, skip="shards")
+    for stream, count in elements.items():
+        newest = store.query("SELECT path, shape FROM shards WHERE stream = ? "
+                             "ORDER BY t0 DESC LIMIT ?", (stream, sample))
+        measured = sum(math.prod(json.loads(row["shape"])) for row in newest)
+        if measured:
+            total += round(sum(_tree_bytes(row["path"]) for row in newest) * count / measured)
     return total

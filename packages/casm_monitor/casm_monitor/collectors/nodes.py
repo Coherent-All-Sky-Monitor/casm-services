@@ -96,15 +96,14 @@ class GpusCollector(Collector):
 
 
 class StoreCollector(Collector):
-    """The monitor's own store size and shard bookkeeping."""
+    """The monitor's own store size (the shards estimated) and shard bookkeeping."""
 
     name = "store"
     default_cadence_s = 300.0
     timeout_s = 120.0
 
     def collect(self, ctx: CollectorContext) -> None:
-        root = Path(ctx.settings.store_root)
-        total = store_disk_usage(root) if root.exists() else 0
+        total = store_disk_usage(ctx.store)
         db = Path(ctx.settings.db_path)
         db_bytes = db.stat().st_size if db.exists() else 0
         counts = ctx.store.shard_counts()

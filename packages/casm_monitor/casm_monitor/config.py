@@ -25,6 +25,7 @@ is used when medusa.cfg does not set ``LMC_PORT``.
 
 from __future__ import annotations
 
+import logging
 import os
 from ipaddress import IPv4Address
 from dataclasses import dataclass, field
@@ -35,6 +36,8 @@ from typing import Any
 import yaml
 
 from casm_io.site import site_path, site_value
+
+log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "casm" / "monitor.yaml"
 SNAP_MIN_READ_INTERVAL_S = 900.0
@@ -74,6 +77,49 @@ DEFAULT_SHARD_TTL_DAYS: dict[str, float] = {
     "vis_full": 3.0,
     "vis_avg8": 60.0,
 }
+
+
+# The keys load_settings reads. A dict lists the keys of a section, None takes any value.
+KNOWN_KEYS: dict[str, Any] = {
+    "store_root": None,
+    "web": dict.fromkeys(("host", "port", "allowed_hosts")),
+    "paths": dict.fromkeys(("vis_dir", "hella_cands_dir", "t2_db", "candidates_dir",
+                            "candidate_annotations_root", "candidate_archive_root", "registry_dir",
+                            "deployed_weights_csv", "medusa_cfg")),
+    "kafka": dict.fromkeys(("bootstrap", "topics", "frame_timeout_s")),
+    "hosts": dict.fromkeys(("secondary_ssh", "snap_gateway_ssh", "check_secondary")),
+    "disks": None,
+    "cadences": dict.fromkeys((*DEFAULT_CADENCES, "search")),
+    "snap_gateway_min_interval_s": None,
+    "snap": {
+        "antenna_boards": {"from_csv": None},
+        "outrigger": dict.fromkeys(("ip", "feng_id", "adc", "poll", "note")),
+        "provisional_map": dict.fromkeys(("boards_csv", "inputs_csv", "note", "plank_order_note",
+                                          "reference_pair")),
+        "rewired": dict.fromkeys(("utc", "note")),
+        "reindexed": dict.fromkeys(("utc", "note")),
+        **dict.fromkeys(("snap_map_csv", "layout_csv", "relay_boards", "frequency_note",
+                         "read_interval_s", "manual_min_interval_s", "per_board_timeout_s")),
+    },
+    "vis": dict.fromkeys(("dir", "cadence", "backfill_hours", "max_integrations_per_pass")),
+    "shard_ttl_days": None,          # any stream name
+    "cal": dict.fromkeys(("sources_enabled", "window_half_min", "static_default",
+                          "ib_generator_script", "ib_generator_sha256", "allow_upload",
+                          "workspace_allow_upload", "export_roots", "readers_use_corr_input")),
+    "allow_upload": None,
+}
+
+
+def unknown_keys(raw: dict[str, Any], known: dict[str, Any] = KNOWN_KEYS, prefix: str = "") -> list[str]:
+    """Keys of a loaded YAML that no setting reads, as dotted names."""
+    found = []
+    for key, value in raw.items():
+        name = f"{prefix}{key}"
+        if key not in known:
+            found.append(name)
+        elif known[key] is not None and isinstance(value, dict):
+            found += unknown_keys(value, known[key], f"{name}.")
+    return found
 
 
 def _as_bool(value: Any) -> bool:
@@ -345,6 +391,8 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 def load_settings(path: str | os.PathLike[str] | None = None) -> Settings:
     """Load settings from YAML, then apply environment overrides.
 
+    A key that no setting reads (a typo, or an old name) is logged as a warning
+    and ignored, so a service still starts with a newer or older file.
     Missing site values are resolved by Settings from the environment or site.toml.
     """
     p = config_path(path)
@@ -494,6 +542,9 @@ def load_settings(path: str | os.PathLike[str] | None = None) -> Settings:
         if hosts.get(name):
             kw[name] = str(hosts[name])
     gateway = hosts.get("snap_gateway_ssh")
+    ignored = [k for k in unknown_keys(raw) if k != f"cadences.{gateway}"]
+    if ignored:
+        log.warning("%s: no setting reads %s", p, ", ".join(ignored))
     if gateway and gateway in cadences and "snap_gateway" not in (raw.get("cadences") or {}):
         cadences["snap_gateway"] = cadences[gateway]
     if "disks" in raw:
