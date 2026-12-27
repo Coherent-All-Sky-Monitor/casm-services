@@ -260,6 +260,7 @@ def image_tile(values, stamps, quantity, *, power_scale=None):
                 hover_url=hover_store.put(a, stamps, rows))
 
 
+QUANTITIES = ('real', 'imag', 'amp', 'phase')
 IMAGE_VIEWS = ('all', 'none', 'real', 'imag', 'amp', 'phase', 'power_db', 'power_linear')
 
 
@@ -296,7 +297,7 @@ def antenna_spectra(z, k, conjugate):
     # Per-element reductions over time only: equal to the whole-cube result.
     latest, averaged = components(zk[-1]), components(zk, axis=0)
     spectra = {}
-    for q in ('real', 'imag', 'amp', 'phase'):
+    for q in QUANTITIES:
         sign = -1 if conjugate and q in ('imag', 'phase') else 1
         spectra[q] = dict(latest=finite_list(sign*latest[q]), mean=finite_list(sign*averaged[q]))
     return spectra, float(np.mean(np.isfinite(zk)))
@@ -538,9 +539,9 @@ def _render_body(entry, images):
     return gzip_member(segments)
 
 
-def body_name(images, spectra):
-    """Cache name of an encoded body: the image view, and ':nospectra' without spectra."""
-    return images if spectra == 'all' else images + ':nospectra'
+def body_name(images, spectra, matrix='all'):
+    """Cache name of an encoded body: the image view, then what it leaves out."""
+    return images if spectra == matrix == 'all' else f'{images}:{spectra}:{matrix}'
 
 
 def without_spectra(result):
@@ -548,21 +549,40 @@ def without_spectra(result):
     return dict(result, panels=[dict(p, spectra={}) for p in result['panels']])
 
 
+def coded_spectra(result, quantity):
+    """The snapshot with one quantity's spectra, every channel, as fixed steps
+    (spectrum_codes); ``spectrum_codes`` holds the scale all panels share."""
+    from .spectrum_codes import quantity_text
+    panels = result['panels']
+    kinds = [kind for kind in ('latest', 'mean') if panels[0]['spectra'][quantity][kind]]
+    rows = [p['spectra'][quantity][kind] for p in panels for kind in kinds]
+    # In cross mode the reference panel is an auto; it shares the crosses' scale.
+    scale, texts = quantity_text(rows, quantity, result['mode'] == 'auto')
+    coded = iter(texts)
+    return dict(result, spectrum_codes=scale,
+                panels=[dict(p, spectra={quantity: {kind: next(coded) for kind in kinds}}) for p in panels])
+
+
 @profiled('array_encode')
-def snapshot_body(entry, images, spectra='all'):
+def snapshot_body(entry, images, spectra='all', matrix='all'):
     """Render one selected view without rereading or changing the numerical data."""
     if images not in IMAGE_VIEWS:
         raise HTTPException(400, 'Unknown array image view')
-    name = body_name(images, spectra)
+    name = body_name(images, spectra, matrix)
     bodies = entry['bodies']
     with _CACHE_LOCK:
         if name in bodies:
             bodies.move_to_end(name)
             return bodies[name]
-    if spectra == 'none':
-        body = gzip_json(without_spectra(entry['result']))
+    if images == 'none':
+        result = entry['result']
+        if matrix == 'none':
+            result = {k: v for k, v in result.items() if k != 'matrix'}
+        if spectra != 'all':
+            result = without_spectra(result) if spectra == 'none' else coded_spectra(result, spectra)
+        body = gzip_json(result)
     else:
-        body = gzip_json(entry['result']) if images == 'none' else _render_body(entry, images)
+        body = _render_body(entry, images)
     with _CACHE_LOCK:
         bodies[name] = body
         # Bound encoded variants as well as numerical cubes. The requested body
@@ -641,14 +661,18 @@ def load_window(vstore, req, t0, t1, layout, rows, previous=None, identities=Non
 
 @profiled('snapshot')
 def snapshot(settings, reader, *, hours=24., reference_input=8, mode='auto', reference='raw',
-             fmin=390.625, fmax=484.375, images='all', resolution='avg8', statistic='mean', spectra='all'):
-    """``spectra='none'`` (with ``images='none'``) leaves every panel's spectra
-    out of the reply; the other fields are those of the full reply."""
+             fmin=390.625, fmax=484.375, images='all', resolution='avg8', statistic='mean', spectra='all', matrix='all'):
+    """With ``images='none'``, ``spectra='none'`` leaves every panel's spectra out
+    of the reply, a quantity name keeps only that one, as fixed steps, and
+    ``matrix='none'`` leaves out the matrix; the other fields are those of the
+    full reply."""
     from .science import UNKNOWN_POSITIONS, geometry, select_layout, bounded_rows, load_selection
     if resolution not in ('full','avg8') or statistic not in ('latest','mean'):
         raise HTTPException(400, 'Choose native or averaged cache and latest or mean spectrum')
-    if spectra not in ('all', 'none') or spectra == 'none' and images != 'none':
-        raise HTTPException(400, 'spectra=none needs images=none')
+    if spectra not in ('all', 'none', *QUANTITIES) or matrix not in ('all', 'none'):
+        raise HTTPException(400, 'Choose spectra=all|none|real|imag|amp|phase and matrix=all|none')
+    if images != 'none' and not spectra == matrix == 'all':
+        raise HTTPException(400, 'A reply with fewer spectra or no matrix needs images=none')
     stream = STREAM_FULL if resolution == 'full' else STREAM_AVG8
     if mode not in ('auto','cross') or reference not in vis_ops.FRINGE_REFERENCES or images not in IMAGE_VIEWS:
         raise HTTPException(400, 'Unknown visibility mode or reference')
@@ -700,7 +724,7 @@ def snapshot(settings, reader, *, hours=24., reference_input=8, mode='auto', ref
     # full-day waterfall. Keep cache bookkeeping separate from expensive work.
     with _CACHE_LOCK:
         cached = _CACHE.get(key)
-        body = cached['bodies'].get(body_name(images, spectra)) if cached is not None else None
+        body = cached['bodies'].get(body_name(images, spectra, matrix)) if cached is not None else None
         if body is not None:
             _CACHE.move_to_end(key)
             return body
@@ -720,12 +744,12 @@ def snapshot(settings, reader, *, hours=24., reference_input=8, mode='auto', ref
 
     def render():
         if images == 'none':
-            return snapshot_body(entry, images, spectra)
+            return snapshot_body(entry, images, spectra, matrix)
         # Rendering is outside the read lock; a bounded number of views at once.
         with _RENDERS:
             return snapshot_body(entry, images)
 
-    return single_flight(('body', key, body_name(images, spectra)), render)
+    return single_flight(('body', key, body_name(images, spectra, matrix)), render)
 
 
 def _build_entry(settings, vstore, key, layout, inputs, membership, pairs, rows, identities,
@@ -1059,8 +1083,8 @@ def register_routes(router,settings,reader):
     @router.get('/array')
     def array(hours:float=24, reference_input:int=8, mode:str='auto', reference:str='raw',
               fmin:float=390.625, fmax:float=484.375, images:str='all', resolution:str='avg8', statistic:str='mean',
-              spectra:str='all'):
+              spectra:str='all', matrix:str='all'):
         body=snapshot(settings,reader,hours=hours,reference_input=reference_input,mode=mode,
                       reference=reference,fmin=fmin,fmax=fmax,images=images,resolution=resolution,statistic=statistic,
-                      spectra=spectra)
+                      spectra=spectra,matrix=matrix)
         return Response(body,media_type='application/json',headers={'Content-Encoding':'gzip','Cache-Control':'no-cache'})

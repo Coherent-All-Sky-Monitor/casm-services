@@ -3,13 +3,13 @@
  * (previous path; set this to revert). */
 export const PAGE_WATERFALLS:'strips'|'tiles'='strips';
 /** Views drawn from strips (dynamic spectrum, All pairs) read the array snapshot
- * without spectra (spectra=none: about 40 kB on the wire instead of 0.6-1.5 MB);
+ * without spectra (spectra=none: about 20 kB on the wire instead of 0.1-0.3 MB);
  * false reads the full snapshot in every view. */
 export const LIGHT_SNAPSHOT=true;
 /** In a strip view (light snapshot), read the Spectrum view's snapshot
  * (statistic latest only) as prefetch work, at most once per
  * SPECTRUM_PREFETCH_MS, so a switch to Spectrum draws at once and then
- * refreshes; false disables it. 1.5 MB per read for 15 cross antennas. */
+ * refreshes; false disables it. 0.3 MB per read for 84 cross inputs. */
 export const SPECTRUM_PREFETCH=true;
 /** When it starts in Dynamic spectrum. 'frame': once the view's frame is drawn
  * (its strip table read), while no snapshot read and no strip download runs.

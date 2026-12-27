@@ -351,7 +351,7 @@ Live SNAP spectra (`/api/snap-workspace/spectra`) load at once, without waiting
 for the acquisition status. A newly finished read job forces one re-read; the
 previous spectra stay visible while it loads (`src/lib/snapLiveSpectra.ts`).
 Five seconds after another tab opens, an idle callback reads the live spectra
-once into the session read cache (about 0.7 MB gzip, 4.4 MB cache estimate), so
+once into the session read cache (about 0.5 MB for 10 boards), so
 SNAPs opens with data and then revalidates. It is skipped on Visibilities and
 SNAPs, under Save-Data and on 3G or slower links; failures leave no error.
 `/antennas` retains the legacy URL but no longer appears as a SNAP submenu.

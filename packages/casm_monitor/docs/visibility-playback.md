@@ -458,9 +458,9 @@ The Live page's dynamic spectra (Visibilities, Dynamic spectrum, autos and
 crosses) are coloured in the browser from immutable strips on the playback
 chunk grid, and so are the All pairs cells ([below](#all-pairs-from-strips)).
 The array snapshot then carries `images=none`, and in these two views also
-`spectra=none` (32 kB on the wire for 15 cross antennas instead of 1.54 MB;
-`LIGHT_SNAPSHOT=false` reads the full snapshot). A switch from Spectrum to a
-strip view draws from the same selection's full snapshot if it was read within
+`spectra=none&matrix=none` (about 20 kB on the wire for 84 inputs;
+`LIGHT_SNAPSHOT=false` reads the drawn quantity's spectra too). A switch from Spectrum to a
+strip view draws from the same selection's Spectrum snapshot if it was read within
 60 s, while its own light snapshot loads. So that a switch back to
 Spectrum still draws at once, a strip view reads the Spectrum view's snapshot
 (statistic latest) into the page's read cache as quiet prefetch work, at most

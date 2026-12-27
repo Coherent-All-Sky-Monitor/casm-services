@@ -12,6 +12,7 @@ import {ElevationStrip} from './ElevationStrip';
 import {rasterPlace} from './rasterPlace';
 import {elevationLines,stripHeight,SKY_SOURCES} from './skyEvents';
 import type {SkyEvents,SkySource} from './skyEvents';
+import type {CodeScale} from '../../lib/spectrumCodes';
 import {baselineComponents,baselineDescription,baselineMetres} from './baselineGeometry';
 import {boards,isProvisional} from './provisionalInputs';
 
@@ -28,8 +29,10 @@ export function BaselineLabel({antenna,reference}:{antenna:Antenna;reference:Ant
   </small>;
 }
 export type Tile = {src:string;scale:string;min:number;max:number;log:boolean;width:number;height:number;time_start?:number;time_end?:number;hover_url?:string};
-export type Panel = {input:number;pair:number[];is_auto:boolean;valid_fraction:number;spectra:Record<Quantity,{latest:(number|null)[];mean:(number|null)[]}>;images:Partial<Record<Quantity,Tile>>;power_images?:Partial<Record<PowerScale,Tile>>};
-export type Snapshot = {native_resolution?:boolean;channel_width_mhz?:number;preview_channel_width_mhz?:number;preview_channels?:number;inputs:Antenna[];default_inputs:number[];membership:{status:string;product_id:string|null};reference_input:number;reference:string;reference_altitude?:ReferenceAltitude;mode:string;panels:Panel[];freq_mhz:number[];t0:number;t1:number;samples:number;integration_s:number;matrix:Record<Quantity,(number|null)[][]>;provenance:Record<string,unknown>;
+export type Panel = {input:number;pair:number[];is_auto:boolean;valid_fraction:number;
+  /** The quantity asked for, as codes (lib/spectrumCodes.ts). */
+  spectra:Partial<Record<Quantity,{latest?:string;mean?:string}>>;images:Partial<Record<Quantity,Tile>>;power_images?:Partial<Record<PowerScale,Tile>>};
+export type Snapshot = {native_resolution?:boolean;channel_width_mhz?:number;preview_channel_width_mhz?:number;preview_channels?:number;inputs:Antenna[];default_inputs:number[];membership:{status:string;product_id:string|null};reference_input:number;reference:string;reference_altitude?:ReferenceAltitude;mode:string;panels:Panel[];freq_mhz:number[];t0:number;t1:number;samples:number;integration_s:number;spectrum_codes?:CodeScale;provenance:Record<string,unknown>;
   /** Provisional layout only (rebuiltLines). */
   provisional?:{date?:string|null;note?:string|null;id?:string}|null;positions_note?:string;selection_note?:string;
   not_correlated?:{packet_idx:number;label?:string|null;note:string}[];rewired?:{ts:number;note?:string|null}|null;reindexed?:{ts:number;note?:string|null}|null;frequency_note?:string|null;
@@ -64,13 +67,13 @@ export const quantityLabel = (q:Quantity) => QUANTITIES.find(([key])=>key===q)![
 export const quantityUnits = (q:Quantity) => q==='phase'?'rad':'counts';
 export const axisLabel = (q:Quantity) => `${quantityLabel(q)} (${quantityUnits(q)})`;
 
-export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{values:(number|null)[];freq:number[];quantity:Quantity;log?:boolean;range?:[number,number];powerScale?:PowerScale}) {
+export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{values:(number|null)[]|Float32Array;freq:number[];quantity:Quantity;log?:boolean;range?:[number,number];powerScale?:PowerScale}) {
   const [hover,setHover]=useState<number|null>(null);
   const target=useRef<SVGSVGElement>(null),clip=useId().replace(/:/g,'');
   const label=powerScale?powerLabel(powerScale):axisLabel(quantity);
   const base=useMemo(()=>{
     const transform=(v:number|null)=>powerScale?powerValue(v,powerScale):v==null||!Number.isFinite(v)||(log&&v<=0)?null:log?Math.log10(v):v;
-    const data=values.map(transform),finite=data.filter((v):v is number=>v!==null);
+    const data=Array.from(values,transform),finite=data.filter((v):v is number=>v!==null);
     let lo=range?transform(range[0])??0:Math.min(...finite),hi=range?transform(range[1])??1:Math.max(...finite);
     if(quantity==='phase'){lo=-Math.PI;hi=Math.PI;}
     else if(!Number.isFinite(lo)||!Number.isFinite(hi)){lo=0;hi=1;}
@@ -120,7 +123,7 @@ export function Spectrum({values,freq,quantity,log=false,range,powerScale}:{valu
       <path d={chart.path} clipPath={`url(#${clip})`}/>
     </svg>
     <RangeGesture target={target} region={[64/324,12/192,244/324,137/192]} nav={nav} onStart={()=>setHover(null)}/>
-    <span className="spectrum-readout">{hover!==null?`${freq[hover].toFixed(3)} MHz · ${number(powerScale?powerValue(values[hover],powerScale):values[hover])} ${powerScale==='db'?'dB':quantityUnits(quantity)}`:powerScale==='db'&&values.some(v=>v!==null&&Number.isFinite(v)&&v<=0)?'Non-positive power is blank in dB · use Linear':nav.context?.mode==='box'?'Drag to zoom · hover for values':'Hover for values'}</span>
+    <span className="spectrum-readout">{hover!==null?`${freq[hover].toFixed(3)} MHz · ${number(powerScale?powerValue(values[hover],powerScale):values[hover])} ${powerScale==='db'?'dB':quantityUnits(quantity)}`:powerScale==='db'&&Array.from(values).some(v=>v!==null&&Number.isFinite(v)&&v<=0)?'Non-positive power is blank in dB · use Linear':nav.context?.mode==='box'?'Drag to zoom · hover for values':'Hover for values'}</span>
   </div>;
 }
 

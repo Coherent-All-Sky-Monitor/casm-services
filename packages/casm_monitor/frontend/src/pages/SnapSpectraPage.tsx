@@ -16,6 +16,7 @@ import {SnapReadSchedule} from '../components/SnapReadSchedule';
 import {CasmLoadingFact} from '../components/CasmLoadingFact';
 import {InlinePlot} from '../components/PlotRange';
 import {LIVE_SPECTRA_URL, liveRefresh} from '../lib/snapLiveSpectra';
+import {boardSpectrum} from '../lib/spectrumCodes';
 import {boardHeading, inputSubtitle, inputTitle, notReadLine, provisionalLine} from '../lib/snapLabels';
 
 type Input = {key:string;ip:string;snap:number;slot:string|null;adc:number;station:string|null;antenna:number|null;functional:boolean;show_by_default?:boolean;packet_idx:number|null;board:Json;beamforming:boolean|null;label?:string|null;wiring?:string|null};
@@ -34,7 +35,7 @@ function Expanded(props:{input:Input;frame:Json;reference:Json|null;days:number;
   return <FigureZoom title={input.board.before_rewire?`${input.ip} · ADC ${input.adc} · before the rebuild`:input.label?`${input.label} · F-engine ${input.snap}`:`${input.station??'Unwired input'} · SNAP ${input.snap} ${input.slot?`SLOT ${input.slot} `:''}ADC ${input.adc}`} onClose={onClose} controls={<PowerScaleControl value={powerScale} onChange={onPowerScale}/> }>
     <div className="snap-expanded"><SpectrumClocks at={input.board.ts} lst={input.board.lst}/>
       {reference&&<p className="snap-comparison-caption">Blue: {stamp(input.board.ts)} · orange dashed: {reference.ts?stamp(reference.ts):'No comparison read for this board'}{reference.ts&&input.board.ts&&reference.eq_epoch!==input.board.eq_epoch?' · EQ/FFT settings differ':''}</p>}
-      <SnapPlot freq={frame.freq_mhz} values={input.board.spectra_db?.[input.adc]??null} reference={reference?.spectra_db?.[input.adc]} range={range} powerReference={powerReference} powerScale={powerScale}/>
+      <SnapPlot freq={frame.freq_mhz} values={boardSpectrum(frame,input.board,input.adc)} reference={boardSpectrum(frame,reference,input.adc)} range={range} powerReference={powerReference} powerScale={powerScale}/>
       <h4>Full-band power · {days}-day history</h4><p>Mean power across all 4096 channels · {powerScale==='db'?'dB':'native power'} · click a point to open its spectrum</p>
       {data?.history_start&&<p className="muted">History since {stamp(data.history_start)}</p>}
       {data?.rewired&&<p className="muted">{data.rewired.note} The dashed purple line marks the rebuild.</p>}
@@ -86,7 +87,7 @@ export default function SnapSpectraPage() {
   const rows=[...new Set(wired.map(i=>location(i).row).filter(row=>row>=0))].sort((a,b)=>b-a);
   const sharedRange=useMemo(()=>{
     const values:(number|null)[]=[];
-    for(const input of visible){values.push(...(input.board.spectra_db?.[input.adc]??[]));values.push(...(referenceFor(input.ip)?.spectra_db?.[input.adc]??[]));}
+    for(const input of visible){values.push(...(boardSpectrum(frame,input.board,input.adc)??[]));values.push(...(boardSpectrum(frame,referenceFor(input.ip),input.adc)??[]));}
     return powerScale==='linear'?linearPowerRange(values.map(dbToLinear)):snapRange(values,powerReference);
   },[visible,powerReference,powerScale,compare.data,comparing]);
   const pick=async(id:number,ts:number)=>{setError('');try{const snapshot=await snapshotForRead(id,ts);setSelected(snapshot);setMode('history');}catch(e){setError((e as Error).message);}};
@@ -118,7 +119,7 @@ export default function SnapSpectraPage() {
     return <article className={`snap-spectrum-card${input.beamforming?' in-beamforming':''}`} data-input-key={input.key} key={input.key}>
       <header><div><h4>{inputTitle(input)} {input.beamforming&&<span className="snap-bf-badge">Beamforming</span>}</h4><span>{inputSubtitle(input,b)}</span></div><button title="Hide this input" aria-label={`Hide SNAP ${input.snap} ADC ${input.adc}`} onClick={()=>toggle(input.key)}>−</button></header>
       <InlinePlot key={`${mode}/${powerScale}/${powerReference}/${comparing}/${reference?.ts??''}/${mode==='live'?'live':b.ts}`} onExpand={()=>setExpanded(input.key)}>
-        <SnapPlot freq={frame?.freq_mhz??[]} values={b.spectra_db?.[input.adc]??null} reference={reference?.spectra_db?.[input.adc]} range={sharedRange} powerReference={powerReference} powerScale={powerScale}/>
+        <SnapPlot freq={frame?.freq_mhz??[]} values={boardSpectrum(frame,b,input.adc)} reference={boardSpectrum(frame,reference,input.adc)} range={sharedRange} powerReference={powerReference} powerScale={powerScale}/>
       <footer className={b.ts===null||b.error||stale?'snap-warning':''}>{b.ts===null?'No read in this snapshot':`${stamp(b.ts)}${stale?' · STALE':''}`}
         {!!b.zero_channels?.[input.adc]&&<span> · {b.zero_channels[input.adc]} zero-power channels</span>}
         {!!b.invalid_channels?.[input.adc]&&<span> · {b.invalid_channels[input.adc]} invalid channels</span>}

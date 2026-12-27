@@ -14,8 +14,9 @@ import {useDelayedBusy,usePreparedView} from '../components/RefreshState';
 import {InlinePlot} from '../components/PlotRange';
 import {useStripWaterfalls,type StripView} from '../components/vis/useStripWaterfalls';
 import {noSamples,panelsOnScreen,repin} from '../components/vis/stripWaterfallModel';
-import {arraySnapshotUrl,readErrorShown,snapshotFreshness,stripInputsOf,stripWaterfalls,viewSnapshot,VIS_DEFAULTS as D,visStateKey,type VisSelection} from '../components/vis/visSelection';
+import {arraySnapshotUrl,otherSpectrumUrls,readErrorShown,snapshotFreshness,spectrumQuantity,stripInputsOf,stripWaterfalls,viewSnapshot,VIS_DEFAULTS as D,visStateKey,type VisSelection} from '../components/vis/visSelection';
 import {readCache} from '../lib/readCache';
+import {panelSpectrum} from '../lib/spectrumCodes';
 import {spectrumPrefetchUrl,useSpectrumPrefetch} from '../components/vis/useSpectrumPrefetch';
 import {LIGHT_SNAPSHOT,PAUSE_HIDDEN_STRIPS,SPECTRUM_PREFETCH,SPECTRUM_PREFETCH_MS,SPECTRUM_PREFETCH_START} from '../components/vis/stripSettings';
 import {expiredWindow,nightBlocked,nightLine,nightOn,restoreNight,windowText,type NightChoice,type NightEstimator,type NightTemplate,type NightWindow} from '../components/vis/nightTemplate';
@@ -133,8 +134,11 @@ export default function ArrayVisibilityPage() {
   const [matrixBusy,setMatrixBusy]=useState(false);
   // The all-boards page prefetches under the idle rules: boards further down still load.
   const frame=SPECTRUM_PREFETCH_START==='frame'&&view==='dynamic'&&!blocks;
-  useSpectrumPrefetch(spectrumPrefetchUrl({enabled:SPECTRUM_PREFETCH&&LIGHT_SNAPSHOT&&stripWaterfalls,view,statistic,playback,url:spectrumUrl,
-    busy:frame?!strips.shown||reading||preparing:busy,matrixBusy}),SPECTRUM_PREFETCH_MS,!frame);
+  const nextSpectrum=spectrumPrefetchUrl({enabled:SPECTRUM_PREFETCH&&LIGHT_SNAPSHOT&&stripWaterfalls,view,statistic,playback,url:spectrumUrl,
+    busy:frame?!strips.shown||reading||preparing:busy,matrixBusy});
+  // In Spectrum the snapshot holds one quantity: the others follow while the page is idle.
+  useSpectrumPrefetch(nextSpectrum?[nextSpectrum]:SPECTRUM_PREFETCH&&view==='spectrum'&&!playback&&!busy
+    ?otherSpectrumUrls({mode,quantity,view,reference,referenceInput,hours,band,powerScale,statistic}):[],SPECTRUM_PREFETCH_MS,!frame);
   const error=validationError||readErrorShown(readError,own)||imageError||strips.error;
   // Elevation strip on time axes only; one request per page (whole UTC days), none with the toggle off.
   const skyReason=barReasons(mode,view,stripWaterfalls).sky,skyOn=elevation&&elevationSources.length>0&&!skyReason&&!barReasons(mode,display.view,stripWaterfalls).sky;
@@ -192,7 +196,7 @@ export default function ArrayVisibilityPage() {
     const baseline=processed&&source.delayModel?baselineOf(source.strips?.rev.m.delay,a.packet_idx,data.reference_input):undefined;
     const flag=baselineFlag(baseline),note=baseline?fitNote(source.strips?.rev.m.delay,a.packet_idx,data.reference_input):'';
     // Strip waterfalls not listed yet: the axes around the loading shade.
-    const plot=view==='dynamic'?(tile||strip||stripWaterfalls&&!readError?<DynamicSpectrum tile={tile} strip={strip} data={data} zone={zone} quantity={quantity} valueLabel={autoPower?powerLabel(powerScale):processed?crossAxisLabel(axisLabel(quantity),quantity,own):undefined} fine={expanded} sky={skyEvents} skySources={elevationSources} skyExpanded={expanded} note={note}/>:<p>{readError?'Dynamic spectrum unavailable · refresh to retry.':'Loading dynamic spectrum…'}</p>):<Spectrum values={p.spectra[autoPower?'real':quantity]?.[statistic]??[]} freq={data.freq_mhz} quantity={quantity} log={log&&quantity==='amp'&&!autoPower} powerScale={autoPower?powerScale:undefined}/>;
+    const plot=view==='dynamic'?(tile||strip||stripWaterfalls&&!readError?<DynamicSpectrum tile={tile} strip={strip} data={data} zone={zone} quantity={quantity} valueLabel={autoPower?powerLabel(powerScale):processed?crossAxisLabel(axisLabel(quantity),quantity,own):undefined} fine={expanded} sky={skyEvents} skySources={elevationSources} skyExpanded={expanded} note={note}/>:<p>{readError?'Dynamic spectrum unavailable · refresh to retry.':'Loading dynamic spectrum…'}</p>):<Spectrum values={panelSpectrum(data,p,spectrumQuantity(data.mode,quantity),statistic)} freq={data.freq_mhz} quantity={quantity} log={log&&quantity==='amp'&&!autoPower} powerScale={autoPower?powerScale:undefined}/>;
     return <article className={`antenna-plot ${a.beamforming?'in-beamforming':''} ${expanded?'expanded':''}`} key={a.packet_idx} data-packet={a.packet_idx} style={expanded||shownArrangement!=='physical'?undefined:{gridColumn:location(a).col+1}}>
       <header><button className="plot-title" onClick={()=>setFocus(a.packet_idx)}>{a.station}{antennaTag(a)&&<small>{antennaTag(a)}</small>}<BaselineLabel antenna={a} reference={plotReference}/><small className="wiring-label">{wiringLabel(a)}</small></button><span title={plotReference?wiringLabel(plotReference):undefined}>{p.is_auto?'auto':`× ${plotReference?.station??'ref'}`}</span></header>
       {expanded?plot:<InlinePlot key={`${data.mode}/${data.reference}/${data.reference_input}/${quantity}/${view}/${statistic}/${log}/${powerScale}/${zone}/${source.hours}/${source.band.join(',')}/${source.night}/${source.nightEstimator}/${source.nightWindow}/${source.delayModel}`} onExpand={()=>setFocus(a.packet_idx)}>{plot}</InlinePlot>}

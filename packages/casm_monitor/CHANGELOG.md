@@ -15,6 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   to ten at a time instead of four, over the same SSH tunnel. Users change nothing.
 - The page asks for several waterfall strips in one request (`/api/science/array/strip-group`)
   and keeps the strips it received in the browser. A later visit downloads only new ones.
+- Spectra on the Visibilities and SNAPs pages come in steps of 0.01 dB (phase 0.1 deg), with
+  every channel, and only for the quantity shown: 0.35 MB instead of 5.8 MB for 84 crosses.
+  The API still sends full numbers by default.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed

@@ -228,8 +228,7 @@ test('activity: fetches count until their timing entry, a failure or the body wa
 
 test('the page\'s snapshot address and strip inputs come from shared helpers',()=>{
   const D=selection.VIS_DEFAULTS;
-  // The page's former inline snapshot address for its defaults.
-  assert.equal(selection.arraySnapshotUrl(D),'/api/science/array?resolution=full&statistic=latest&mode=auto&reference=raw&reference_input=8&hours=24&fmin=390.625&fmax=484.375&images=none');
+  assert.equal(selection.arraySnapshotUrl(D),'/api/science/array?resolution=full&statistic=latest&mode=auto&reference=raw&reference_input=8&hours=24&fmin=390.625&fmax=484.375&images=none&spectra=real&matrix=none');
   assert.match(selection.arraySnapshotUrl({...D,mode:'cross',view:'dynamic',referenceInput:9}),/statistic=latest&mode=cross&reference=raw&reference_input=9/);
   const data={inputs:[{packet_idx:8},{packet_idx:9},{packet_idx:31}],default_inputs:[31,8,40]};
   assert.deepEqual(selection.stripInputsOf(null,data),[31,8],'the beamforming preset, wired only');

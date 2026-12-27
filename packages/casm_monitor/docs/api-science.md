@@ -64,10 +64,15 @@ for positive real autos; phase at exactly zero visibility is undefined.
 `reference_input` (packet index, default 8), `hours` (0.1-24, default 24),
 `fmin`/`fmax` in MHz (390.625/484.375), and `images`:
 `all` (backward-compatible default), `none`, `real`, `imag`, `amp`, `phase`,
-`power_db`, or `power_linear`, and `spectra`: `all` (default) or `none`.
-`spectra=none` needs `images=none` (else 400) and returns the same reply with
-every panel's `spectra` empty (`{}`); it is cached as its own encoded body of
-the same numerical snapshot. It anchors to the newest cached sample,
+`power_db`, or `power_linear`, `spectra`: `all` (default), `none`, `real`,
+`imag`, `amp` or `phase`, and `matrix`: `all` (default) or `none`.
+Any value but `all` needs `images=none` (else 400). `spectra=none` returns the
+same reply with every panel's `spectra` empty (`{}`). A quantity name keeps only
+that quantity, with every channel, as one base64 string of fixed steps per
+spectrum: 0.01 dB for power (autos) and amplitude, 0.1 deg for phase, exact zeros
+and missing values. `spectrum_codes` holds the scale, `web/spectrum_codes.py` the
+format. `matrix=none` leaves out the all-pairs matrix. Each choice is cached as
+its own encoded body of the same numerical snapshot. The reply anchors to the newest cached sample,
 returns its actual date/time and sample count, and never substitutes wall time
 for stale data. With `reference=cyg-a` or `cas-a` the reply adds
 `reference_altitude`: `source`, `min_deg` and `max_deg` (elevation over the
@@ -85,15 +90,16 @@ all-pairs scalar matrix (retained for API compatibility, no longer displayed),
 and selection/provenance. The browser requests `images=none` for spectra, the
 matrix and dynamic spectra: it colours the dynamic spectra and the All pairs
 cells itself from `/api/science/array/strip`, described in
-[page waterfall strips](visibility-playback.md#page-waterfall-strips). For
-those two views it also sends `spectra=none` (`LIGHT_SNAPSHOT` in
-`frontend/src/components/vis/stripSettings.ts`): the 15-antenna cross snapshot
-is 32 kB on the wire instead of 1.54 MB. With the
+[page waterfall strips](visibility-playback.md#page-waterfall-strips). It
+always sends `matrix=none`, for those two views `spectra=none` (`LIGHT_SNAPSHOT`
+in `frontend/src/components/vis/stripSettings.ts`) and for spectra the drawn
+quantity (`real` for autocorrelation power): the 84-input snapshot is about 20 kB
+without spectra and 0.35 MB with one cross quantity, instead of 5.8 MB. The other
+quantities follow one by one while the page is idle, so a switch draws at once. With the
 frontend revert setting `PAGE_WATERFALLS='tiles'`, dynamic mode requests only
-its selected quantity or auto-power scale, as before. Unrequested `images`/`power_images` entries are absent, while all spectral
-quantities, input identities and cached channels remain present. Switching
-spectral quantity, input selection or panel order uses existing data. A new
-dynamic quantity can require one lazy request; matrix batches load separately
+its selected quantity or auto-power scale, as before. Unrequested `images`/`power_images` entries are absent, while the
+input identities and every cached channel remain present. Switching input
+selection or panel order uses existing data. A new dynamic quantity can require one lazy request; matrix batches load separately
 (`/api/science/array/pairs`, used for an All pairs matrix too large for strips,
 by the `MATRIX_WATERFALLS='tiles'` revert and by `scripts/check_strip_pixels.py
 --t0/--t1` and `--matrix`).

@@ -166,7 +166,7 @@ def frame(meta, body):
     return len(header).to_bytes(4, 'little') + header + body
 
 
-def log_codes(values, factor, signed, step):
+def log_codes(values, factor, signed, step, origin=CODE_ORIGIN_DB):
     """Fixed logarithmic codes of ``values`` (any shape), uint16."""
     a = np.asarray(values, dtype=float)
     finite = np.isfinite(a)
@@ -174,7 +174,7 @@ def log_codes(values, factor, signed, step):
     nonzero = magnitude > 0
     top = (0x7FFF if signed else 0xFFFF) - 2
     with np.errstate(divide='ignore'):
-        m = np.rint((factor * np.log10(np.where(nonzero, magnitude, 1.)) - CODE_ORIGIN_DB) / step)
+        m = np.rint((factor * np.log10(np.where(nonzero, magnitude, 1.)) - origin) / step)
     codes = (np.clip(m, 0, top) + 2).astype(np.uint16)
     if signed:
         codes[finite & (a < 0)] |= 0x8000

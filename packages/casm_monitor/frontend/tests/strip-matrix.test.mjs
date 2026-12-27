@@ -120,12 +120,12 @@ test('strip cache resize evicts least recently used strips outside the keep set'
   cache.resize(2000,new Set());assert.equal(cache.bytes,400);
 });
 
-test('views drawn from strips read the snapshot without spectra; the spectrum view keeps them',()=>{
+test('views drawn from strips read the snapshot without spectra; the spectrum view reads the drawn quantity',()=>{
   const D=selection.VIS_DEFAULTS;
-  assert.doesNotMatch(selection.arraySnapshotUrl(D),/spectra=/);
-  assert.match(selection.arraySnapshotUrl({...D,view:'dynamic'}),/&images=none&spectra=none$/);
-  assert.match(selection.arraySnapshotUrl({...D,mode:'cross',view:'matrix'}),/statistic=latest&mode=cross.*&images=none&spectra=none$/);
-  assert.match(selection.arraySnapshotUrl({...D,statistic:'mean'}),/statistic=mean.*&images=none$/);
+  assert.match(selection.arraySnapshotUrl(D),/&images=none&spectra=real&matrix=none$/);
+  assert.match(selection.arraySnapshotUrl({...D,view:'dynamic'}),/&images=none&spectra=none&matrix=none$/);
+  assert.match(selection.arraySnapshotUrl({...D,mode:'cross',view:'matrix'}),/statistic=latest&mode=cross.*&images=none&spectra=none&matrix=none$/);
+  assert.match(selection.arraySnapshotUrl({...D,statistic:'mean'}),/statistic=mean.*&images=none&spectra=real&matrix=none$/);
 });
 
 test('colour bins of code strips reuse a bounded table per scale and equal the float path',()=>{

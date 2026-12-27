@@ -11,7 +11,7 @@ test('live spectra request does not wait for the acquisition status',()=>{
   const call=page.match(/useSnapResource\(mode==='live'\?([^:]+):/);
   assert.ok(call,'live spectra URL expression');
   assert.equal(call[1],'LIVE_SPECTRA_URL');
-  assert.equal(LIVE_SPECTRA_URL,'/api/snap-workspace/spectra');
+  assert.equal(LIVE_SPECTRA_URL,'/api/snap-workspace/spectra?codes=true');
 });
 
 test('no decision until both the live frame and the status are loaded',()=>{

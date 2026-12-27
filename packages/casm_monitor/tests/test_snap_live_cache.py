@@ -156,6 +156,25 @@ def test_live_reply_bytes_and_gzip_framing(fixture):
                           'selected_at', 'selected_ids']
 
 
+def test_coded_spectra_reply_is_the_full_one_with_the_same_channels_in_steps(fixture):
+    from tests.test_spectrum_codes import decode
+    client, _, shards, _ = fixture
+    a = np.random.default_rng(3).uniform(1e-9, 1e-3, size=(12, 4096)).astype('float32')
+    a[3, :3] = [0, np.nan, -1]
+    save(shards, values=a)
+    full, coded = (client.get('/api/snap-workspace/spectra' + q).json() for q in ('', '?codes=true'))
+    assert coded.pop('spectrum_step_db') == .01
+    for old, new in zip(full['boards'], coded['boards']):
+        texts = new.pop('spectra_codes')
+        for row, text in zip(old.pop('spectra_db'), texts):
+            out = decode(text, dict(kind='linear', step=.01))
+            want = np.array(row, dtype=float)
+            assert out.shape == (4096,) and np.array_equal(np.isnan(out), np.isnan(want))
+            assert np.nanmax(np.abs(out - want)) <= .005 + 1e-4
+    assert coded == full
+    assert client.get('/api/snap-workspace/spectra').json()['boards'][0]['spectra_db'][3][:3] == [None] * 3
+
+
 def test_spectra_cache_hit_and_new_read_invalidation(fixture, monkeypatch):
     client, _, shards, _ = fixture
     first = save(shards, NOW - 900, np.full((12, 4096), 1e-8, dtype='float32'))
@@ -291,14 +310,14 @@ def test_prewarm_fills_live_caches_without_writes(fixture, monkeypatch):
     try:
         router = module.build_router(settings, reader)
         calls = []
-        original = module.spectra_json
-        monkeypatch.setattr(module, 'spectra_json', lambda db: calls.append(1) or original(db))
+        original = module.spectrum_codes.db_text
+        monkeypatch.setattr(module.spectrum_codes, 'db_text', lambda db: calls.append(1) or original(db))
         router.prewarm()
         assert len(calls) == 1
         app = FastAPI()
         app.include_router(router)
         with TestClient(app) as client:
-            assert client.get('/api/snap-workspace/spectra').json()['boards'][0]['spectra_db'][0][0] == -80
+            assert client.get('/api/snap-workspace/spectra?codes=true').json()['boards'][0]['spectra_codes']
             assert client.get('/api/snap-workspace/changes').status_code == 200
         assert len(calls) == 1  # The first visit reused the prewarmed spectra.
         assert store.query('SELECT COUNT(*) n FROM jobs')[0]['n'] == 0

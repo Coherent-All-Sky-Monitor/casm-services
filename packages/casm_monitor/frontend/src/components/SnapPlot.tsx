@@ -10,7 +10,7 @@ type Value = number | null;
 export type SnapTrend = {start:number; end:number; gap_s:number; rewired?:{ts:number;note:string}|null; points:{ts:number;shard_id:number;power_db:Value;eq_epoch:string|null;zero_channels:number|null;error:string|null}[]};
 
 /** Native-channel trace: no rebinning or normalization. Missing values break it. */
-function SnapPlotView({freq, values, reference, range, trend, powerReference=SNAP_REFERENCE_POWER,onSelect,selectedAt,difference=false,markers=[],compact=false,powerScale='db'}:{freq:number[];values:Value[]|Float32Array|null;reference?:Value[]|null;range:[number,number];trend?:SnapTrend;powerReference?:number;onSelect?:(id:number,ts:number)=>void;selectedAt?:number;difference?:boolean;markers?:number[];compact?:boolean;powerScale?:PowerScale}) {
+function SnapPlotView({freq, values, reference, range, trend, powerReference=SNAP_REFERENCE_POWER,onSelect,selectedAt,difference=false,markers=[],compact=false,powerScale='db'}:{freq:number[];values:Value[]|Float32Array|null;reference?:Value[]|Float32Array|null;range:[number,number];trend?:SnapTrend;powerReference?:number;onSelect?:(id:number,ts:number)=>void;selectedAt?:number;difference?:boolean;markers?:number[];compact?:boolean;powerScale?:PowerScale}) {
   const host=useRef<HTMLDivElement>(null), clip=useId().replace(/:/g,'');
   const target=useRef<SVGSVGElement>(null);
   const [width,setWidth]=useState(350),[fitHeight,setFitHeight]=useState(150),[hover,setHover]=useState('');
@@ -58,7 +58,7 @@ function SnapPlotView({freq, values, reference, range, trend, powerReference=SNA
       <g clipPath={`url(#${clip})`}>
         {difference&&<line className="snap-axis" x1={left} x2={right} y1={y(0)} y2={y(0)}/>}
         {markers.map(f=><line key={f} className="snap-feature-marker" x1={x(f)} x2={x(f)} y1={top} y2={bottom}><title>{f.toFixed(3)} MHz · fine-channel excursion</title></line>)}
-        {!trend&&reference&&<path className="snap-reference" d={trace(freq,reference.map(display))}/>}
+        {!trend&&reference&&<path className="snap-reference" d={trace(freq,Array.from(reference,display))}/>}
         <path className="snap-trace" d={trace(axis,line,trend?.points.map(p=>p.eq_epoch))}/>
         {trend&&selectedAt!=null&&<line className="snap-selected-time" x1={x(selectedAt)} x2={x(selectedAt)} y1={top} y2={bottom}/>}
         {trend?.rewired&&trend.rewired.ts>t0&&trend.rewired.ts<t1&&<g className="snap-rewired"><line x1={x(trend.rewired.ts)} x2={x(trend.rewired.ts)} y1={top} y2={bottom}><title>{trend.rewired.note}</title></line><text x={x(trend.rewired.ts)+(x(trend.rewired.ts)<right-90?4:-4)} y={top+11} textAnchor={x(trend.rewired.ts)<right-90?'start':'end'}>Array rebuilt</text></g>}

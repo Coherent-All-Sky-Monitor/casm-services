@@ -609,7 +609,10 @@ def test_snapshot_without_spectra_is_the_full_reply_less_spectra(native, setting
     assert full['panels'] and all(p['spectra'] for p in full['panels'])
     assert light == dict(full, panels=[dict(p, spectra={}) for p in full['panels']])
     assert read(images='none') == full  # the full body is still served beside the light one
-    for extra in (dict(images='amp', spectra='none'), dict(images='none', spectra='some')):
+    bare = read(images='none', spectra='none', matrix='none')
+    assert light['matrix'] and bare == {k: v for k, v in light.items() if k != 'matrix'}
+    for extra in (dict(images='amp', spectra='none'), dict(images='none', spectra='some'), dict(images='amp', spectra='amp'),
+                  dict(images='amp', matrix='none'), dict(images='none', matrix='some')):
         with pytest.raises(HTTPException) as e:
             read(**extra)
         assert e.value.status_code == 400
@@ -622,6 +625,29 @@ def test_snapshot_without_spectra_is_the_full_reply_less_spectra(native, setting
                                                                 statistic='latest', images='none', spectra='none'))
     assert r.status_code == 200 and r.json() == light
     assert TestClient(app).get('/api/science/array', params=dict(images='amp', spectra='none')).status_code == 400
+
+
+@pytest.mark.parametrize('mode', ['auto', 'cross'])
+@pytest.mark.parametrize('statistic', ['latest', 'mean'])
+def test_snapshot_of_one_quantity_holds_its_spectra_in_steps(native, settings, store, mode, statistic):
+    from tests.test_spectrum_codes import decode
+
+    def read(**extra):
+        return json.loads(gzip.decompress(science_array.snapshot(
+            settings, store, hours=24, mode=mode, reference_input=8, resolution='full', statistic=statistic, images='none', **extra)))
+    full = read()
+    for quantity in science_array.QUANTITIES:
+        coded = read(spectra=quantity)
+        scale = coded.pop('spectrum_codes')
+        for old, new in zip(full['panels'], coded['panels']):
+            assert list(new['spectra']) == [quantity]
+            assert list(new['spectra'][quantity]) == (['latest', 'mean'] if statistic == 'mean' else ['latest'])
+            for kind, text in new['spectra'][quantity].items():
+                want, out = np.array(old['spectra'][quantity][kind], dtype=float), decode(text, scale)
+                assert out.shape == (NCHAN,) and np.array_equal(np.isnan(out), np.isnan(want))
+                close = np.isclose(out, want, rtol=0 if quantity == 'phase' else 1.2e-3, atol=9e-4 if quantity == 'phase' else 0)
+                assert (close | np.isnan(want)).all()
+        assert dict(coded, panels=[dict(p, spectra={}) for p in coded['panels']]) == science_array.without_spectra(full)
 
 
 def test_table_requests_with_an_end_skip_the_playback_manifest_until_a_strip_is_refused(native, monkeypatch):

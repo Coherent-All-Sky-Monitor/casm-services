@@ -31,8 +31,8 @@ export class LinkRate {
   }
 }
 
-/** The array snapshot (0.6 MB autos, 1.5 MB crosses), read before every view;
- * the first non-hover strip when no snapshot sample exists. */
+/** An array snapshot of 256 kB or more (cross spectra), else the first
+ * non-hover strip reply. */
 export const linkRate=new LinkRate({snapshot:url=>/\/api\/science\/array\?/.test(url),minBytes:256*1024,
   strip:url=>/\/api\/science\/array\/strip(-group)?\?/.test(url)&&!/[?&]encoding=hover/.test(url),stripMinBytes:64*1024,keep:5});
 

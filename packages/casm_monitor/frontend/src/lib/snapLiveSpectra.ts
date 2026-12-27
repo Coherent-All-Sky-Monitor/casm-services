@@ -2,7 +2,7 @@
  * The acquisition status no longer gates the first request; it only decides
  * when the shown spectra are older than the newest finished read job.
  */
-export const LIVE_SPECTRA_URL='/api/snap-workspace/spectra';
+export const LIVE_SPECTRA_URL='/api/snap-workspace/spectra?codes=true';
 
 // A read job finishes seconds after its last board read; 120 s is ample and
 // shorter than the 300 s minimum between manual reads.

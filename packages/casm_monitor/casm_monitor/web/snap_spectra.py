@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
-from . import json_parts
+from . import json_parts, spectrum_codes
 from .movie_transport import pack, movie_response
 from .snap_read_index import SnapReadIndex
 
@@ -40,9 +40,9 @@ MAX_RECORDS = 20000
 READ_BUDGET = 512 * 1024**2
 PLAYBACK_READ_BUDGET = 2 * 1024**3
 PLAYBACK_MAX_READS = 4096
-# Encoded 12 x 4096 spectra per saved read: ~437 KB JSON + ~131 KB deflated,
-# charged as 2 x 437 KB + 256 B. 16 MiB admits 19 board reads (3.8 five-board
-# snapshots: live, a comparison and history steps); true use <= 16 MiB.
+# Encoded 12 x 4096 spectra per saved read, charged as twice their text: 131 KB in
+# steps (the pages) or 437 KB as dB numbers. 16 MiB admits 63 board reads of the
+# pages: six snapshots of ten boards (live, a comparison and history steps).
 SPECTRA_CACHE_BYTES = 16 * 1024**2
 # One change assessment per board key; 12 small result dicts each.
 CHANGE_CACHE_ENTRIES = 16
@@ -484,7 +484,7 @@ def build_router(settings, reader):
         stat = metadata.stat()
         return (row['id'], row['path'], row['shape'], row['dtype'], stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
-    def spectra_part(row):
+    def spectra_part(row, coded=False):
         """Encoded spectra and channel counts of one saved read, cached by shard identity.
 
         Errors are those of ``load``: the stat-keyed lookup never replaces them.
@@ -492,7 +492,7 @@ def build_router(settings, reader):
         nonlocal spectra_bytes
         try:
             preflight(row)
-            key = shard_key(row)
+            key = (*shard_key(row), coded)
         except (OSError, HTTPException):
             key = None
         if key is not None:
@@ -502,7 +502,7 @@ def build_router(settings, reader):
                     spectra_parts.move_to_end(key)
                     return found
             with prepared_lock:
-                ready = prepared.get(key)
+                ready = prepared.get(key[:-1])
         else:
             ready = None
         if ready is not None:
@@ -511,7 +511,8 @@ def build_router(settings, reader):
             data = load(row)
             db = power_db(data)
             zeros, invalid = np.sum(data == 0, axis=1), np.sum(~np.isfinite(data) | (data < 0), axis=1)
-        part = json_parts.Fragment(spectra_json(db).encode(), (zeros.tolist(), invalid.tolist()))
+        body = json_parts.dumps(spectrum_codes.db_text(db)) if coded else spectra_json(db)
+        part = json_parts.Fragment(body.encode(), (zeros.tolist(), invalid.tolist()))
         if key is not None and part.nbytes <= SPECTRA_CACHE_BYTES:
             with spectra_lock:
                 old = spectra_parts.pop(key, None)
@@ -523,7 +524,10 @@ def build_router(settings, reader):
         return part
 
     @router.get('/spectra')
-    def spectra(request: Request, at: float | None = None, archive: bool = False, ids: str | None = None):
+    def spectra(request: Request, at: float | None = None, archive: bool = False, ids: str | None = None,
+                codes: bool = False):
+        """Newest or selected saved spectra. ``codes`` sends them in 0.01 dB steps
+        (spectrum_codes, every channel) as ``spectra_codes`` instead of ``spectra_db``."""
         if at is not None and not math.isfinite(at):
             raise HTTPException(400, 'Select a finite acquisition time')
         if at is not None and before_rewire(settings, at):
@@ -555,6 +559,7 @@ def build_router(settings, reader):
         # for board spectra and never proof of sample-exact PPS alignment.
         vis = read_latest_vis(settings)
         result, fragments = [], []
+        field = 'spectra_codes' if codes else 'spectra_db'
         snapshot = index.snapshot() if selected is None else None
         for board in boards():
             ip = board['ip']
@@ -577,14 +582,15 @@ def build_router(settings, reader):
                         latest_attempt=latest.get(ip, {}).get('ts'),
                         latest_errors=latest.get(ip, {}).get('errors', {}),
                         control_status=control_status(latest.get(ip, {})),
-                        integration_s=integration_seconds(row), error=None, spectra_db=None, zero_channels=None)
+                        integration_s=integration_seconds(row), error=None, zero_channels=None)
+            item[field] = None
             item.update(board_health(board, latest.get(ip, {}), vis, now, interval))
             if row and rewire_applies(board, row['t0']):
                 item.update(rewire_labels(board))
             if row:
                 try:
-                    part = spectra_part(row)
-                    item['spectra_db'] = json_parts.placeholder(len(fragments))
+                    part = spectra_part(row, codes)
+                    item[field] = json_parts.placeholder(len(fragments))
                     fragments.append(part)
                     item['zero_channels'], item['invalid_channels'] = (list(v) for v in part.extra)
                 except Exception as exc:
@@ -596,6 +602,7 @@ def build_router(settings, reader):
         content = dict(boards=result, at=at, lst=saved_lst(at), freq_mhz=json_parts.placeholder(len(fragments)),
                        channels=4096, units='dB re 1 native power unit (not dBm)',
                        configured_interval_s=interval, selected_at=at, selected_ids=ids,
+                       **({'spectrum_step_db': spectrum_codes.STEP_DB} if codes else {}),
                        **rebuild_fields(settings))
         return json_parts.response(request, json_parts.body_parts(content, fragments + [freq_fragment()]))
 
@@ -930,7 +937,7 @@ def build_router(settings, reader):
             for row in records(board['ip'], start=start, last=True, snapshot=snapshot):
                 saved_lst(row['t0'])
                 try:
-                    spectra_part(row).deflated
+                    spectra_part(row, coded=True).deflated
                 except Exception:
                     pass  # The request reports this read's error itself.
         changes()
