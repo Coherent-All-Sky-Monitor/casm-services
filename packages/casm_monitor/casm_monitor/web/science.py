@@ -698,6 +698,8 @@ def build_router(settings, reader):
     router.playback_store = register_playback(router, settings, reader)
     from .visibility_strips import register_routes as register_strips
     register_strips(router, router.playback_store, router.opening_view)
+    from .pair_map import register_routes as register_pair_map
+    register_pair_map(router, router.playback_store)
     from .sky_events import register_routes as register_sky
     register_sky(router)
 

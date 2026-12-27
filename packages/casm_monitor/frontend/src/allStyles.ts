@@ -12,6 +12,7 @@ import './spectrum-clocks.css';
 import './power-scale.css';
 import './snap-playback.css';
 import './visibility-playback.css';
+import './pair-map.css';
 import './fun-facts.css';
 import './search.css';
 import './injections.css';

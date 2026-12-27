@@ -1,0 +1,25 @@
+.pair-map {background:#fff;color:#252a31;padding:12px 14px 10px;border-radius:3px;clear:both;}
+.pair-map-tools {display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;}
+.pair-map-choice,.pair-map-zoom {display:flex;align-items:center;gap:0;}
+.pair-map-choice>span {font-size:12px;color:#5b6570;margin-right:7px;}
+/* The doubled class outranks the page's own button rules. */
+.pair-map.pair-map button {min-height:28px;padding:3px 10px;font-size:12px;border:1px solid #bac3cd;border-radius:0;background:#f5f7f9;color:#252a31;}
+.pair-map.pair-map button:hover:not(:disabled,[aria-pressed=true]) {background:#e8edf2;}
+.pair-map.pair-map button:focus-visible,.pair-map canvas:focus-visible {outline:2px solid #1f4e84;outline-offset:1px;}
+.pair-map.pair-map .pair-map-choice button+button,.pair-map.pair-map .pair-map-zoom button+output,.pair-map.pair-map .pair-map-zoom output+button {border-left:0;margin-left:0;}
+.pair-map.pair-map .pair-map-choice button[aria-pressed=true] {background:#1f4e84;border-color:#1f4e84;color:#fff;}
+.pair-map-zoom {margin-left:auto;}
+.pair-map-zoom output {min-width:44px;text-align:center;font-size:12px;line-height:26px;border:1px solid #bac3cd;border-left:0;border-right:1px solid #bac3cd;}
+.pair-map.pair-map .pair-map-zoom button:last-child {margin-left:8px;}
+.pair-map.pair-map button:disabled {opacity:.45;cursor:default;}
+.pair-map p.pair-map-status,.pair-map p.pair-map-note {max-width:none;margin:8px 0;font-size:12px;line-height:1.45;color:#454d57;}
+.pair-map-figure {position:relative;width:100%;}
+.pair-map-figure canvas {display:block;cursor:crosshair;}
+.pair-map-figure.dragging canvas {cursor:grabbing;}
+.pair-map-tip {position:absolute;z-index:3;pointer-events:none;max-width:250px;padding:7px 10px;background:#fffffff2;border:1px solid #98a3af;color:#252a31;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums;}
+.pair-map-tip>* {display:block;}
+.pair-plot-choice {display:flex;}
+.figure-modal .pair-plot-choice button {border-radius:0;}
+.figure-modal .pair-plot-choice button+button {border-left:0;}
+.figure-modal .pair-plot-choice button[aria-pressed=true] {background:#1f4e84;border-color:#1f4e84;color:#fff;}
+.pair-plot-status {font-size:12px;color:#454d57;}

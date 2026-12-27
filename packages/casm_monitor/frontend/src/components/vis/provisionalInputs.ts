@@ -1,7 +1,7 @@
 /** Visibilities on a provisional layout: inputs named by element and pol, slot
  * and ADC (`station` holds the full label), no antenna numbers, no positions.
  * Above PAGE_LIMIT inputs Dynamic spectrum and History draw every board as its
- * own block (boardBlocks), All pairs one board at a time (pageOf). */
+ * own block (boardBlocks), All pairs with a delay model one board at a time (pageOf). */
 type Input={packet_idx:number;antenna?:number|null;station?:string|null;snap?:number|null;slot?:string|null;adc?:number|null;plank?:string|null;provisional?:boolean;pol?:string|null};
 
 export type PolChoice='both'|'P1'|'P2';
@@ -57,7 +57,7 @@ export function pageOf(chosen:readonly number[],inputs:readonly Input[],board:st
 /** Text above the board buttons: `blocks` for the all-boards page (jump links), else the All pairs board selector. */
 export const pageLine=(blocks:boolean,limit=PAGE_LIMIT)=>blocks
   ?`More than ${limit} inputs are selected. Every board is drawn at native resolution and loads as it scrolls into view; the buttons jump to a board.`
-  :`More than ${limit} inputs are selected. All pairs shows one board at a time, at native resolution.`;
+  :`More than ${limit} inputs are selected. With a delay model, All pairs shows one board at a time.`;
 
 /** One block of the all-boards page: the chosen inputs of one board (at most
  * `limit`, by ADC), its heading and its anchor id. */
