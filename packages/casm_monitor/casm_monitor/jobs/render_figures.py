@@ -1,5 +1,5 @@
 """The ``render_figures`` job: renders the Vis, SNAPs, Observation and
-Candidates-funnel PNGs.
+Candidates-funnel PNGs, and computes each transit of Source history once.
 
 Moved here from ``FigureCollector`` (2026-09-09): the collector process runs
 under ``MemoryMax=8G`` and rendering 16 figures concurrently off a whole 24 h
@@ -42,6 +42,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+
 from ..config import Settings, load_settings
 from ..store import Store
 from ..store.shards import ensure_contained, safe_name
@@ -54,7 +57,7 @@ log = logging.getLogger("casm_monitor.jobs.render_figures")
 MAX_WORKERS = 2
 BASE_REFS = ("raw", "sun")
 
-TARGETS = ("vis", "snaps", "cands", "observation")
+TARGETS = ("transits", "vis", "snaps", "cands", "observation")
 RETIRED_TARGETS = ("imaging",)
 
 
@@ -1151,6 +1154,48 @@ def _render_cands(store: Store, settings: Settings) -> dict[str, Any]:
 
 
 
+# -- Source history: beams on the Sun, Cyg A, Cas A and Tau A ----------------
+def _render_transits(store: Store, settings: Settings) -> dict[str, Any]:
+    """Compute each listed transit that has no stored figure, the newest first.
+
+    A transit is listed when its four hours are complete. A reason why it has
+    no figure is stored in its place for the page, and tried again next time."""
+    from ..web import source_transits as st
+
+    started = time.time()
+    listed = []
+    for source in st.SOURCES:
+        found = st.catalog(settings, store, source)
+        if found["calibration"] is None:
+            return {"skipped": "no deployed calibration"}
+        listed += [(row, source, found["calibration"]["id"]) for row in found["transits"]]
+    listed.sort(key=lambda item: -item[0]["transit_unix"])
+    n_rendered = 0
+    failed: dict[str, str] = {}
+    for row, source, calibration_id in listed:
+        if (st.figure_root(settings) / row["cache_key"] / "figure.json").is_file():
+            continue
+        try:
+            figure, files = st.snapshot(settings, store, source, row["date"], calibration_id)
+            files["figure.json"] = json.dumps(jsonable_encoder(figure), allow_nan=False).encode()
+            n_rendered += 1
+        except Exception as exc:  # one transit must not stop the others
+            log.exception("render_figures: transit %s %s failed", source, row["date"])
+            refusal = isinstance(exc, HTTPException)
+            reason = str(exc.detail) if refusal else f"The computation of this transit failed ({type(exc).__name__})."
+            failed[f"{source} {row['date']}"] = reason
+            files = {"refused.json": json.dumps(
+                {"status": exc.status_code if refusal else 500, "detail": reason}).encode()}
+        st.store_figure(settings, row["cache_key"], files)
+    n_removed = st.discard_figures(settings, {row["cache_key"] for row, _, _ in listed})
+    render_s = round(time.time() - started, 3)
+    store.put_scalar("figures.transits.render_s", render_s)
+    store.put_scalar("figures.transits.n_rendered", n_rendered)
+    store.put_scalar("figures.transits.n_failed", len(failed))
+    return {"render_s": render_s, "n_listed": len(listed), "n_rendered": n_rendered, "n_removed": n_removed,
+            "failed": failed}
+
+
 # -- job entry point --------------------------------------------------------
 def run(params: dict[str, Any]) -> dict[str, Any]:
     """Job entry point (runs in the job subprocess, see jobs/run_job.py)."""
@@ -1168,6 +1213,14 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {"reason": reason, "targets": targets, "skipped": skipped}
     try:
         started = time.time()
+        if "transits" in targets:
+            print("render_figures: rendering transits", flush=True)
+            try:
+                result["transits"] = _render_transits(store, settings)
+            except Exception as exc:  # the other targets still render
+                log.exception("render_figures: transits failed")
+                result["transits"] = {"error": f"{type(exc).__name__}: {exc}"}
+            print(f"render_figures: transits done: {result['transits']}", flush=True)
         if "observation" in targets:
             from ..figures.observation import render_observation
             result["observation"] = render_observation(store, settings)

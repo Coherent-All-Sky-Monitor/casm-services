@@ -27,7 +27,9 @@
 .transit-curves text { fill: #27313c; font-size: 11px; }
 .transit-curves .curve-axis { stroke: #27313c; stroke-width: 1; }
 .transit-curves .curve-guide { stroke: #e5e7eb; stroke-width: 1; }
-.transit-curves .curve-trace { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.transit-curves .curve-trace { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.transit-curves .curve-trace.chosen { stroke-width: 3; }
+.transit-curves .curve-pick { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .transit-curves .curve-point { stroke: #fff; stroke-width: 2; }
 .transit-curves .curve-transit { stroke: #555; stroke-dasharray: 4 3; }
 .transit-curves .curve-crosshair { stroke: #9aa3ad; }
@@ -35,7 +37,16 @@
 .transit-curves .curve-readout i, .transit-days i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
 .transit-days { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .source-history-page .transit-days button { padding: 5px 10px; font-size: 12px; background: #fff; color: #17212d; border: 1px solid #aebed1; }
-.transit-day-picture { padding-top: 14px; }
+.source-history-page .transit-days button[aria-pressed="true"] { background: #dbe6f5; border-color: #1b64be; font-weight: 600; }
+.figure-modal .transit-days { justify-content: center; margin: 8px 0 0; }
+.figure-modal .transit-days button { padding: 5px 10px; font-size: 12px; }
+.figure-modal .transit-days button[aria-pressed="true"] { outline: 2px solid #88a9d3; }
+.transit-picture { background: #fff; }
+.transit-picture > p { margin: 0; padding: 10px 14px 12px 70px; color: #27313c; font-size: 12px; font-weight: 600; }
+.transit-picture > p i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+.transit-entry .transit-picture .array-dynamic { grid-template-rows: 280px auto auto; }
+/* Fewer screen rows than channels: average them. The default, pixelated, drops channels. */
+.transit-picture .dynamic-raster > img { image-rendering: auto; }
 .history-earlier { margin-top: 28px; }
 .history-earlier h3 { font-size: 16px; font-weight: 500; margin: 0 0 10px; }
 .history-table { overflow-x: auto; border: 1px solid var(--hairline); border-radius: 6px; }

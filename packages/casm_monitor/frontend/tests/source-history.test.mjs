@@ -3,7 +3,7 @@ import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
 const load=name=>import(tsModule(new URL(`../src/lib/${name}.ts`,import.meta.url)));
 const {splitDays,headlinePlot,leadRow}=await load('sourceHistory');
-const {curvePath,curvePoints,nearest,powerRange,sinceTransit}=await load('transitCurves');
+const {curvePath,curvePoints,nearest,powerRange,sinceTransit,transitHours}=await load('transitCurves');
 
 const plot=url=>({headline_artifact:{url}});
 const data={array_since:'2026-12-18',sources:[{attempts:[
@@ -45,6 +45,10 @@ test('all days share one power axis',()=>{
   const [lo,hi]=powerRange([curve,{cross_power:[10,null]}]);
   assert.ok(lo<-2&&lo>-4&&hi>10&&hi<12);
   assert.deepEqual(powerRange([]),[0,1]);
+});
+test('the curve has the time edges of the picture under it',()=>{
+  assert.deepEqual(transitHours({time_start:1000-7230,time_end:1000+7170},1000),[-7230/3600,7170/3600]);
+  assert.equal(transitHours({},1000),null);
 });
 test('the readout says how far a sample is from the transit',()=>{
   assert.deepEqual([-1.5,0,.4].map(sinceTransit),['1:30 before the transit','At the transit','0:24 after the transit']);

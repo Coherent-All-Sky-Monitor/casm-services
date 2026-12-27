@@ -78,6 +78,10 @@ stay in memory until a visitor asks for them, so an unwatched monitor writes no
 files. The thread only reads the production store and contacts no hardware.
 `CASM_MONITOR_READY_REPLIES=0` disables it; replies are then computed on request.
 
+The transits of Source history are computed by the scheduled `render_figures` job
+instead, in its own process: one takes about 14 s of work, and stored files survive a
+restart ([details](api-commissioning.md)).
+
 ## Plots as WebP
 
 Plots are saved and served as PNG. When a browser draws one in a page, the server

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from casm_io.site import site_path, site_value
 
@@ -320,8 +320,13 @@ def build_router(wiki: Path | None = None) -> APIRouter:
 
     @router.get('/api/sources/transits/{source}/{day}')
     def transit(request: Request, source: str, day: str, calibration_id: str = Query(..., pattern=r'^[0-9a-f]{32}$')):
-        from .source_transits import snapshot
-        return snapshot(request.app.state.settings, request.app.state.reader, source, day, calibration_id)
+        from .source_transits import saved_figure
+        return Response(saved_figure(request.app.state.settings, source, day, calibration_id), media_type='application/json')
+
+    @router.get('/api/sources/transits/files/{key}/{name}')
+    def transit_file(request: Request, key: str, name: str):
+        from .source_transits import saved_file
+        return saved_file(request.app.state.settings, key, name)
 
     @router.get('/api/sources/{key}/attempts/{attempt_id}/artifacts/{artifact_id}')
     def artifact(key: str, attempt_id: str, artifact_id: str):

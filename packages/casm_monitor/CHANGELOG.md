@@ -23,10 +23,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   fields that stood beside `source` and `date` are in its entries.
 - Source history shows folds and visibility sources only. Ledger rows about single pulses are left out.
 - Source history shows only the plots that answer a question. The Sun, Cyg A, Cas A and Tau A have one
-  chart per polarization with a line per day, instead of twelve panels; a day opens its
-  time-frequency picture. The large folds are of the array as it is now. Earlier dates and
+  chart per polarization with a line per day, and under it the time-frequency picture of the
+  chosen day, on the same time axis and with all 3072 channels instead of 128 averages. The large folds are of the array as it is now. Earlier dates and
   non-detections are lines of a table; the notes name the folder of the other saved figures.
   The search box is gone: every source has a button.
+- Each transit of the Sun, Cyg A, Cas A and Tau A is computed once in the background, by the
+  scheduled figures job, and stored: the first visitor no longer waits 16 to 32 s, also after a
+  restart. Until then the page says that it is not ready yet. `GET /api/sources` gives `ready` for
+  each transit; `GET /api/sources/transits/{source}/{day}` gives the address of each picture and of
+  its values, and no `preview`.
 - The transit curves are the median over the channels, before the mean, so narrow interference
   makes no jumps. `GET /api/sources` gives `array_since`, the first date of the array as it is now.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north

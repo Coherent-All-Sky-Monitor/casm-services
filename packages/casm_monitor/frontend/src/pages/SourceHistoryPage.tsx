@@ -16,11 +16,11 @@ const GROUPS:{title:string; how:string; sources:Source[]}[] = [
       {name:'B1133', label:'B1133+16', about:'B1133+16 is a nearby pulsar with a double-peaked pulse. Period 1.188 s, DM 4.8 pc/cm³.'},
       {name:'Crab', label:'Crab pulsar', about:'The Crab pulsar (B0531+21) has a main pulse and a second pulse 0.4 turns later. Period 33.9 ms, DM 56.7 pc/cm³.'}]},
   {title:'Sources in the visibilities',
-    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line. Each day has its own line: when they lie on each other, the array did not change. The power is the median over the channels, so narrow interference does not show, and no background is taken off, so it need not be zero away from the source. Click a day for its picture in time and frequency.',
+    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line. Each day has its own line: when they lie on each other, the array did not change. The power is the median over the channels, so narrow interference does not show, and no background is taken off, so it need not be zero away from the source. The picture under the curve shows one day at every channel; its button or its line in the chart chooses the day.',
     sources:[
       {name:'Sun', about:'The Sun is by far the brightest radio source in the sky.'},
       {name:'Cyg A', about:'Cygnus A is a radio galaxy, one of the two brightest radio sources in the night sky.'},
-      {name:'Cas A', about:'Cassiopeia A is a supernova remnant, one of the two brightest radio sources in the night sky. In December 2026 only pol 2 shows it cross.'},
+      {name:'Cas A', about:'Cassiopeia A is a supernova remnant, one of the two brightest radio sources in the night sky. In December 2026 pol 2 shows it cross; pol 1 shows it from 405 to 428 MHz only, so in its picture and not in its curve.'},
       {name:'Tau A', about:'Taurus A is the Crab Nebula, the supernova remnant around the Crab pulsar.'}]},
 ];
 

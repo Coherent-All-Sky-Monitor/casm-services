@@ -465,12 +465,15 @@ and Tau A). A pulsar shows the saved fold of each detection of the array as it i
 now, with its S/N, time, beam and antennas (`lib/foldText.ts`). Earlier dates and
 non-detections are lines of a table. The others use a stationary beam at transit,
 ±2 hours, and show one chart per polarization with a line per day
-(`components/TransitCurves.tsx`): the median over the native channels. A day
-opens its dynamic spectrum in the zoom viewer. Negative cross-power and missing
+(`components/TransitCurves.tsx`): the median over the native channels. Under it
+stands the dynamic spectrum of the chosen day at every channel; `transitHours`
+gives the curve the time edges of that picture, and the plot margins of both are
+the same (70 px left, 14 px right), so they line up. Negative cross-power and missing
 data are retained. These are tests of visibility phasing with the current
 calibration, not hardware-weight readback.
 Completed windows are capped at three per source and cached in browser storage;
-switching sources preserves figures and pending reads. Only the small catalogue
+switching sources preserves figures and pending reads. The server computes a
+transit in the background; a row with `ready: false` is not asked for. Only the small catalogue
 polls, every five minutes while selected. The calibration follows uploaded
 weights through the deployment ledger, never a newly generated trial file.
 The title/location scale up to 68/25 px on desktop. Overview, Visibilities and

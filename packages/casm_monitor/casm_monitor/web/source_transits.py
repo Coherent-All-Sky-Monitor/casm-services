@@ -1,43 +1,44 @@
-"""Read-only fixed transit beams from bounded, native cached visibilities.
+"""Fixed transit beams from bounded, native cached visibilities.
 
 Apply the current ledger calibration at native channels, one beam per
-polarization. No solve, voltage/filterbank read, acquisition or persistent write.
+polarization. No solve, voltage/filterbank read or acquisition. The
+``render_figures`` job computes each transit once (:func:`snapshot`) and stores
+it; the page reads the stored one (:func:`saved_figure`), so no visitor waits.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import re
-import threading
-import time
-from collections import OrderedDict
+import shutil
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from ..collectors import rowmap
 from ..collectors.vis import DT_S, STREAM_FULL
 from ..observation import file_identity
-from ..vis_ops import block_mean
+from ..store.shards import _fsync_tree, ensure_contained
 from .science import select_layout
-from .science_array import _LOCK, finite_list, image_tile
+from .science_array import finite_list, image_tile
 from .science_transit import calibration_catalog, native_inputs
 from .vis import VisStore, _shard_meta_times
+from .visibility_hover import hover_store
 
 SOURCES = {'sun': 'Sun', 'cyg_a': 'Cyg A', 'cas_a': 'Cas A', 'tau_a': 'Tau A'}
 HALF_WINDOW = 7200
 MAX_DAYS = 7
 MAX_TRANSITS = 3
 MAX_ANTENNAS = 64  # one polarization of the correlator
-# One read of a window. Each holds the display-cube lock shared with
-# Visibilities, so a short read keeps that page from waiting.
-READ_BYTES = 128 * 1024**2
-FIGURE_VERSION = 'stationary-cross-power-v5-median'
-_CACHE: OrderedDict[tuple, dict] = OrderedDict()
-_TRANSIT_LOCK = threading.Lock()
+READ_BYTES = 128 * 1024**2  # one read of a window
+PICTURE_WIDTH = 800  # pixels; repeated columns keep the edges of an integration sharp when a browser scales
+FIGURE_VERSION = 'stationary-cross-power-v6-native'
+NOT_READY = 'This transit is not ready yet. New transits are computed every 30 minutes.'
 
 
 def source_key(query: str) -> str | None:
@@ -115,6 +116,42 @@ def pol_mappings(layout, cal):
     return [(pol, pols[pol], files[pol]) for pol in pols]
 
 
+def figure_key(source, day, cal, layout) -> str:
+    """Identity of a figure: a new calibration, layout or figure version gives a new one."""
+    signature = json.dumps([FIGURE_VERSION, source, day, cal, file_identity(layout['path'])], sort_keys=True)
+    return hashlib.sha256(signature.encode()).hexdigest()
+
+
+def figure_root(settings) -> Path:
+    return ensure_contained(Path(settings.store_root)/'figures'/'transits', settings.store_root)
+
+
+def store_figure(settings, key, files: dict[str, bytes]) -> None:
+    """Store the files of a figure as one folder that is there complete or not at all."""
+    root = figure_root(settings)
+    folder, new, old = root/key, root/f'.new-{key}', root/f'.old-{key}'
+    for left in (new, old):
+        shutil.rmtree(left, ignore_errors=True)
+    new.mkdir(parents=True)
+    for name, body in files.items():
+        (new/name).write_bytes(body)
+    _fsync_tree(new)
+    if folder.exists():
+        os.replace(folder, old)
+    os.replace(new, folder)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def discard_figures(settings, keep) -> int:
+    """Remove the stored figures that no catalog lists, with what a stopped job left."""
+    root, removed = figure_root(settings), 0
+    for folder in root.iterdir() if root.is_dir() else ():
+        if folder.is_dir() and folder.name not in keep:
+            shutil.rmtree(folder)
+            removed += 1
+    return removed
+
+
 def catalog(settings, reader, source: str) -> dict:
     if source not in SOURCES:
         raise HTTPException(404, 'Unknown visibility source')
@@ -149,10 +186,9 @@ def catalog(settings, reader, source: str) -> dict:
                 if refusal:
                     refusals.append(refusal)
                     continue
-                signature = json.dumps([FIGURE_VERSION, source, date, cal,
-                                        file_identity(layout['path'])], sort_keys=True)
-                rows.append(dict(date=date, transit_unix=peak, t0=times[0], t1=times[-1],
-                                 cache_key=hashlib.sha256(signature.encode()).hexdigest(),
+                key = figure_key(source, date, cal, layout)
+                rows.append(dict(date=date, transit_unix=peak, t0=times[0], t1=times[-1], cache_key=key,
+                                 ready=(figure_root(settings)/key).is_dir(),
                                  samples=len(times), partial=times[0] > peak-HALF_WINDOW+DT_S
                                  or times[-1] < peak+HALF_WINDOW-DT_S))
                 if len(rows) == MAX_TRANSITS:
@@ -224,15 +260,13 @@ def window_spectrum(settings, reader, mapping, ants, cal, pointing, rows, t0, t1
     most = max(3, min(26, READ_BYTES // (3072*8*(len(ants)*(len(ants)+1)//2))))
     groups = min(int(np.ceil(len(stamps)/most)), len(stamps)//3)
     for group in np.array_split(stamps, groups):
-        # The array-overview read lock: no simultaneous large display cubes.
-        with _LOCK:
-            data, compact, shards, size = native_inputs(reader, mapping, ants, float(group[0]), float(group[-1]),
-                                                        settings, preserve_missing=True)
-            if not np.isfinite(compact.dataframe[['x_m','y_m','z_m']].to_numpy()).all():
-                raise HTTPException(409, 'Dated layout has missing antenna positions')
-            power, mask = beam_spectrum(data, compact, cal, pointing)
-            axis, stamped = np.asarray(data['freq_mhz']), np.asarray(data['time_unix'])
-            del data, compact
+        data, compact, shards, size = native_inputs(reader, mapping, ants, float(group[0]), float(group[-1]),
+                                                    settings, preserve_missing=True)
+        if not np.isfinite(compact.dataframe[['x_m','y_m','z_m']].to_numpy()).all():
+            raise HTTPException(409, 'Dated layout has missing antenna positions')
+        power, mask = beam_spectrum(data, compact, cal, pointing)
+        axis, stamped = np.asarray(data['freq_mhz']), np.asarray(data['time_unix'])
+        del data, compact  # one group in memory at a time
         if freq is not None and (not np.array_equal(freq, axis) or not np.array_equal(good, mask)):
             raise HTTPException(409, 'Native channel axis or calibration mask changed across the window')
         freq, good = axis, mask
@@ -240,88 +274,124 @@ def window_spectrum(settings, reader, mapping, ants, cal, pointing, rows, t0, t1
         times.append(stamped)
         total_bytes += size
         used.update((r['id'],r) for r in shards)
-        time.sleep(.005)  # a page that waits for the lock gets it before the next read
     times = np.concatenate(times)
     if np.any(np.diff(times) <= 0):
         raise HTTPException(409, 'Overlapping native integrations across transit chunks')
     return np.concatenate(parts), good, times, freq, list(used.values()), total_bytes
 
 
-def snapshot(settings, reader, source: str, day: str, calibration_id: str) -> dict:
-    from bf_weights_generator import load_calibration_weights
-    from casm_vis_analysis.sources import source_altaz
+def transit_inputs(settings, source, day, calibration_id) -> tuple[float, dict, dict]:
+    """Transit time, calibration and layout of a figure.
+
+    Only the current calibration, never user-supplied paths or a quiet
+    fallback to a different one after a deployment changes."""
     peak = transit_time(source, day)
-    # Only allow the current catalogue, never user-supplied paths or a quiet
-    # fallback to a different calibration after a deployment changes.
     item = calibration(settings)
     if item is None or item['id'] != calibration_id:
         raise HTTPException(409, 'Current calibration changed or is unavailable; refresh source history')
+    layout, refusal = transit_layout(settings, peak-HALF_WINDOW, peak+HALF_WINDOW)
+    if refusal:
+        raise HTTPException(409, refusal)
+    return peak, item, layout
+
+
+def saved_figure(settings, source: str, day: str, calibration_id: str) -> bytes:
+    """The stored figure of a transit, as JSON. Without one, the reason."""
+    _, item, layout = transit_inputs(settings, source, day, calibration_id)
+    folder = figure_root(settings)/figure_key(source, day, item, layout)
+    if (folder/'figure.json').is_file():
+        return (folder/'figure.json').read_bytes()
+    if not (folder/'refused.json').is_file():
+        raise HTTPException(404, NOT_READY)
+    reason = json.loads((folder/'refused.json').read_text())
+    raise HTTPException(reason['status'], reason['detail'])
+
+
+def saved_file(settings, key: str, name: str) -> Response:
+    """A picture of a stored figure, or the numbers behind it. The key names their content."""
+    if not re.fullmatch('[0-9a-f]{64}', key) or not re.fullmatch(r'(all|pol[12])\.(webp|png|values)', name):
+        raise HTTPException(404, 'Unknown transit file')
+    path = figure_root(settings)/key/name
+    if not path.is_file():
+        raise HTTPException(404, 'This transit is no longer stored; refresh source history')
+    values = name.endswith('.values')
+    return Response(path.read_bytes(), media_type='application/octet-stream' if values else f'image/{path.suffix[1:]}',
+                    headers={'Cache-Control': 'private, max-age=604800, immutable',
+                             **({'Content-Encoding': 'gzip'} if values else {})})
+
+
+def waterfall(power, stamps, t0, t1, url, name) -> tuple[dict, dict[str, bytes]]:
+    """``(tile, files)``: the picture of every channel over the whole window,
+    empty where the day has no data, and the values under the pointer."""
+    before = stamps[0]-DT_S*np.arange((stamps[0]-t0)//DT_S, 0, -1)
+    after = stamps[-1]+DT_S*np.arange(1, (t1-stamps[-1])//DT_S+1)
+    empty = [np.full((len(t), power.shape[1]), np.nan) for t in (before, after)]
+    tile = image_tile(np.concatenate([empty[0], power, empty[1]]), np.concatenate([before, stamps, after]),
+                      'real', min_width=PICTURE_WIDTH)
+    kind, _, picture = tile['src'].partition(';base64,')
+    suffix = kind.rpartition('/')[2]
+    values = hover_store.response(tile['hover_url'].rpartition('=')[2]).body
+    files = {f'{name}.{suffix}': base64.b64decode(picture), f'{name}.values': values}
+    return {**tile, 'src': f'{url}/{name}.{suffix}', 'hover_url': f'{url}/{name}.values'}, files
+
+
+def snapshot(settings, reader, source: str, day: str, calibration_id: str) -> tuple[dict, dict[str, bytes]]:
+    """``(figure, files)`` of a transit. It reads about 3.5 GB: for the background job only."""
+    from bf_weights_generator import load_calibration_weights
+    from casm_vis_analysis.sources import source_altaz
+    peak, item, layout = transit_inputs(settings, source, day, calibration_id)
     if any(f['size'] > 32 * 1024**2 for f in item['files']):
         raise HTTPException(400, 'Calibration exceeds the 32 MiB metadata limit')
     t0, t1 = peak-HALF_WINDOW, peak+HALF_WINDOW
-    layout, refusal = transit_layout(settings, t0, t1)
-    if refusal:
-        raise HTTPException(409, refusal)
     identity = file_identity(layout['path'])
     rows = VisStore(settings, reader).shards.list(STREAM_FULL, t0=t0, t1=t1)
     if not rows:
         raise HTTPException(404, 'Native visibility cache unavailable for this transit')
-    key = (str(settings.store_root), source, day, json.dumps([item, identity], sort_keys=True),
-           tuple((r['id'], r['t1']) for r in rows))
-    if key in _CACHE:
-        return _CACHE[key]
-    # One transit at a time; a second request for it finds it in the cache.
-    with _TRANSIT_LOCK:
-        if key in _CACHE:
-            return _CACHE[key]
-        altitude, azimuth = source_altaz(source, np.array([peak]))
-        pointing = (float(altitude[0]), float(azimuth[0]))
-        pols, shard_ids, read_bytes = [], set(), 0
-        for pol, mapping, solution in pol_mappings(layout, item):
-            cal = load_calibration_weights(solution['path'])
-            ants = list(map(int, cal.ant_ids))
-            wired = set(mapping.dataframe.loc[mapping.dataframe.functional == 1, 'antenna_id'].astype(int))
-            if not 2 <= len(ants) <= MAX_ANTENNAS or len(set(ants)) != len(ants) or not set(ants) <= wired:
-                raise HTTPException(409, 'All calibration antennas must be distinct and wired in the dated layout; no silent subset')
-            power, good, times, freq, used, size = window_spectrum(
-                settings, reader, mapping, ants, cal, pointing, rows, t0, t1)
-            if not np.isfinite(power).any():
-                raise HTTPException(404, 'No complete calibrated cross-baseline samples for this transit')
-            preview = block_mean(power, 128)
-            # The median over the native channels: narrow interference moves the
-            # mean of the band and not the median. A missing good-channel
-            # measurement leaves a gap, not a changed band.
-            broadband = np.median(power[:, good], axis=1)
-            shard_ids.update(r['id'] for r in used)
-            read_bytes += size
-            pols.append(dict(pol=pol, antenna_ids=ants, samples=len(times), calibration=Path(solution['path']).name,
-                             t0=float(times[0]), t1=float(times[-1]), integration_s=DT_S, freq_mhz=freq.tolist(),
-                             tile=image_tile(preview, times, 'real'),
-                             preview=dict(time_unix=times.tolist(), freq_mhz=block_mean(freq,128).tolist(),
-                                          cross_power=finite_list(preview)),
-                             light_curve=dict(time_unix=times.tolist(), cross_power=finite_list(broadband),
-                                              channels=int(good.sum()),
-                                              freq_range_mhz=[float(freq[good].min()), float(freq[good].max())])))
-        unchanged = all(file_identity(f['path']) == {k: f[k] for k in ('path', 'size', 'mtime_ns')} for f in item['files'])
-        if not unchanged or file_identity(layout['path']) != identity:
-            raise HTTPException(409, 'Calibration or layout changed during the read; refresh source history')
-        first, last = min(p['t0'] for p in pols), max(p['t1'] for p in pols)
-        result = dict(source=source, name=SOURCES[source], date=day, transit_unix=peak, pols=pols,
-                      beam_mode='stationary_transit', window_hours=2*HALF_WINDOW/3600,
-                      pointing=dict(alt_deg=pointing[0], az_deg=pointing[1], time_unix=peak),
-                      partial=bool(first > t0+DT_S or last < t1-DT_S), calibration=item,
-                      details=dict(beam='Stationary at the source transit alt/az; signed cross-only power, autos excluded',
-                                   units='Calibration-weighted correlator counts, not Jy',
-                                   calibration_policy='Current ledger calibration applied to every displayed date, not the calibration deployed on that date',
-                                   background='No static or off-source subtraction',
-                                   averaging='Calibration and beamforming at native channels, then frequency-only display averaging to 128 bins',
-                                   light_curve='Median over the fixed set of usable native channels; no time smoothing; missing good channels leave null samples',
-                                   pointing='Fixed geometric phasing plus the current calibration; not a replay of uploaded quantized hardware weights',
-                                   window='±2 hours around transit; native reads in groups of at most 26 integrations; no raw archive fallback',
-                                   gaps='Missing baselines propagate to missing beam samples; no antenna substitution or file-boundary exclusion',
-                                   native_channels=len(freq), layout={**layout, **identity},
-                                   stream=STREAM_FULL, shard_ids=sorted(shard_ids), selected_read_bytes=read_bytes))
-        _CACHE[key] = result
-        while len(_CACHE) > 12:
-            _CACHE.popitem(last=False)
-        return result
+    altitude, azimuth = source_altaz(source, np.array([peak]))
+    pointing = (float(altitude[0]), float(azimuth[0]))
+    url = f'/api/sources/transits/files/{figure_key(source, day, item, layout)}'
+    pols, files, shard_ids, read_bytes = [], {}, set(), 0
+    for pol, mapping, solution in pol_mappings(layout, item):
+        cal = load_calibration_weights(solution['path'])
+        ants = list(map(int, cal.ant_ids))
+        wired = set(mapping.dataframe.loc[mapping.dataframe.functional == 1, 'antenna_id'].astype(int))
+        if not 2 <= len(ants) <= MAX_ANTENNAS or len(set(ants)) != len(ants) or not set(ants) <= wired:
+            raise HTTPException(409, 'All calibration antennas must be distinct and wired in the dated layout; no silent subset')
+        power, good, times, freq, used, size = window_spectrum(
+            settings, reader, mapping, ants, cal, pointing, rows, t0, t1)
+        if not np.isfinite(power).any():
+            raise HTTPException(404, 'No complete calibrated cross-baseline samples for this transit')
+        tile, stored = waterfall(power, times, t0, t1, url, 'all' if pol is None else f'pol{pol}')
+        files.update(stored)
+        # The median over the native channels: narrow interference moves the
+        # mean of the band and not the median. A missing good-channel
+        # measurement leaves a gap, not a changed band.
+        broadband = np.median(power[:, good], axis=1)
+        shard_ids.update(r['id'] for r in used)
+        read_bytes += size
+        pols.append(dict(pol=pol, antenna_ids=ants, samples=len(times), calibration=Path(solution['path']).name,
+                         t0=float(times[0]), t1=float(times[-1]), integration_s=DT_S, freq_mhz=freq.tolist(),
+                         tile=tile,
+                         light_curve=dict(time_unix=times.tolist(), cross_power=finite_list(broadband),
+                                          channels=int(good.sum()),
+                                          freq_range_mhz=[float(freq[good].min()), float(freq[good].max())])))
+    unchanged = all(file_identity(f['path']) == {k: f[k] for k in ('path', 'size', 'mtime_ns')} for f in item['files'])
+    if not unchanged or file_identity(layout['path']) != identity:
+        raise HTTPException(409, 'Calibration or layout changed during the read; refresh source history')
+    first, last = min(p['t0'] for p in pols), max(p['t1'] for p in pols)
+    figure = dict(source=source, name=SOURCES[source], date=day, transit_unix=peak, pols=pols,
+                  beam_mode='stationary_transit', window_hours=2*HALF_WINDOW/3600,
+                  pointing=dict(alt_deg=pointing[0], az_deg=pointing[1], time_unix=peak),
+                  partial=bool(first > t0+DT_S or last < t1-DT_S), calibration=item,
+                  details=dict(beam='Stationary at the source transit alt/az; signed cross-only power, autos excluded',
+                               units='Calibration-weighted correlator counts, not Jy',
+                               calibration_policy='Current ledger calibration applied to every displayed date, not the calibration deployed on that date',
+                               background='No static or off-source subtraction',
+                               averaging='Calibration, beamforming and picture at native channels',
+                               light_curve='Median over the fixed set of usable native channels; no time smoothing; missing good channels leave null samples',
+                               pointing='Fixed geometric phasing plus the current calibration; not a replay of uploaded quantized hardware weights',
+                               window='±2 hours around transit; native reads in groups of at most 26 integrations; no raw archive fallback',
+                               gaps='Missing baselines propagate to missing beam samples; no antenna substitution or file-boundary exclusion',
+                               native_channels=len(freq), layout={**layout, **identity},
+                               stream=STREAM_FULL, shard_ids=sorted(shard_ids), selected_read_bytes=read_bytes))
+    return figure, files

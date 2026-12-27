@@ -41,7 +41,7 @@ def test_imaging_never_dispatched_including_legacy_jobs(settings, monkeypatch, t
             seen.append(target)
             return {}
         return render
-    for target in ("vis", "snaps", "cands"):
+    for target in ("transits", "vis", "snaps", "cands"):
         monkeypatch.setattr(rf, "_render_" + target, renderer(target))
     monkeypatch.setattr(observation, "render_observation", renderer("observation"))
     result = rf.run({"targets": targets})
@@ -144,7 +144,7 @@ def test_scheduler_submits_render_figures_job(settings, store):
     assert len(jobs) == 1
     assert jobs[0]["kind"] == RENDER_FIGURES_KIND
     params = json.loads(jobs[0]["params"])
-    assert set(params["targets"]) == {"observation", "vis", "snaps", "cands"}
+    assert set(params["targets"]) == {"transits", "observation", "vis", "snaps", "cands"}
     assert params["reason"] == "scheduled"
     job_id = store.latest_scalar("figures.scheduled_job_id")
     assert job_id is not None

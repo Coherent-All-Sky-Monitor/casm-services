@@ -3,6 +3,7 @@
 Use existing native shards and the catalogued calibration. No cal/weights build,
 archive scan or persistent visibility cache. Report only in the preview directory.
 """
+import gzip
 import json
 import sys
 from urllib.request import ProxyHandler, build_opener
@@ -29,6 +30,14 @@ def main():
     def get(path):
         with opener.open(URL+path,timeout=240) as response:
             return json.load(response)
+    def pictured(path):
+        # The values under the picture, one row per integration; gaps are empty rows.
+        with opener.open(URL+path,timeout=240) as response:
+            raw = response.read()
+            raw = gzip.decompress(raw) if response.headers.get('content-encoding') == 'gzip' else raw
+        size = int.from_bytes(raw[:4],'little')
+        meta = json.loads(raw[4:4+size])
+        return np.array(meta['times']),np.frombuffer(raw[4+size:],'<f4').reshape(meta['shape'])
     settings = load_settings()
     reader = Store(settings.db_path,read_only=True,store_root=settings.store_root)
     report = {}
@@ -41,7 +50,7 @@ def main():
             assert [f['pol'] for f in beam['pols']] == [pol for pol,_,_ in layouts]
             for figure,(pol,layout,solution) in zip(beam['pols'],layouts):
                 name = source if pol is None else f'{source} pol {pol}'
-                stamps = np.array(figure['preview']['time_unix'][:3])
+                stamps = np.array(figure['light_curve']['time_unix'][:3])
                 cal = load_calibration_weights(solution['path'])
                 ants = list(map(int,cal.ant_ids))
                 packets = [layout.packet_index(a) for a in ants]
@@ -71,11 +80,11 @@ def main():
                 direct=np.einsum('tfi,tfij,tfj->tf',steering,matrix,steering.conj()).real
                 direct[:,~good]=np.nan
                 assert len(freq)==3072
-                expected=np.nanmean(direct.reshape(len(times),128,24),axis=2)
-                actual=np.array(figure['preview']['cross_power'][:3],dtype=float)
-                np.testing.assert_array_equal(np.isfinite(actual),np.isfinite(expected))
-                error=float(np.nanmax(np.abs(actual-expected)))
-                scale=float(np.nanmax(np.abs(expected)))
+                shown_times,shown=pictured(figure['tile']['hover_url'])
+                actual=shown[np.isin(shown_times,stamps)].astype(float)
+                np.testing.assert_array_equal(np.isfinite(actual),np.isfinite(direct))
+                error=float(np.nanmax(np.abs(actual-direct)))
+                scale=float(np.nanmax(np.abs(direct)))
                 assert error/max(scale,1)<3e-6,(name,error,scale)
                 expected_curve=np.median(direct[:,good],axis=1)
                 actual_curve=np.array(figure['light_curve']['cross_power'][:3],dtype=float)
@@ -92,7 +101,7 @@ def main():
                     distances=np.abs(offsets[(offsets*sign>0)&(model<=.1)])/60
                     shoulders[label]=float(distances.min()) if len(distances) else None
                 report[name]=dict(utc_date=day,integrations=len(times),antennas=ants,
-                    channels=len(freq),preview_bins=128,calibration=figure['calibration'],
+                    channels=len(freq),calibration=figure['calibration'],
                     max_abs_error=error,max_abs_expected=scale,scaled_error=error/max(scale,1),
                     beam_mode=beam['beam_mode'],
                     band_median_max_abs_error=float(np.nanmax(np.abs(actual_curve-expected_curve))),

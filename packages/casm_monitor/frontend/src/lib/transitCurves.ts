@@ -36,3 +36,7 @@ export function sinceTransit(hours:number) {
   const minutes = Math.round(Math.abs(hours)*60);
   return minutes===0?'At the transit':`${Math.floor(minutes/60)}:${String(minutes%60).padStart(2,'0')} ${hours<0?'before':'after'} the transit`;
 }
+
+/** The edges of a time-frequency picture in hours from the transit. */
+export const transitHours = (tile:{time_start?:number;time_end?:number},transit:number):[number,number]|null =>
+  tile.time_start===undefined||tile.time_end===undefined?null:[(tile.time_start-transit)/3600,(tile.time_end-transit)/3600];

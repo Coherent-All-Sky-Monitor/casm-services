@@ -38,7 +38,12 @@ def main():
             assert charts.locator('h3').all_text_contents() == (['Pol 1','Pol 2'] if pols == 2 else ['All antennas'])
             assert catalog['calibration']['name'] in page.locator(shown+' .history-cal').inner_text()
             assert page.locator(shown).get_by_label('Show',exact=True).count() == 0
-            assert page.locator(shown+' .dynamic-raster').count() == 0  # A time-frequency picture opens on a click.
+            # Under each curve the picture of the latest day, on the same time axis.
+            drawn = '([s,n])=>{const i=[...document.querySelectorAll(s+" .dynamic-raster > img")];return i.length===n&&i.every(x=>x.complete&&x.naturalWidth>0)}'
+            page.wait_for_function(drawn,arg=[shown,pols])
+            pictures = charts.locator('.dynamic-raster > img')
+            assert pictures.evaluate_all('i=>i.map(x=>x.naturalHeight)') == [3072]*pols  # every channel
+            assert charts.locator('.transit-days button[aria-pressed="true"]').count() == pols
             for chart in charts.all():
                 assert chart.locator('.transit-days button').count() == expected
                 colours = chart.locator('.curve-trace').evaluate_all('paths=>paths.map(p=>p.getAttribute("stroke"))')
@@ -46,6 +51,12 @@ def main():
                 assert 'Power (weighted counts)' in chart.inner_text() and 'Hours from the transit' in chart.inner_text()
                 assert no_overlap(chart.locator('.curve-time-tick'),'x') >= 3
                 assert no_overlap(chart.locator('.curve-power-tick'),'y') >= 3
+                assert 'Frequency (MHz)' in chart.inner_text() and 'every channel' in chart.inner_text()
+                assert 'Beam cross-power (weighted counts)' in chart.inner_text() and 'Real(V)' not in chart.inner_text()
+                edges = chart.evaluate('''e=>{const at=(s,k)=>e.querySelector(s).getBoundingClientRect()[k];
+                    return [[at('.dynamic-raster','left'),at('.curve-axis','left')],[at('.dynamic-raster','right'),at('.curve-axis','right')],
+                            [at('.dynamic-marker > span','left'),at('.curve-transit','left')]]}''')
+                assert all(abs(a-b) <= 1.5 for a,b in edges),edges
             plot = charts.first.locator('svg')
             box = plot.bounding_box()
             plot.hover(position=dict(x=box['width']*.55,y=box['height']*.5))
@@ -56,19 +67,34 @@ def main():
             assert 'autos excluded' in notes.inner_text() and 'not Jy' in notes.inner_text()
             notes.locator('summary').click()
             page.mouse.move(0,0)
-            page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}.png'))
-            charts.first.locator('.plot-zoom-trigger').click()
+            page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}.png'),full_page=True)
+            # A button changes the day in both polarizations, a line too.
+            before = pictures.evaluate_all('i=>i.map(x=>x.src)')
+            charts.last.locator('.transit-days button').last.click()
+            page.wait_for_function(drawn,arg=[shown,pols])
+            assert expected == 1 or not set(before) & set(pictures.evaluate_all('i=>i.map(x=>x.src)'))
+            oldest = charts.last.locator('.transit-days button').last.inner_text()
+            assert all(oldest in t for t in charts.locator('.transit-picture > p').all_text_contents())
+            charts.first.locator('.curve-pick').first.dispatch_event('click')
+            assert page.get_by_role('dialog').count() == 0
+            assert expected == 1 or oldest not in charts.first.locator('.transit-picture > p').inner_text()
+            raster = charts.first.locator('.dynamic-raster')
+            raster.hover(position=dict(x=100,y=100))
+            readout = page.locator('.dynamic-hover-readout')
+            readout.get_by_text('weighted counts').wait_for()
+            assert 'MHz' in readout.inner_text()
+            page.mouse.move(0,0)
+            raster.click()
             dialog = page.get_by_role('dialog')
             assert dialog.locator('.curve-trace').count() == expected
+            assert dialog.locator('.dynamic-raster').count() == 1 and dialog.locator('.dynamic-marker').count() == 1
             assert 'cross-power only' in dialog.inner_text()
             page.get_by_role('button',name='Zoom in',exact=True).click()
             assert page.get_by_label('Display zoom').inner_text() == '150%'
-            page.keyboard.press('Escape')
-            charts.last.locator('.transit-days button').first.click()
-            page.wait_for_function('(()=>{const i=document.querySelector("dialog .dynamic-raster > img");return i&&i.naturalWidth>0})()')
-            assert dialog.locator('.dynamic-marker').count() == 1
-            assert 'Frequency (MHz)' in dialog.inner_text()
-            assert 'Beam cross-power (weighted counts)' in dialog.inner_text() and 'Real(V)' not in dialog.inner_text()
+            page.get_by_role('button',name='Fit',exact=True).click()
+            dialog.locator('.transit-days button').last.click()
+            page.wait_for_function('(()=>{const i=document.querySelector("dialog .dynamic-raster > img");return i&&i.complete&&i.naturalWidth>0})()')
+            assert oldest in dialog.locator('h3').inner_text()
             assert no_overlap(dialog.locator('.dynamic-frequency > span'),'y') >= 8
             assert no_overlap(dialog.locator('.dynamic-time > span'),'x') >= 3
             page.screenshot(path=str(OUT/'screenshots'/f'source-transits-{catalog["source"]}-day.png'))
@@ -112,7 +138,7 @@ def main():
         browser.close()
     (OUT/'source-transits-browser.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
-    print('Passed: one line per day, axes, readout, calibration, zoom, day picture, mobile, missing-cal state and B0329 separation')
+    print('Passed: one line per day, the picture of every day under it on the same axis, readouts, calibration, zoom, mobile, missing-cal state and B0329 separation')
 
 
 if __name__ == '__main__':

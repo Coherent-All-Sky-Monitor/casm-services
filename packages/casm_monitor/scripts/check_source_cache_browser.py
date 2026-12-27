@@ -12,10 +12,10 @@ PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0l
 def main():
     dates = ['2026-09-24','2026-09-23','2026-09-22']
     cal = {'id':'a'*32,'name':'deployed.h5','path':'/fixture/deployed.h5'}
-    reads, errors, blocked = Counter(), [], []
+    reads, errors, blocked, not_ready = Counter(), [], [], set()
     def row(source,day):
         t = datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()+43200
-        return dict(date=day,transit_unix=t,cache_key=f'{source}-{day}-{cal["id"]}',t0=t-7200,t1=t+7200)
+        return dict(date=day,transit_unix=t,cache_key=f'{source}-{day}-{cal["id"]}',t0=t-7200,t1=t+7200,ready=day not in not_ready)
 
     def route_api(route):
         url = urlparse(route.request.url)
@@ -66,17 +66,29 @@ def main():
         keys = page.evaluate('async()=> (await (await caches.open("casm-transit-figures-v1")).keys()).map(r=>r.url)')
         sun_keys = [k for k in keys if '/sun/' in k]
         assert len(sun_keys)==3 and not any('2026-09-22' in k for k in sun_keys)
+        # A new transit that the background job has not computed yet: the page
+        # says so and asks for nothing.
+        dates[:] = ['2026-09-26','2026-09-25','2026-09-24']
+        not_ready.add('2026-09-26')
+        page.reload(wait_until='domcontentloaded')
+        page.get_by_role('button',name='Sun',exact=True).click(force=True)
+        page.get_by_text('not ready yet').wait_for()
+        assert reads['sun']==4 and page.get_by_role('status').filter(has_text='Loading').count()==0
+        not_ready.clear()
+        page.reload(wait_until='domcontentloaded')
+        choose('Sun')
+        assert reads['sun']==5
         # A newly uploaded deployment changes the cal identity; a trial build
         # does not change this catalogue (covered by the Python ledger test).
         cal['id']='b'*32
         cal['name']='new-deployed.h5'
         page.reload(wait_until='domcontentloaded')
         choose('Sun')
-        assert reads['sun']==7,'New deployed calibration should refresh all three dates'
+        assert reads['sun']==8,'New deployed calibration should refresh all three dates'
         assert not errors,errors
         assert not blocked,blocked
         browser.close()
-    print('PASS: instant source return, browser-reload cache, three-date eviction, deployment invalidation; no hardware requests')
+    print('PASS: instant source return, browser-reload cache, three-date eviction, a transit not ready yet, deployment invalidation; no hardware requests')
 
 
 if __name__=='__main__':
