@@ -91,7 +91,12 @@ def fixture():
 
 
 def test_the_browser_tests_decode_what_this_encoder_writes():
-    assert json.loads(FIXTURE.read_text()) == json.loads(json.dumps(fixture()))
+    saved, made = json.loads(FIXTURE.read_text()), json.loads(json.dumps(fixture()))
+    # The last digit of numpy's log and angle depends on the processor, so the
+    # values are compared within that; the codes are exact.
+    for entry in made.values():
+        entry['values'] = [v if v is None else pytest.approx(v, rel=1e-12, abs=0) for v in entry['values']]
+    assert saved == made
 
 
 def steps_fixture():
