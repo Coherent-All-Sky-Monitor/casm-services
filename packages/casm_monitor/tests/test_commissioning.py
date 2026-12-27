@@ -133,10 +133,10 @@ def test_referenced_pngs_orders_and_expands_braces():
     assert sh.referenced_pngs(text) == ['b470_s02_lock_pdmp.png', 'b377_s02_lock_pdmp.png', 'a.png', 'c.png']
 
 
-def test_legacy_detection_review_applies_only_to_unchanged_row(tmp_path, monkeypatch):
+def test_reviewed_status_applies_only_to_unchanged_row(tmp_path, monkeypatch):
     import hashlib
     line = '| 2026-05-25 | no archive | test | 14.40 at-par at alpha=-1 |'
-    monkeypatch.setattr(sh, 'LEGACY_DETECTIONS', {hashlib.sha256(line.encode()).hexdigest()[:16]})
+    monkeypatch.setattr(sh, 'REVIEWED_STATUS', {hashlib.sha256(line.encode()).hexdigest()[:16]: 'detection'})
     path = tmp_path / 'detections.md'
     path.write_text('## B0329+54 attempt table\n' + line + '\n## Fold recipe\n')
     assert attempt_rows(tmp_path)[0]['status'] == 'detection'

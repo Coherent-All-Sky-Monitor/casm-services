@@ -1,4 +1,4 @@
-"""Read the canonical pulsar attempt ledger; expose bounded saved evidence only."""
+"""Read the canonical pulsar fold ledger; expose bounded saved evidence only."""
 from __future__ import annotations
 
 import hashlib
@@ -13,18 +13,27 @@ from casm_io.site import site_path, site_value
 MAX_ENTRIES = 3000
 MAX_IMAGES = 80
 
-# Reviewed against detections.md on 2026-09-24. Older detection sentences do
-# not all say "DETECTION". Key the exact row, not date or S/N: changed rows
-# require review again. This is presentation metadata, not a new fold result.
-LEGACY_DETECTIONS = {
-    'd8fd9c09b1b18db5',  # May 25: offline alpha sweep
-    '205419a1cff82bff',  # May 28: factorial folds
-    'e0ea59272d3ebda5',  # June 2: five beams
-    '194246c7a45e3916',  # June 3: SVD, not the null StEFCal controls
-    'e8be8370fd5eec66',  # June 3: CB - s*IB sweep
-    'b97aebbc6dc1eb8d',  # June 4: three beams
-    '050699714b6087f0',  # August 5: uniform no-26
-    '9676b1f768aaf51d',  # August 20: coherent beam 478
+# Selector key: display name, the text that marks its section in detections.md, and aliases.
+PULSARS = {
+    'B0329': ('B0329+54', 'B0329+54 attempt table', {'b0329', 'b0329+54', '0329', 'psrb0329+54'}),
+    'B1133': ('B1133+16', 'B1133+16 attempts', {'b1133', 'b1133+16', '1133', 'psrb1133+16'}),
+    'CRAB': ('Crab pulsar', 'Crab (B0531+21) folds', {'crab', 'crabpulsar', 'b0531', 'b0531+21', 'psrb0531+21'}),
+}
+
+# Reviewed against detections.md. The outcome text of these rows does not start
+# its claim with a status word, or words it another way. Key the exact row, not
+# date or S/N: a changed row needs a new review. This is presentation metadata,
+# not a new fold result.
+REVIEWED_STATUS = {
+    'd8fd9c09b1b18db5': 'detection',  # May 25: offline alpha sweep
+    '205419a1cff82bff': 'detection',  # May 28: factorial folds
+    'e0ea59272d3ebda5': 'detection',  # June 2: five beams
+    '194246c7a45e3916': 'detection',  # June 3: SVD, not the null StEFCal controls
+    'e8be8370fd5eec66': 'detection',  # June 3: CB - s*IB sweep
+    'b97aebbc6dc1eb8d': 'detection',  # June 4: three beams
+    '050699714b6087f0': 'detection',  # August 5: uniform no-26
+    '9676b1f768aaf51d': 'detection',  # August 20: coherent beam 478
+    '1a545e9a2a64cb94': 'detection',  # December 23: tracked and grid beams, 36 antennas
 }
 # Prefer relevant PDMP folds over alphabetical control/low-altitude folds or
 # summary collages. Only promote files already in the bounded inventory.
@@ -37,43 +46,138 @@ HEADLINE_PDMP = {
     '050699714b6087f0': 'dmlocked_corr/b21_full_corr_DMlocked.png',
     '9676b1f768aaf51d': 'b478_aug20_corr_pdmp.png',
     '989eb3fe702a4636': 'trk0824_b0329_hialt_pdmp.png',
+    '15532027225f21e5': 'b0329_tracked/b257_C_rf_pdmp.png',
+    '1a545e9a2a64cb94': 'b0329_track65/fold/b0329_track65_clk_pdmp_titled.png',
+    'ebcce9c81c218bc4': 'crab_track66/fold/crab_track66_clkref_pdmp_titled.png',
+    'ba5684db2dde0cae': 'b1133_beam4/fold/b1133_beam4_nozdrefrot_lock_pdmp_titled.png',
+    'c726773c0120ed39': 'b1133_track67/fold/b1133_track67_nozdrot_lock_pdmp_titled.png',
 }
+# Rows whose figure leads a date that has several rows.
+LEADS_DATE = {
+    'c726773c0120ed39',  # December 23: tracked B1133 beam, longer and stronger than the grid beam
+}
+# The fold that a card shows, in numbers: S/N, minutes on source, beam and antennas in it.
+# S/N and time are the ones printed on its figure. Without a figure they are the ledger's.
+# None is not recorded.
+FOLD_FACTS = {
+    '502910aef0657886': ('9.2', 99, 'fixed', None),
+    'cd25b89a75a31191': ('12.6', 63, 'fixed', None),
+    'd8fd9c09b1b18db5': ('14.4', None, 'fixed', None),
+    '205419a1cff82bff': ('10–13', None, 'fixed', None),
+    'e0ea59272d3ebda5': ('10.9', 90, 'fixed', None),
+    '194246c7a45e3916': ('10.8', 140, 'fixed', None),
+    'b97aebbc6dc1eb8d': ('9.3', 91, 'fixed', None),
+    '014ab7677a0f4deb': ('18.7', 63, 'fixed', 18),
+    '050699714b6087f0': ('21.8', 91, 'fixed', 17),
+    '9676b1f768aaf51d': ('11.9', 79, 'fixed', 16),
+    '989eb3fe702a4636': ('7.0', 60, 'tracking', 16),
+    '50df6a691ee47bc6': ('17.6', 82, 'fixed', 17),
+    '5a11f70915ddfea3': ('20.5', 90, 'fixed', 17),
+    '15532027225f21e5': ('40.7', 599, 'tracking', 15),
+    '1a545e9a2a64cb94': ('302.5', 405, 'tracking', 36),
+    'ebcce9c81c218bc4': ('45.3', 444, 'tracking', 36),
+    'ba5684db2dde0cae': ('8.1', 91, 'fixed', 36),
+    'c726773c0120ed39': ('42.7', 513, 'tracking', 36),
+}
+# The first of these words in the outcome prose is the status of a row.
+STATUS_WORDS = (('NON-DETECTION', 'non_detection'), ('CONTESTED', 'contested'), ('DETECTION', 'detection'))
 
 
-def attempt_rows(wiki: Path | None = None) -> list[dict]:
-    """Preserve ledger prose, including nulls and retractions; never infer S/N."""
+def source_key(query: str) -> str | None:
+    name = query.strip().lower().replace(' ', '')
+    return next((key for key, (_, _, aliases) in PULSARS.items() if name in aliases), None)
+
+
+def _status(outcome: str) -> str:
+    """First status word in the prose: a detection can mention its own nulls later."""
+    # backticked spans are filenames/paths (e.g. `..._cb_detection.png`), not claims
+    prose = re.sub(r'`[^`]+`', '', outcome.upper())
+    if prose.startswith('NULL'):
+        return 'non_detection'
+    match = re.search('|'.join(word for word, _ in STATUS_WORDS), prose)
+    return dict(STATUS_WORDS)[match.group()] if match else 'recorded_attempt'
+
+
+def _fold_facts(identity: str) -> dict | None:
+    facts = FOLD_FACTS.get(identity)
+    return dict(zip(('snr', 'minutes', 'beam', 'antennas'), facts)) if facts else None
+
+
+def _single_pulses(outcome: str) -> bool:
+    """A row about single pulses, not a fold: its outcome opens with those words, after an optional source name."""
+    return re.match(r'\W*(\S+ )?(live )?single pulse', outcome, re.I) is not None
+
+
+def _section(text: str, marker: str) -> str:
+    """The body under the level-2 heading that contains marker."""
+    for part in re.split(r'^## ', text, flags=re.M)[1:]:
+        heading, _, body = part.partition('\n')
+        if marker in heading:
+            return body
+    return ''
+
+
+def _paths(text: str) -> list[str]:
+    """Backticked entries of a ledger cell, braces expanded, without globs or '..'."""
+    return [t for entry in re.findall(r'`([^`]+)`', text) for t in _expand_braces(entry)
+            if '..' not in Path(t).parts and not any(c in t for c in '*{}')]
+
+
+def _roots(directory: str, outcome: str, key: str) -> list[str]:
+    """Folders to scan for plots: absolute paths, or the subfolders a row names.
+
+    One night's folder can hold folds of several pulsars. A row that names
+    subfolders after its pulsar (`crab_beam3/fold/`) gets those only.
+    """
+    allowed = tuple(root.rstrip('/') + '/' for root in site_value('evidence_roots').split(':') if root)
+    named, told = _paths(directory), [t for t in _paths(outcome) if t.endswith('/')]
+    below = [t for t in named if t.endswith('/') and not t.startswith('/')]
+    shared = any(key.lower() in t.lower() for t in below)
+    roots = []
+    for root in (t.rstrip('/') for t in named if t.startswith(allowed)):
+        own = [str(Path(root) / t) for t in below + told if shared and not t.startswith('/') and (Path(root) / t).is_dir()]
+        roots += own or [root]
+    roots += [t.rstrip('/') for t in told if t.startswith(allowed)]
+    return list(dict.fromkeys(roots))
+
+
+def ledger_rows(wiki: Path | None = None, key: str = 'B0329') -> tuple[list[dict], list[str]]:
+    """Folds of one pulsar and the dates of rows that do not have the four columns.
+
+    A row about single pulses is left out: this page shows folds.
+
+    Preserve ledger prose, including nulls and retractions; never infer S/N.
+    """
     wiki = site_path("wiki_dir", override=wiki)
-    allowed = tuple(root.rstrip("/") + "/" for root in site_value("evidence_roots").split(":") if root)
     path = wiki / 'detections.md'
     if not path.is_file() or path.stat().st_size > 1_000_000:
-        return []
-    section = path.read_text().split('## B0329+54 attempt table', 1)[-1].split('## Fold recipe', 1)[0]
-    rows = []
-    for line in section.splitlines():
+        return [], []
+    name, marker, _ = PULSARS[key]
+    rows, unreadable = [], []
+    for line in _section(path.read_text(), marker).splitlines():
         if not re.match(r'^\| 20\d\d-\d\d-\d\d', line):
             continue
         cols = re.split(r'(?<!\\)\|', line)[1:-1]
         if len(cols) != 4:
+            unreadable.append(line[2:12])
             continue
         date, directory, config, outcome = [x.strip().replace('\\|', '|') for x in cols]
+        if _single_pulses(outcome):
+            continue
         identity = hashlib.sha256(line.encode()).hexdigest()[:16]
-        roots = []
-        for entry in re.findall(r'`([^`]+)`', directory):
-            if entry.startswith(allowed) and '..' not in Path(entry).parts and not any(c in entry for c in '*{}'):
-                roots.append(entry.rstrip('/'))
-        upper = outcome.upper()
-        # backticked spans are filenames/paths (e.g. `..._cb_detection.png`), not claims
-        upper_prose = re.sub(r'`[^`]+`', '', upper)
-        status = ('non_detection' if 'NON-DETECTION' in upper or upper.startswith('NULL') else
-                  'contested' if 'CONTESTED' in upper else
-                  'detection' if 'DETECTION' in upper_prose else 'recorded_attempt')
-        if status == 'recorded_attempt' and identity in LEGACY_DETECTIONS:
-            status = 'detection'
-        rows.append(dict(id=identity, date=date, source='B0329+54', directory=directory,
+        status = _status(outcome)
+        if status == 'recorded_attempt':
+            status = REVIEWED_STATUS.get(identity, status)
+        rows.append(dict(id=identity, date=date, source=name, directory=directory,
                          config=config, outcome=outcome, status=status,
+                         fold=_fold_facts(identity),
                          contains_retraction='RETRACT' in (config + outcome).upper(),
-                         roots=roots, provenance=str(path), snr=None, width_ms=None))
-    return sorted(rows, key=lambda r: r['date'], reverse=True)
+                         roots=_roots(directory, outcome, key), provenance=str(path), snr=None, width_ms=None))
+    return sorted(rows, key=lambda r: (r['date'], r['id'] in LEADS_DATE), reverse=True), unreadable
+
+
+def attempt_rows(wiki: Path | None = None, key: str = 'B0329') -> list[dict]:
+    return ledger_rows(wiki, key)[0]
 
 
 def _expand_braces(token: str) -> list[str]:
@@ -137,14 +241,15 @@ def images_for(row: dict, wiki: Path | None = None) -> tuple[list[Path], bool]:
 
 
 def source_history(query: str, wiki: Path | None = None) -> dict:
-    if query.strip().lower().replace(' ', '') not in {'', 'b0329', 'b0329+54', '0329', 'psrb0329+54'}:
+    key = source_key(query.strip() or 'B0329')
+    if key is None:
         return {'sources': [], 'state': 'no_match'}
     wiki = site_path('wiki_dir', override=wiki)
-    attempts = attempt_rows(wiki)
+    attempts, unreadable = ledger_rows(wiki, key)
     for row in attempts:
         images, partial = images_for(row, wiki)
         row['artifacts'] = [dict(id=hashlib.sha256(str(p).encode()).hexdigest()[:20], name=p.name,
-                                 url=f"/api/sources/B0329/attempts/{row['id']}/artifacts/{hashlib.sha256(str(p).encode()).hexdigest()[:20]}") for p in images]
+                                 url=f"/api/sources/{key}/attempts/{row['id']}/artifacts/{hashlib.sha256(str(p).encode()).hexdigest()[:20]}") for p in images]
         if row['id'] in HEADLINE_PDMP:
             preferred = HEADLINE_PDMP[row['id']]
             row['headline_artifact'] = next((a for a, p in zip(row['artifacts'], images)
@@ -161,7 +266,8 @@ def source_history(query: str, wiki: Path | None = None) -> dict:
             row['artifacts'].sort(key=lambda a: a['url'] != headline['url'])
             row['headline_from_ledger'] = headline['name'] in referenced_pngs(row['outcome'] + row['directory'])
     return {'state': 'ready' if attempts else 'unavailable',
-            'sources': [{'name': 'B0329+54', 'attempts': attempts}],
+            'sources': [{'key': key, 'name': PULSARS[key][0], 'attempts': attempts,
+                         'unreadable_rows': unreadable}],
             'provenance': str(wiki / 'detections.md'),
             'note': 'All canonical attempt rows, including non-detections and retractions. Artifact discovery is bounded; missing plots do not erase an attempt.'}
 
@@ -201,7 +307,7 @@ def build_router(wiki: Path | None = None) -> APIRouter:
     @router.get('/api/sources')
     def sources(request: Request, q: str = Query('B0329', max_length=80)):
         from . import source_transits
-        name = source_transits.source_key(q)
+        name = None if source_key(q) else source_transits.source_key(q)
         if name:
             return source_transits.catalog(request.app.state.settings, request.app.state.reader, name)
         return source_history(q, wiki)
@@ -211,9 +317,10 @@ def build_router(wiki: Path | None = None) -> APIRouter:
         from .source_transits import snapshot
         return snapshot(request.app.state.settings, request.app.state.reader, source, day, calibration_id)
 
-    @router.get('/api/sources/B0329/attempts/{attempt_id}/artifacts/{artifact_id}')
-    def artifact(attempt_id: str, artifact_id: str):
-        row = next((r for r in attempt_rows(wiki) if r['id'] == attempt_id), None)
+    @router.get('/api/sources/{key}/attempts/{attempt_id}/artifacts/{artifact_id}')
+    def artifact(key: str, attempt_id: str, artifact_id: str):
+        rows = attempt_rows(wiki, key) if key in PULSARS else []
+        row = next((r for r in rows if r['id'] == attempt_id), None)
         if row:
             for path in images_for(row, wiki)[0]:
                 if hashlib.sha256(str(path).encode()).hexdigest()[:20] == artifact_id:

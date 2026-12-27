@@ -70,7 +70,7 @@ def main():
             report[catalog['source']] = dict(dates=expected,calibration=catalog['calibration']['name'],
                 utc_dates=[r['date'] for r in catalog['transits']],stream=catalog['coverage']['stream'])
             page.set_viewport_size(dict(width=1500,height=1100))
-        page.get_by_role('button',name='B0329',exact=True).click()
+        page.get_by_role('button',name='B0329+54',exact=True).click()
         page.get_by_label('Show',exact=True).wait_for()
         assert page.locator('.history-entry').count() == 13
         assert 'PDMP folds from filterbank dumps' in page.locator('.history-caption').inner_text()

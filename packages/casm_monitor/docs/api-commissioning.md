@@ -72,34 +72,59 @@ stationary Cyg A transit experiment. Rank-1 and phase drift alone do not establi
 beam sensitivity or authorize deployment. The historical stationary experiment
 and its exact-response comparison remain separate scientific workflows.
 
-## B0329 history
+## Pulsar history: B0329, B1133 and the Crab pulsar
 
-The page opens with detection dates and one large saved fold per date, newest
-first. One caption identifies PDMP folds from dumped filterbanks; long outcome,
-configuration and directory text is inside **Notes & saved plots**. Click a
-plot to enlarge and zoom it. **All observations** includes non-detections,
-disputed attempts and withdrawals. Grouping combines same-calendar-date rows
-without dropping their notes. A date with no accessible image stays visible.
+The page shows folded pulsars and sources seen in the visibilities. It opens
+with the B0329+54 detection dates, newest first, with one large saved figure per
+date. **B1133+16** and **Crab pulsar** show the same view. Dates are UTC, so one
+night at OVRO is one date. A card gives the date, its best status, and the S/N,
+time, beam and number of antennas of the fold in the figure. Long outcome,
+configuration and directory text is inside **Working notes and all plots**.
+Click a plot to enlarge and zoom it. **All observations** includes
+non-detections, disputed attempts and withdrawals. Rows of one date share a card
+and keep their notes. A date with no image stays visible.
 
-`GET /api/sources?q=B0329` returns `sources[0].attempts` with every B0329 row from
-the canonical `casm-wiki/detections.md` ledger, newest first. Rows preserve date,
-configuration and complete outcome text, including non-detections, nulls and
-retractions. Multiple qualified S/N/width measurements in one row are retained
-as prose; `snr` and `width_ms` are null rather than guessed from the first number.
+`GET /api/sources?q=B0329` (or `B1133`, `Crab`, and names such as `B0531+21`)
+returns `sources[0]` with:
 
-Each row's `status` is one of `non_detection`, `contested`, `detection` or
-`recorded_attempt`. `detection` is set only when the outcome prose (outside any
-backticked filename) contains the word DETECTION and does not contain
-NON-DETECTION, and the row is not `contested`; a plot merely named
-`..._detection.png` does not set it. Status is never inferred from `snr` or any
-number in the text. Eight older ledger rows describing successful folds without
-that literal word have reviewed detection overrides, keyed by their exact
-SHA-256-derived row IDs in `LEGACY_DETECTIONS`. Any change to one of those rows
-invalidates its override; neither its date nor a high S/N alone carries it forward.
+| Field | Content |
+|---|---|
+| `key`, `name` | Selector key and display name |
+| `attempts` | Folds: the rows of the pulsar's table in `casm-wiki/detections.md`, newest first |
+| `unreadable_rows` | Dates of ledger rows that do not have four columns |
+
+The page names the unreadable rows, so a typing error in the ledger cannot hide
+a result. Each pulsar has its own section in `detections.md`; `PULSARS` in
+`web/source_history.py` holds the heading text and the aliases. A row whose
+outcome opens with "single pulses" is not a fold and is left out.
+
+`fold` in a row holds `snr` (text), `minutes`, `beam` (`fixed` or `tracking`) and
+`antennas` from `FOLD_FACTS`: a person read them from the figure and the row. A
+new or changed row has `fold: null` until someone adds it there.
+
+Rows preserve date, configuration and complete outcome text, including
+non-detections, nulls and retractions. Multiple qualified S/N/width measurements
+in one row are retained as prose; `snr` and `width_ms` are null rather than
+guessed from the first number.
+
+Each row's `status` is one of `detection`, `contested`, `non_detection` or
+`recorded_attempt`. It is the first of the words
+NON-DETECTION, CONTESTED and DETECTION in the outcome prose, or `non_detection`
+when the text starts with NULL. So a detection can name its own control nulls
+later in the text. A plot merely named `..._detection.png` does not count.
+Status is never inferred from `snr` or any number in the text. Start the outcome
+of a new row with its status word. Rows that say it another way have a reviewed
+status in `REVIEWED_STATUS`, keyed by their exact SHA-256-derived row ID. Any
+change to one of those rows invalidates it; neither its date nor a high S/N
+carries it forward.
+
+### Saved plots
 
 Saved PNGs are discovered only under explicit ledger directories and that date's
 wiki evidence folder: at most two nested levels, 3000 directory entries and
-80 images per attempt. Raw/filterbank/dump subtrees are excluded. Each artifact
+80 images per attempt. A row that names subfolders after its pulsar
+(`crab_beam3/fold/`) gets only those, because one night's folder can hold folds
+of several pulsars. Raw/filterbank/dump subtrees are excluded. Each artifact
 has an opaque identifier and URL; symlinks and out-of-root paths are refused.
 This is archive discovery, not new folding or scientific reclassification.
 
@@ -133,9 +158,10 @@ read the corresponding ledger qualifications. Unknown source queries return
 
 ## Sun, Cyg A, Cas A and Tau A visibility history
 
-The selector shows **B0329** (default), **Sun**, **Cyg A**, **Cas A**, **Tau A**.
-Free-text aliases include `cyg-a`, `Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a`,
-`Taurus A` and `Crab`. B0329 remains the saved PDMP/filterbank gallery.
+The selector shows the pulsars **B0329** (default), **B1133** and **Crab**, then
+**Sun**, **Cyg A**, **Cas A** and **Tau A**. Free-text aliases include `cyg-a`,
+`Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a` and `Taurus A`. `Crab` opens the
+pulsar; the nebula is `Tau A`.
 Each visibility date shows a fixed-beam dynamic spectrum and its band-averaged
 power-versus-time curve, with white axes, a transit marker and click-to-zoom.
 Dates and times on the page use OVRO local time. Both plots hold the beam at

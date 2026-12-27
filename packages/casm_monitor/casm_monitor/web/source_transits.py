@@ -36,7 +36,7 @@ def source_key(query: str) -> str | None:
     name = query.strip().lower().replace('-', '').replace('_', '').replace(' ', '')
     return {'sun': 'sun', 'cyga': 'cyg_a', 'cygnusa': 'cyg_a',
             'casa': 'cas_a', 'cassiopeiaa': 'cas_a',
-            'taua': 'tau_a', 'taurusa': 'tau_a', 'crab': 'tau_a'}.get(name)
+            'taua': 'tau_a', 'taurusa': 'tau_a'}.get(name)
 
 
 @lru_cache(maxsize=128)

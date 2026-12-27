@@ -64,7 +64,7 @@ export function SourceTransitHistory({data}:{data:Json}) {
         </>:!cal?<p className="empty-plot">Calibration unavailable</p>:errors[row.date]?<Notice>{errors[row.date]}</Notice>:<p className="empty-plot" role="status">Loading beam…</p>}
       </article>;
     })}</div>
-    {!dates.length&&<Notice>No cached native visibilities around this source’s transits.</Notice>}
+    {!dates.length&&<Notice>{data.layout_note??'No cached native visibilities around this source’s transits.'}</Notice>}
     {!!Object.keys(errors).length&&<button onClick={()=>setRetry(v=>v+1)}>Retry beam plots</button>}
     <p className="muted history-caption">Latest {data.max_transits??3} completed transits · saved in this browser</p>
     {focus&&<FigureZoom title={`${focus.name} · ${dateLabel(focus.transit_unix)} · fixed transit beam`} onClose={()=>setFocus(null)}

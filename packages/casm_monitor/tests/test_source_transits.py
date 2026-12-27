@@ -28,7 +28,7 @@ def mapping(reverse=False):
 
 @pytest.mark.parametrize('text,expected', [('Sun','sun'),('cyg-a','cyg_a'),('Cyg A','cyg_a'),
     ('CYGNUS_A','cyg_a'),('cas-a','cas_a'),('Cas A','cas_a'),('Cassiopeia A','cas_a'),
-    ('tau-a','tau_a'),('Tau A','tau_a'),('Taurus A','tau_a'),('Crab','tau_a'),('B0329',None),('unknown',None)])
+    ('tau-a','tau_a'),('Tau A','tau_a'),('Taurus A','tau_a'),('Crab',None),('B0329',None),('unknown',None)])
 def test_aliases(text, expected):
     assert st.source_key(text) == expected
 
