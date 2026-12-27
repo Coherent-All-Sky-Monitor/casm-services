@@ -174,10 +174,11 @@ takes effect without a restart of the web process. With an older or undated
   without a position come last, by slot and ADC (`science.station_order`, and
   `byStation` in `frontend/src/components/vis/stations.ts`).
 - Antenna-numbered work on data after the rebuild (calibration builds,
-  calibration diagnostics, the calibration transit view and the source
-  transit beam) answers "No layout for the rebuilt array yet: antenna numbers
-  and positions are not assigned." Source history lists no transit after the
-  rebuild and says so in `layout_note`.
+  calibration diagnostics and the calibration transit view) answers "No
+  layout for the rebuilt array yet: antenna numbers and positions are not
+  assigned." Source history takes them from `layout_csv` when that is dated on
+  or after the rebuild ([rules](api-commissioning.md)); with an older one it lists no transit and says so in
+  `layout_note`.
 - The legacy routes `/api/vis/spectra`, `/api/vis/matrix`,
   `/api/vis/waterfall` and `/api/vis/coherence` answer 409 for an explicit
   window that starts before the index boundary (`snap.reindexed`, else
@@ -233,7 +234,7 @@ takes effect without a restart of the web process. With an older or undated
   the layout's `vis_index` column. Without that column they take packet_idx as the
   file index, which reads those inputs two off after the rebuild. Until the
   flag is true, data at or after `snap.rewired` are refused by calibration
-  builds, calibration diagnostics, the calibration and source transit views,
+  builds, calibration diagnostics, the calibration transit view,
   the solar figure and `ref=cal` on the legacy routes ("No calibration for the
   rebuilt array yet ... Use Raw."), also after `provisional_map` is removed.
   A provisional map refuses them even with the flag (no antenna numbers).

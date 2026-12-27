@@ -9,12 +9,19 @@
 .history-notes figure { margin: 16px 0; }
 .history-notes figcaption { margin-top: 6px; overflow-wrap: anywhere; }
 .history-notes p { white-space: pre-wrap; }
+.history-status { font-size: 12px; font-weight: 600; color: var(--muted); }
+.history-status.detection { color: #7fc48f; }
+.history-status.contested { color: #e0b45c; }
+.history-fold { margin: 0 0 12px; font-size: 13px; }
+.source-groups { display: flex; flex-wrap: wrap; gap: 6px 24px; }
+.source-groups h3 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.source-about { max-width: 900px; margin: 18px 0 0; font-size: 14px; line-height: 1.5; }
 .history-caption { margin: 20px 0 0; font-size: 13px; }
 .history-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
 .history-result-heading .history-caption { margin: 0; }
 .history-result-heading label { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
-.source-history-page .source-selector { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; padding: 5px; max-width: 740px; border: 1px solid #344255; border-radius: 10px; background: #141d29; margin-bottom: 14px; }
-.source-history-page .source-selector button { min-width: 0; min-height: 44px; padding: 8px 4px; background: transparent; border: 1px solid transparent; color: #aebed1; font-weight: 600; }
+.source-history-page .source-selector { display: flex; gap: 4px; padding: 5px; border: 1px solid #344255; border-radius: 10px; background: #141d29; margin-bottom: 14px; }
+.source-history-page .source-selector button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 16px; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #aebed1; font-weight: 600; }
 .source-history-page .source-selector button[aria-pressed="true"] { background: #456a9a; color: #fff; border-color: #88a9d3; box-shadow: 0 2px 5px #0004; }
 .source-history-page .source-selector button:hover { border-color: #88a9d3; color: #fff; }
 .beam-light-curve { background: #fff; color: #17212d; border-top: 1px solid #dde1e7; padding: 12px 0 4px; }
@@ -37,4 +44,5 @@
 .dynamic-marker small { position: absolute; top: -14px; left: 4px; font-size: 9px; color: #333; background: #fff; }
 .history-notes pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 @media (min-width: 1800px) { .source-history-page .history-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .source-groups > section { width: 100%; } .source-history-page .source-selector button { padding: 8px 4px; } }
 @media (max-width: 800px) { .source-history-page .history-grid { grid-template-columns: minmax(0, 1fr); } }

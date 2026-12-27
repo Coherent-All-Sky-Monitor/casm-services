@@ -44,7 +44,7 @@ export function cachedTransit(source:string, row:Json, calibration:string):Promi
       const saved = await disk?.match(key);
       if (saved) {
         const body = await saved.json();
-        if (body.source===source && body.date===row.date && body.calibration?.id===calibration && body.tile && body.light_curve) {
+        if (body.source===source && body.date===row.date && body.calibration?.id===calibration && body.pols?.length) {
           memory.set(key,body);
           return body;
         }

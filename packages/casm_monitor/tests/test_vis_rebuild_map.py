@@ -300,14 +300,14 @@ def test_rewired_alone_still_refuses_until_the_readers_apply_the_rule(repo_setti
                            dataclasses.replace(casman, cal_sources_enabled=('sun',)))
     with pytest.raises(ValueError, match='readers_use_corr_input'):
         render_solar(None, casman, None, now=now)
-    # Transit views on a dated (non-provisional) layout after the rebuild.
-    monkeypatch.setattr(source_transits, 'select_layout', lambda t0, t1: {'path': str(maps.shared)})
+    # Source transits read the store, not the file, so the flag is not their
+    # guard: they need an array layout dated after the rebuild.
     monkeypatch.setattr(source_transits, 'calibration_catalog',
                         lambda s: [{'id': 'cal', 'size': 1, 'path': 'x'}])
     monkeypatch.setattr(source_transits, 'transit_time', lambda source, day: now - 3 * 3600)
     with pytest.raises(HTTPException) as refused:
         source_transits.snapshot(casman, None, 'sun', '2026-12-20', 'cal')
-    assert refused.value.status_code == 409 and 'readers_use_corr_input' in refused.value.detail
+    assert refused.value.status_code == 409 and refused.value.detail == rowmap.NO_LAYOUT
     # With the flag the readers apply the rule: nothing refuses on the rebuild.
     enabled = without_map(repo_settings, snap_rewired_ts=now - 10 * 3600, snap_reindexed_ts=None,
                           cal_readers_use_corr_input=True)

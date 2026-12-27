@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   download ahead while the open page is at rest. At 1 MB/s and 0.3 s round trip the first click
   shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
   Source history after 0.1 s instead of 3 s.
+- `Crab` in the Source history search opens the pulsar. `Tau A` opens the nebula.
+- `GET /api/sources/transits/{source}/{day}` gives one beam per polarization in `pols`. The figure
+  fields that stood beside `source` and `date` are in its entries.
+- Source history shows folds and visibility sources only. Ledger rows about single pulses are left out.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
   signal level and position stand in a card beside it for the antenna pointed at. A click shows one
@@ -71,6 +75,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - **Last week** in SNAPs History opens again: with ten boards a week holds more than the 4096 board
   reads allowed before. The limit is now 8192.
+- Source history left out detections whose ledger text words the result another way or names a null
+  after it. The first status word of a row now counts.
+- Source history gives the real reason when no transit of a visibility source can be shown.
+- Source history shows the Sun, Cyg A, Cas A and Tau A on the rebuilt array, in both polarizations.
+  It waited for a layout of the new array after that layout existed, took at most 32 antennas and
+  read one calibration file.
+- Source history names a ledger row with a missing column. Before, it left the row out without a message.
 - With `snap.provisional_map` set, stations, polarizations and positions come from the array
   layout (`snap.layout_csv`) when that is dated on or after the rebuild. The map named the
   inputs of a plank in ADC order, which put 72 of them on a neighbouring antenna. Fringe-stopping
@@ -85,6 +96,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Source history shows the Crab pulsar and B1133+16 beside B0329+54, with their folds from the ledger.
+- Each Source history card gives the S/N, time, beam and number of antennas of its fold. A line above the
+  cards says what the source is and how to read the figures.
 - A key in `monitor.yaml` that no setting reads is named in a warning at start. Before, a typo
   or an old key name was ignored without a word.
 

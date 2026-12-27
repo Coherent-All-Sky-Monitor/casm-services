@@ -72,34 +72,59 @@ stationary Cyg A transit experiment. Rank-1 and phase drift alone do not establi
 beam sensitivity or authorize deployment. The historical stationary experiment
 and its exact-response comparison remain separate scientific workflows.
 
-## B0329 history
+## Pulsar history: B0329, B1133 and the Crab pulsar
 
-The page opens with detection dates and one large saved fold per date, newest
-first. One caption identifies PDMP folds from dumped filterbanks; long outcome,
-configuration and directory text is inside **Notes & saved plots**. Click a
-plot to enlarge and zoom it. **All observations** includes non-detections,
-disputed attempts and withdrawals. Grouping combines same-calendar-date rows
-without dropping their notes. A date with no accessible image stays visible.
+The page shows folded pulsars and sources seen in the visibilities. It opens
+with the B0329+54 detection dates, newest first, with one large saved figure per
+date. **B1133+16** and **Crab pulsar** show the same view. Dates are UTC, so one
+night at OVRO is one date. A card gives the date, its best status, and the S/N,
+time, beam and number of antennas of the fold in the figure. Long outcome,
+configuration and directory text is inside **Working notes and all plots**.
+Click a plot to enlarge and zoom it. **All observations** includes
+non-detections, disputed attempts and withdrawals. Rows of one date share a card
+and keep their notes. A date with no image stays visible.
 
-`GET /api/sources?q=B0329` returns `sources[0].attempts` with every B0329 row from
-the canonical `casm-wiki/detections.md` ledger, newest first. Rows preserve date,
-configuration and complete outcome text, including non-detections, nulls and
-retractions. Multiple qualified S/N/width measurements in one row are retained
-as prose; `snr` and `width_ms` are null rather than guessed from the first number.
+`GET /api/sources?q=B0329` (or `B1133`, `Crab`, and names such as `B0531+21`)
+returns `sources[0]` with:
 
-Each row's `status` is one of `non_detection`, `contested`, `detection` or
-`recorded_attempt`. `detection` is set only when the outcome prose (outside any
-backticked filename) contains the word DETECTION and does not contain
-NON-DETECTION, and the row is not `contested`; a plot merely named
-`..._detection.png` does not set it. Status is never inferred from `snr` or any
-number in the text. Eight older ledger rows describing successful folds without
-that literal word have reviewed detection overrides, keyed by their exact
-SHA-256-derived row IDs in `LEGACY_DETECTIONS`. Any change to one of those rows
-invalidates its override; neither its date nor a high S/N alone carries it forward.
+| Field | Content |
+|---|---|
+| `key`, `name` | Selector key and display name |
+| `attempts` | Folds: the rows of the pulsar's table in `casm-wiki/detections.md`, newest first |
+| `unreadable_rows` | Dates of ledger rows that do not have four columns |
+
+The page names the unreadable rows, so a typing error in the ledger cannot hide
+a result. Each pulsar has its own section in `detections.md`; `PULSARS` in
+`web/source_history.py` holds the heading text and the aliases. A row whose
+outcome opens with "single pulses" is not a fold and is left out.
+
+`fold` in a row holds `snr` (text), `minutes`, `beam` (`fixed` or `tracking`) and
+`antennas` from `FOLD_FACTS`: a person read them from the figure and the row. A
+new or changed row has `fold: null` until someone adds it there.
+
+Rows preserve date, configuration and complete outcome text, including
+non-detections, nulls and retractions. Multiple qualified S/N/width measurements
+in one row are retained as prose; `snr` and `width_ms` are null rather than
+guessed from the first number.
+
+Each row's `status` is one of `detection`, `contested`, `non_detection` or
+`recorded_attempt`. It is the first of the words
+NON-DETECTION, CONTESTED and DETECTION in the outcome prose, or `non_detection`
+when the text starts with NULL. So a detection can name its own control nulls
+later in the text. A plot merely named `..._detection.png` does not count.
+Status is never inferred from `snr` or any number in the text. Start the outcome
+of a new row with its status word. Rows that say it another way have a reviewed
+status in `REVIEWED_STATUS`, keyed by their exact SHA-256-derived row ID. Any
+change to one of those rows invalidates it; neither its date nor a high S/N
+carries it forward.
+
+### Saved plots
 
 Saved PNGs are discovered only under explicit ledger directories and that date's
 wiki evidence folder: at most two nested levels, 3000 directory entries and
-80 images per attempt. Raw/filterbank/dump subtrees are excluded. Each artifact
+80 images per attempt. A row that names subfolders after its pulsar
+(`crab_beam3/fold/`) gets only those, because one night's folder can hold folds
+of several pulsars. Raw/filterbank/dump subtrees are excluded. Each artifact
 has an opaque identifier and URL; symlinks and out-of-root paths are refused.
 This is archive discovery, not new folding or scientific reclassification.
 
@@ -133,9 +158,10 @@ read the corresponding ledger qualifications. Unknown source queries return
 
 ## Sun, Cyg A, Cas A and Tau A visibility history
 
-The selector shows **B0329** (default), **Sun**, **Cyg A**, **Cas A**, **Tau A**.
-Free-text aliases include `cyg-a`, `Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a`,
-`Taurus A` and `Crab`. B0329 remains the saved PDMP/filterbank gallery.
+The selector shows the pulsars **B0329** (default), **B1133** and **Crab**, then
+**Sun**, **Cyg A**, **Cas A** and **Tau A**. Free-text aliases include `cyg-a`,
+`Cygnus A`, `cas-a`, `Cassiopeia A`, `tau-a` and `Taurus A`. `Crab` opens the
+pulsar; the nebula is `Tau A`.
 Each visibility date shows a fixed-beam dynamic spectrum and its band-averaged
 power-versus-time curve, with white axes, a transit marker and click-to-zoom.
 Dates and times on the page use OVRO local time. Both plots hold the beam at
@@ -147,7 +173,7 @@ ledger calibration identity, native-cache coverage and available `transits`.
 Catalog dates are UTC, newest first, with the latest three completed windows
 selected from at most seven searched dates. They require at least
 three cached native integrations within ±2 hours of the source's meridian
-transit. Normally only three days survive native-cache retention. The catalog
+transit, on both sides of it. Normally only three days survive native-cache retention. The catalog
 does not list a window until its end is behind native-cache coverage, or treat
 a date as a detection. Each row has a `cache_key` tied to source, date, figure
 version, deployed calibration and dated layout identity. Browser Cache Storage
@@ -172,9 +198,24 @@ the default or invalidate browser figures. That deployed calibration is applied 
 displayed date, not a claim that it was deployed on that historical date or
 that every beam in a mixed-calibration weights product uses it. The page names
 the file; Plot details records the policy, dated layout, antenna IDs, shard IDs
-and read budget. All 2-32 distinct calibration antennas must be wired in that
-dated layout, without a silent subset or substitution. The current calibration
+and read budget. All 2-64 distinct calibration antennas of a polarization must
+be wired in that layout, without a silent subset or substitution. The current calibration
 can therefore use a different antenna set from a manually selected Visibilities view.
+
+A layout with a `pol` column gives one beam per polarization, each with its own
+calibration file: the ledger names `..._pol0.h5` and `..._pol1.h5` lies beside
+it. They are `pol` 1 and 2 of `pols` in the response. A missing file is a 409,
+not a figure of one polarization. A layout without the column gives one beam,
+`pol: null`.
+
+Names and positions come from the layout that was valid on the date
+(`source_transits.transit_layout`). Before `snap.rewired.utc` that is the dated
+layout. From then on it is the array layout (`snap.layout_csv`) when the date in
+its file name is on or after the rebuild and not after the start of the window,
+also while `snap.provisional_map` is set: the map has no antenna numbers.
+Transits without such a layout are not listed; `layout_note` gives the reason
+and their number. The store names inputs by `packet_idx`, so
+`cal.readers_use_corr_input` does not apply to this view.
 
 The `transit_center` helper selects one altitude maximum per UTC date.
 The date-keyed catalogue can omit a crossing when two transits fall on the
@@ -182,9 +223,12 @@ same UTC date. The gallery reports calibrated cross-power in weighted
 correlator counts.
 
 The maintained `casm_vis_analysis.sources.source_altaz` resolves the transit
-pointing. `casm_vis_analysis.beam_power.beam_power_vs_time` holds that altitude
+pointing. `source_transits.beam_spectrum` holds that altitude
 and azimuth fixed, with geometric sign −1 and applies `c_i conj(c_j)` once, at the
-3072 native frequency channels. Calibration flags and nonfinite weights mask
+3072 native frequency channels. It is the sum of
+`casm_vis_analysis.beam_power.beam_power_vs_time` for a fixed pointing (a test
+compares them), with the phases computed once per read instead of once per
+integration: 14 s instead of 70 s for a new transit of two polarizations with 36 antennas. Calibration flags and nonfinite weights mask
 channels. Stored-pair orientation and compact selected-triangle mapping retain
 physical antenna identity. Output is signed cross-only power,
 `2 Re(sum_{i<j} w_i conj(w_j) V_ij)`, **not** total tied-array power or `|V|`.
@@ -196,8 +240,9 @@ RFI, other sources, calibration errors and partial coverage can obscure or
 shift a peak. A peak alone is not a calibration pass/fail or source detection.
 
 The four-hour window admits at most 110 integrations. Balanced groups of at
-most 26 integrations are read and beamformed sequentially, retaining only
-power spectra between groups. Each native read retains the existing 500 MiB
+most 26 integrations, and near 128 MiB, are read and beamformed sequentially,
+retaining only power spectra between groups. The array-overview lock is free
+between groups, so Visibilities waits for one group, not for the transit. Each native read retains the existing 500 MiB
 limit; calibration metadata is limited to 32 MiB. Calibration and beamforming
 precede frequency-only averaging to 128 display bins. Missing cross baselines
 propagate to missing beam samples; flagged/missing channels remain in place
@@ -215,22 +260,23 @@ gaps are not joined. The four-hour span provides shoulders around the broader
 Cas A crossing in the current geometry; it does not guarantee complete
 off-source coverage for every future array/calibration or retained date.
 
-The response includes `tile` (PNG and colour scale), native `freq_mhz`, actual
-`t0`/`t1`, `integration_s`, `samples`, `antenna_ids`, calibration and `details`.
-`preview` contains `time_unix` (T), averaged `freq_mhz` (F≤128) and signed
-`cross_power` (T×F), with nonfinite values represented by null. The
-response also contains `beam_mode: stationary_transit`, fixed `pointing`
-(altitude/azimuth in degrees and transit Unix time), `window_hours: 4`, and
-`light_curve`: `time_unix` (T), `cross_power` (T, nullable), `channels` and
+The response has `pols`, one entry per polarization with `pol`, `tile` (PNG and
+colour scale), native `freq_mhz`, actual `t0`/`t1`, `integration_s`, `samples`,
+`antenna_ids`, `calibration` (file name), `preview` and `light_curve`. `preview` contains `time_unix` (T), averaged `freq_mhz` (F≤128) and signed
+`cross_power` (T×F), with nonfinite values represented by null.
+`light_curve` has `time_unix` (T), `cross_power` (T, nullable), `channels` and
 `freq_range_mhz` (minimum/maximum good-channel centers, not a contiguous-band claim).
+The response also contains the calibration, `beam_mode: stationary_transit`, fixed `pointing`
+(altitude/azimuth in degrees and transit Unix time), `window_hours: 4` and `details`.
 The in-memory
-LRU holds at most 12 results, keyed by source/date, calibration, layout and
-shard identities; large reads share the array-overview lock. GET requests do
+cache holds the last 12 results, keyed by source/date, calibration, layout and
+shard identities; one transit is computed at a time. GET requests do
 not write visibility, calibration or plot files, or start acquisition.
 
 `tests/test_source_transits.py` covers aliases, dates, channel order, calibration
 amplitude/phase, reversed packet pairs, signed values, excluded autos, missing
-samples, native-only chunked reads, fixed pointing, band means, cache invalidation and JSON output. Browser checks
+samples, native-only chunked reads, fixed pointing, band means, cache invalidation, JSON output and
+the rebuilt array: transits listed for every source and seen in both polarizations. Browser checks
 are in `scripts/check_source_transits_browser.py`; the bounded live independent
 Hermitian-matrix check is `scripts/check_source_transits_science.py`.
 

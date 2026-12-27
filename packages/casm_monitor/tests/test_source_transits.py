@@ -1,4 +1,5 @@
 """Source history uses bounded native data and the canonical cross-power API."""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 import json
 
@@ -28,7 +29,7 @@ def mapping(reverse=False):
 
 @pytest.mark.parametrize('text,expected', [('Sun','sun'),('cyg-a','cyg_a'),('Cyg A','cyg_a'),
     ('CYGNUS_A','cyg_a'),('cas-a','cas_a'),('Cas A','cas_a'),('Cassiopeia A','cas_a'),
-    ('tau-a','tau_a'),('Tau A','tau_a'),('Taurus A','tau_a'),('Crab','tau_a'),('B0329',None),('unknown',None)])
+    ('tau-a','tau_a'),('Tau A','tau_a'),('Taurus A','tau_a'),('Crab',None),('B0329',None),('unknown',None)])
 def test_aliases(text, expected):
     assert st.source_key(text) == expected
 
@@ -42,14 +43,11 @@ def test_invalid_selection(source, day, code):
 
 
 @pytest.mark.parametrize('reverse', [False,True])
-def test_beam_closure_gain_sign_channel_order_missing_and_autos(monkeypatch, reverse):
-    import casm_vis_analysis.beam_power as api
+def test_beam_closure_gain_sign_channel_order_missing_and_autos(reverse):
     freq = np.array([480.,470.,460.,450.,440.,430.])
-    stamps = np.arange(3)*DT_S
-    direction = np.array([[.1,.3,.9],[.2,.3,.9],[.3,.3,.9]])
-    direction /= np.linalg.norm(direction,axis=1)[:,None]
-    monkeypatch.setattr(api,'source_enu',lambda source,t:direction)
-    monkeypatch.setattr(api,'source_altaz',lambda source,t:(np.ones(3)*60,np.ones(3)*30))
+    alt,az = 60.,30.
+    direction = np.array([np.sin(np.deg2rad(az))*np.cos(np.deg2rad(alt)),
+                          np.cos(np.deg2rad(az))*np.cos(np.deg2rad(alt)),np.sin(np.deg2rad(alt))])
     # Distinct amplitude and phase per antenna/frequency; ascending calibration
     # rows deliberately reverse the antenna order and native channel ordering.
     weights = np.array([2*np.exp(1j*np.arange(6)*.4), .7*np.exp(-1j*np.arange(6)*.3)])
@@ -58,18 +56,40 @@ def test_beam_closure_gain_sign_channel_order_missing_and_autos(monkeypatch, rev
     # Calibration with a nonfinite weight also masks that entire channel.
     cal.weights[0,1] = np.nan
     expected = np.array([6.,-4.,10.])[:,None] * np.ones((3,6))
-    phase = 2*np.pi*(direction @ np.array([3.,10.,1.]))[:,None]/C_LIGHT_M_S*freq[None,:]*1e6
+    phase = 2*np.pi*(direction @ np.array([3.,10.,1.]))/C_LIGHT_M_S*freq*1e6
     baseline = expected/2*np.exp(1j*phase)/(weights[0]*weights[1].conj())
     vis = np.full((3,6,3),1e15+0j)
     vis[:,:,1] = baseline.conj() if reverse else baseline
     vis[2,1,1] = np.nan
-    data = dict(vis=vis,freq_mhz=freq,time_unix=stamps)
-    power,good = st.beam_spectrum(data,mapping(reverse),cal,'sun')
+    data = dict(vis=vis,freq_mhz=freq,time_unix=np.arange(3)*DT_S)
+    power,good = st.beam_spectrum(data,mapping(reverse),cal,(alt,az))
     np.testing.assert_array_equal(good,[1,1,1,0,0,1])
     expected[:,~good] = np.nan
     expected[2,1] = np.nan
     np.testing.assert_allclose(power,expected,rtol=2e-6,equal_nan=True)
     assert (power[1,good] < 0).all()  # No abs(), auto leakage or double calibration.
+
+
+def test_beam_is_the_sum_of_the_maintained_beam_function():
+    """The page computes the phases of its fixed beam once; the result must
+    stay that of casm_vis_analysis, also for inputs stored out of antenna order."""
+    from casm_vis_analysis.beam_power import beam_power_vs_time
+    rng = np.random.default_rng(7)
+    n,freq = 6,484.375-np.arange(40)*.75
+    ants = np.array([3,1,8,5,2,13])
+    order = rng.permutation(n)
+    ant = AntennaMapping(pd.DataFrame(dict(antenna_id=ants,snap_id=0,adc=np.arange(n),packet_index=order,
+        x_m=rng.uniform(-20,20,n),y_m=rng.uniform(-60,60,n),z_m=rng.uniform(-1,1,n),functional=1,include_in_beamforming=1)))
+    shape = (4,len(freq),n*(n+1)//2)
+    vis = (rng.normal(size=shape)+1j*rng.normal(size=shape)).astype(np.complex64)
+    cal = CalibrationWeights(weights=rng.normal(size=(n,len(freq)))+1j*rng.normal(size=(n,len(freq))),
+        flags=rng.random(len(freq))>.2,frequencies_hz=freq*1e6,ant_ids=ants[::-1].copy(),ref_ant_id=1)
+    data = dict(vis=vis,freq_mhz=freq,time_unix=np.arange(4)*DT_S)
+    power,good = st.beam_spectrum(data,ant,cal,(71.,203.))
+    maintained = beam_power_vs_time({**data,'freq_mask':~good},ant,sources=[('beam',71.,203.)],
+                                    cal_weights=cal,sign=-1,return_spectrum=True)
+    np.testing.assert_allclose(power[:,good],maintained['spectrum']['beam'],atol=1e-4)
+    assert np.isnan(power[:,~good]).all() and np.ptp(power[:,good]) > 10
 
 
 @pytest.mark.parametrize('issue', ['shift','all_flagged','shape'])
@@ -84,7 +104,7 @@ def test_calibration_mismatch_refused(issue):
     else:
         cal.weights = cal.weights[:,:2]
     with pytest.raises(HTTPException) as error:
-        st.beam_spectrum(dict(freq_mhz=freq),mapping(),cal,'sun')
+        st.beam_spectrum(dict(freq_mhz=freq),mapping(),cal,(60.,30.))
     assert error.value.status_code == 409
 
 
@@ -127,7 +147,6 @@ def test_native_limits_before_read(monkeypatch,settings,store,issue):
 
 
 def test_catalog_native_dates_and_no_future_transit(monkeypatch, settings):
-    from datetime import datetime, timezone
     last = datetime(2026,9,24,23,tzinfo=timezone.utc).timestamp()
     reader = SimpleNamespace(query=lambda sql,args:[dict(t0=last-2*86400,t1=last)])
     def peak(source,date):
@@ -154,7 +173,6 @@ def test_catalog_native_dates_and_no_future_transit(monkeypatch, settings):
 
 
 def test_catalog_keeps_three_completed_windows_and_keys_layout(monkeypatch, settings):
-    from datetime import datetime, timezone
     last = datetime(2026,9,25,12,tzinfo=timezone.utc).timestamp()
     reader = SimpleNamespace(query=lambda *a:[dict(t0=last-7*86400,t1=last)])
     monkeypatch.setattr(st,'transit_time',lambda source,day:datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()+3600)
@@ -217,13 +235,15 @@ def test_snapshot_current_cal_cache_and_signed_preview(snapshot_fixture, setting
     item,cal,calls,rows,_ = snapshot_fixture
     result = st.snapshot(settings,store,'sun','2026-09-24',item['id'])
     json.dumps(jsonable_encoder(result),allow_nan=False)
-    assert result['preview']['cross_power'][1] == [-1.,-2.,-3.]
-    assert result['light_curve']['cross_power'] == [2.,-2.,5.]
-    assert result['light_curve']['time_unix'] == result['preview']['time_unix']
-    assert result['light_curve']['channels'] == 3
-    assert result['light_curve']['freq_range_mhz'] == [460.,480.]
-    assert result['tile']['min'] < 0 < result['tile']['max']
-    assert result['antenna_ids'] == [9,19]
+    beam, = result['pols']
+    assert beam['pol'] is None  # a layout of one polarization
+    assert beam['preview']['cross_power'][1] == [-1.,-2.,-3.]
+    assert beam['light_curve']['cross_power'] == [2.,-2.,5.]
+    assert beam['light_curve']['time_unix'] == beam['preview']['time_unix']
+    assert beam['light_curve']['channels'] == 3
+    assert beam['light_curve']['freq_range_mhz'] == [460.,480.]
+    assert beam['tile']['min'] < 0 < beam['tile']['max']
+    assert beam['antenna_ids'] == [9,19]
     assert result['details']['stream'] == STREAM_FULL
     assert result['details']['background'] == 'No static or off-source subtraction'
     assert calls == [dict(preserve_missing=True)]
@@ -244,8 +264,8 @@ def test_native_band_mean_flags_missing_and_source_identity(snapshot_fixture, mo
     monkeypatch.setattr(st,'beam_spectrum',lambda *a,**k:(power,np.array([True,False,True])))
     result = st.snapshot(settings,store,source,'2026-09-24',item['id'])
     assert result['source'] == source and result['name'] == st.SOURCES[source]
-    assert result['light_curve']['cross_power'] == [4.,-4.,None]
-    assert result['light_curve']['channels'] == 2
+    assert result['pols'][0]['light_curve']['cross_power'] == [4.,-4.,None]
+    assert result['pols'][0]['light_curve']['channels'] == 2
     json.dumps(jsonable_encoder(result),allow_nan=False)
 
 
@@ -268,8 +288,7 @@ def test_changed_cal_during_read_refused(snapshot_fixture, monkeypatch, settings
     assert error.value.status_code == 409 and not st._CACHE
 
 
-def test_stationary_phasing_is_fixed_not_tracking(monkeypatch):
-    import casm_vis_analysis.beam_power as api
+def test_stationary_phasing_is_fixed_not_tracking():
     from casm_vis_analysis.sources import source_enu
     freq=np.array([470.,450.,430.])
     times=1_790_000_000+np.arange(3)*1200
@@ -282,7 +301,7 @@ def test_stationary_phasing_is_fixed_not_tracking(monkeypatch):
         frequencies_hz=freq*1e6,ant_ids=np.array([9,19]),ref_ant_id=9)
     from casm_vis_analysis.sources import source_altaz
     alt,az=source_altaz('cyg_a',times[1:2])
-    fixed,good=st.beam_spectrum(dict(vis=vis,time_unix=times,freq_mhz=freq),mapping(),cal,'cyg_a',pointing=(alt[0],az[0]))
+    fixed,good=st.beam_spectrum(dict(vis=vis,time_unix=times,freq_mhz=freq),mapping(),cal,(alt[0],az[0]))
     expected=2*np.cos(phase-phase[1])
     np.testing.assert_allclose(fixed,expected,atol=1e-6)
     assert not np.allclose(fixed[0],fixed[1])
@@ -294,17 +313,19 @@ def test_four_hour_window_streams_small_chunks(monkeypatch,settings,store):
     rows=[dict(id=1,meta=dict(t=stamps.tolist()))]
     bounds=[]
     def native(reader,m,ants,t0,t1,*args,**kwargs):
+        assert st._LOCK.locked()
         times=stamps[(stamps>=t0)&(stamps<=t1)]
         assert 3<=len(times)<=26
         bounds.append((t0,t1))
         return dict(time_unix=times,freq_mhz=np.array([480.,470.,460.])),mapping(),rows,100
     monkeypatch.setattr(st,'native_inputs',native)
     seen=[]
-    def beam(data,m,cal,source,*,pointing):
+    def beam(data,m,cal,pointing):
+        assert st._LOCK.locked()  # a display cube is in memory
         seen.append(pointing)
         return np.ones((len(data['time_unix']),3)),np.ones(3,bool)
     monkeypatch.setattr(st,'beam_spectrum',beam)
-    power,good,times,freq,used,size=st.window_spectrum(settings,store,mapping(),[9,19],None,'cas_a',(60.,0.),rows,stamps[0],stamps[-1])
+    power,good,times,freq,used,size=st.window_spectrum(settings,store,mapping(),[9,19],None,(60.,0.),rows,stamps[0],stamps[-1])
     np.testing.assert_array_equal(times,stamps)
     assert power.shape==(105,3) and len(bounds)==5 and size==500
     assert seen==[(60.,0.)]*5 and len(used)==1
@@ -326,3 +347,132 @@ def test_router_separates_beams_pdmp_and_validates_identity(monkeypatch,settings
         assert client.get(url,params=dict(calibration_id='../../cal.h5')).status_code == 422
         assert client.get(url,params=dict(calibration_id='a'*32)).json()['calibration_id'] == 'a'*32
         assert client.post(url).status_code == 405
+
+
+REBUILT = datetime(2026,12,18,tzinfo=timezone.utc).timestamp()
+PEAK = datetime(2026,12,24,20,tzinfo=timezone.utc).timestamp()
+
+
+@pytest.fixture
+def rebuilt_array(monkeypatch, tmp_path, settings):
+    """The array as it is after the rebuild: a provisional input map still
+    configured, a dated layout with two polarizations and one calibration
+    file for each, and a point source that crosses the beam at ``PEAK``."""
+    import csv
+    from dataclasses import replace
+
+    import h5py
+    from casm_vis_analysis.sources import source_altaz, source_enu
+
+    st._CACHE.clear()
+    rng = np.random.default_rng(3)
+    # Packet index 66 and above is two lower in the visibility file.
+    packets = {(1,0):0,(2,0):2,(3,0):70,(4,0):74,(1,1):1,(2,1):3,(3,1):71,(4,1):75}
+    places = {1:(0.,0.,0.),2:(.4,-18.,0.),3:(0.,-55.,.1),4:(.4,-80.,.2)}
+    layout = tmp_path/'casm_antenna_layout_2026-12-22_sky.csv'
+    with layout.open('w',newline='') as fh:
+        writer = csv.writer(fh)
+        writer.writerow('antenna x y z snap adc packet_idx pol vis_index functional include_in_beamforming'.split())
+        for (ant,pol),packet in packets.items():
+            writer.writerow([ant,*places[ant],packet//12,packet%12,packet,pol,packet-2*(packet>65),1,1])
+    freq = 484.375-np.arange(3072)*93.75/3072
+    gains = {packet:np.exp(1j*rng.uniform(0,2*np.pi,3072)) for packet in packets.values()}
+    cals = tmp_path/'cal'
+    cals.mkdir()
+    for pol in (0,1):
+        with h5py.File(cals/f'cal_sun_pol{pol}.h5','w') as h:
+            h.attrs['ref_ant_id'] = 1
+            h['ant_ids'] = np.arange(1,5)
+            h['flags'] = np.ones(3072,bool)
+            h['freqs_hz'],h['freqs_mhz'] = freq*1e6,freq
+            h['rank1_ratios'] = np.ones(3072)
+            h['gains'] = h['weights'] = np.array([gains[packets[ant,pol]].conj() for ant in range(1,5)],np.complex64)
+    stamps = PEAK+np.arange(-52,53)*DT_S
+    sky = source_enu('sun',stamps)
+    ant_of = {packet:ant for (ant,_),packet in packets.items()}
+
+    def series(stream,t0,t1,pairs,**kw):
+        keep = (stamps>=t0)&(stamps<=t1)
+        z = np.zeros((keep.sum(),len(pairs),3072),np.complex64)
+        for k,(a,b) in enumerate(pairs):
+            baseline = np.subtract(places[ant_of[b]],places[ant_of[a]])
+            z[:,k] = (np.exp(2j*np.pi*np.outer(sky[keep]@baseline,freq*1e6)/C_LIGHT_M_S)
+                      * gains[a]*gains[b].conj()*(1 if a%2==0 else .5))
+        return z,stamps[keep],freq,sorted(packets.values())
+
+    rows = [dict(id=k,t0=t,t1=t,meta=dict(t=[t],nchan=3072,freq_top_mhz=freq[0],chan_bw_mhz=93.75/3072))
+            for k,t in enumerate(stamps)]
+    store = SimpleNamespace(series=series,shards=SimpleNamespace(
+        list=lambda stream,t0,t1:[r for r in rows if t0<=r['t0']<=t1]))
+    for module in (st,science_transit):
+        monkeypatch.setattr(module,'VisStore',lambda *a:store)
+    monkeypatch.setattr(st,'transit_time',lambda source,day:PEAK+86400*(
+        datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()//86400-PEAK//86400))
+    item = dict(id='a'*32,**file_identity(cals/'cal_sun_pol0.h5'))
+    monkeypatch.setattr(st,'calibration_catalog',lambda s:[item])
+    reader = SimpleNamespace(query=lambda *a:[dict(t0=PEAK-7300,t1=PEAK+7300)])
+    provisional = tmp_path/'layout_2026-12-19.csv'
+    provisional.write_text('antenna,antenna_id,packet_idx\n,9000,0\n')
+    yield SimpleNamespace(reader=reader,layout=layout,cals=cals,settings=replace(
+        settings,snap_layout_csv=layout,snap_provisional_inputs_csv=provisional,snap_provisional_boards_csv=provisional,
+        snap_rewired_ts=REBUILT,snap_reindexed_ts=None,cal_readers_use_corr_input=False))
+    st._CACHE.clear()
+
+
+def test_rebuilt_array_lists_its_transits_and_sees_the_source_in_both_pols(rebuilt_array):
+    """From the rebuild on Dec 18 until this test the Sun, Cyg A, Cas A and
+    Tau A pages listed no transit: they waited for a layout that existed."""
+    r = rebuilt_array
+    for source in st.SOURCES:
+        found = st.catalog(r.settings,r.reader,source)
+        assert [t['date'] for t in found['transits']] == ['2026-12-24'] and found['state'] == 'ready'
+        assert 'layout_note' not in found
+    assert found['calibration']['name'] == 'cal_sun_pol0.h5 and _pol1.h5'
+    result = st.snapshot(r.settings,r.reader,'sun','2026-12-24','a'*32)
+    json.dumps(jsonable_encoder(result),allow_nan=False)
+    assert [p['pol'] for p in result['pols']] == [1,2]
+    for beam,flux in zip(result['pols'],(1.,.5)):
+        curve = np.array(beam['light_curve']['cross_power'])
+        # Four antennas in phase give twice their six baselines; an index two
+        # off, or the other pol's gains, would leave noise around zero.
+        assert curve[52] == pytest.approx(12*flux,rel=1e-3) and np.argmax(curve) == 52
+        assert abs(curve[[0,-1]]).max() < .5*curve[52]
+        assert beam['antenna_ids'] == [1,2,3,4] and beam['samples'] == 105
+    assert result['details']['layout']['id'] == r.layout.name
+
+
+def test_rebuilt_array_refuses_other_layouts_and_a_missing_pol(rebuilt_array):
+    from dataclasses import replace
+    r = rebuilt_array
+    old = r.layout.with_name('casm_antenna_layout_2026-08-07.csv')
+    old.write_text(r.layout.read_text())
+    later = r.layout.with_name('casm_antenna_layout_2026-12-25_sky.csv')
+    later.write_text(r.layout.read_text())
+    for layout,reason in ((old,'No layout for the rebuilt array yet'),(later,'valid from 2026-12-25')):
+        chosen = replace(r.settings,snap_layout_csv=layout)
+        found = st.catalog(chosen,r.reader,'sun')
+        assert not found['transits'] and reason in found['layout_note'] and '1 transit(s)' in found['layout_note']
+        with pytest.raises(HTTPException,match=reason) as error:
+            st.snapshot(chosen,r.reader,'sun','2026-12-24','a'*32)
+        assert error.value.status_code == 409
+    (r.cals/'cal_sun_pol1.h5').unlink()
+    with pytest.raises(HTTPException,match='calibration is for pol 1, the array layout has pol 1 and pol 2') as error:
+        st.snapshot(r.settings,r.reader,'sun','2026-12-24','a'*32)
+    assert error.value.status_code == 409
+
+
+def test_a_date_without_data_at_its_transit_is_not_listed(rebuilt_array, monkeypatch):
+    """The oldest day loses its first hours when the store drops old data."""
+    r = rebuilt_array
+    whole = st.VisStore().shards.list
+    monkeypatch.setattr(st,'VisStore',lambda *a:SimpleNamespace(shards=SimpleNamespace(
+        list=lambda *a,**k:[s for s in whole(*a,**k) if s['t0']>PEAK+3*DT_S])))
+    assert st.catalog(r.settings,r.reader,'sun')['transits'] == []
+
+
+def test_a_new_solution_of_either_pol_gives_a_new_figure(rebuilt_array):
+    r = rebuilt_array
+    before = st.catalog(r.settings,r.reader,'sun')['transits'][0]['cache_key']
+    with (r.cals/'cal_sun_pol1.h5').open('ab') as fh:
+        fh.write(b'0')
+    assert st.catalog(r.settings,r.reader,'sun')['transits'][0]['cache_key'] != before

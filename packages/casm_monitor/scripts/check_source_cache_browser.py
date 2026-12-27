@@ -32,10 +32,11 @@ def main():
             source,day = url.path.split('/')[-2:]
             reads[source] += 1
             r = row(source,day)
-            route.fulfill(json=dict(**r,source=source,name=source,calibration=cal,samples=3,antenna_ids=[9,19],
-                partial=False,details={},integration_s=7200,freq_mhz=[480,400],
+            beam = dict(pol=None,calibration=cal['name'],samples=3,antenna_ids=[9,19],
+                t0=r['t0'],t1=r['t1'],integration_s=7200,freq_mhz=[480,400],
                 tile=dict(src=PNG,scale='symmetric',min=-1,max=1,log=False,width=1,height=1),
-                light_curve=dict(time_unix=[r['t0'],r['transit_unix'],r['t1']],cross_power=[0,1,0],channels=2,freq_range_mhz=[400,480])))
+                light_curve=dict(time_unix=[r['t0'],r['transit_unix'],r['t1']],cross_power=[0,1,0],channels=2,freq_range_mhz=[400,480]))
+            route.fulfill(json=dict(**r,source=source,name=source,calibration=cal,partial=False,details={},pols=[beam]))
         else:
             route.fulfill(json={})
 
