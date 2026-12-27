@@ -40,7 +40,7 @@ def setup(conn, tmp_path, monkeypatch):
 def add_cluster(conn, cluster_row, **updates):
     db.insert_clusters(conn, [cluster_row(None, beam=200)])
     cid = conn.execute('SELECT max(id) FROM clusters').fetchone()[0]
-    values = dict(dm=500, width=4, **updates)
+    values = {'dm': 500, 'width': 4, **updates}
     conn.execute('UPDATE clusters SET '+','.join(f'{k}=?' for k in values)+' WHERE id=?',
                  (*values.values(), cid))
     conn.commit()
@@ -198,6 +198,61 @@ def test_width_is_liberal_and_dm_is_peak_not_envelope():
     narrow = w.MatchRule.from_config(25, 804, 8.078, {})
     assert not narrow.matches(25, 804, 6)
     assert not rule.matches(200, 600, 4)
+
+
+@pytest.mark.parametrize('width', [0, 10])
+def test_a_detection_far_above_the_estimate_may_have_any_width(width):
+    """A bright pulse with a narrow peak is found in a much narrower kernel."""
+    rule = w.MatchRule.from_config(200, 500, 18.732, {}, est_snr=20)
+    assert not rule.matches(200, 500, width, snr=29.9)
+    assert rule.matches(200, 500, width, snr=30)
+    assert not rule.matches(201, 500, width, snr=300)
+    assert not rule.matches(200, 511, width, snr=300)
+    assert not rule.matches(200, 500, -1, snr=300)
+    # Without an estimate the width always counts.
+    assert not w.MatchRule.from_config(200, 500, 18.732, {}).matches(200, 500, width, snr=300)
+
+
+@pytest.mark.parametrize('snr, expected', [(97.0, oc.RECOVERED), (22.0, oc.MISSED_T1)])
+def test_narrow_cluster_is_a_recovery_only_when_bright(conn, setup, cluster_row, snr, expected):
+    watch, clock, path, log = setup
+    watch.rule = w.MatchRule.from_config(200, 500, 18.98, {}, est_snr=34.2)
+    add_cluster(conn, cluster_row, width=0, snr=snr)
+    for _ in advance(watch, clock, log):
+        watch.poll(conn)
+    d.reconcile(conn, 1, {}, watch=watch)
+    assert outcome(conn)[0] == expected
+
+
+def test_bright_narrow_raw_trial_counts_for_t1(conn, setup):
+    watch, clock, path, log = setup
+    watch.rule = w.MatchRule.from_config(200, 500, 18.98, {}, est_snr=10)
+    append(path, trial(width=0))
+    watch.poll(conn)
+    assert (watch.n, watch.best_snr) == (1, 20)
+
+
+NEWER = '2026-07-31-00:04:30'
+
+
+def test_cluster_of_an_observation_that_just_began_counts(conn, setup, cluster_row):
+    """The clusters still name the old observation when the injection goes out."""
+    watch, *_ = setup
+    add_cluster(conn, cluster_row, obs_utc_start=NEWER)
+    watch.poll(conn)
+    d.reconcile(conn, 1, {}, watch=watch)
+    assert outcome(conn)[0] == oc.RECOVERED
+
+
+def test_no_match_across_a_new_observation_is_unconfirmed(conn, setup, cluster_row):
+    """The watch reads the candidate file of the old observation, so it cannot say missed."""
+    watch, clock, path, log = setup
+    add_cluster(conn, cluster_row, beam=7, obs_utc_start=NEWER)
+    for _ in advance(watch, clock, log):
+        watch.poll(conn)
+    d.reconcile(conn, 1, {}, watch=watch)
+    assert outcome(conn)[0] == oc.UNCONFIRMED
+    assert 'new observation' in outcome(conn)[4]
 
 
 def test_append_reader_partial_lines_and_preexisting_partial(tmp_path):

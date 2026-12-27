@@ -351,6 +351,13 @@ only appended lines. Each poll reads at most 4 MiB per file; each shot reads
 at most 64 MiB per file. New clusters use a primary-key cursor and at most
 5,000 rows per poll. Each file handle closes in the same poll.
 
+A match needs the injected beam, the DM and a kernel width within limits. From
+1.5 times the estimated S/N on (`any_width_snr_factor`) the width does not
+count: a narrow bright peak in the pulse can win in a much narrower kernel.
+Just after a restart the most recent cluster still names the observation
+before. A cluster of a newer observation therefore matches too, and without a
+match the outcome is `unconfirmed`, because only the older file was read.
+
 Injections only go to streams 0-3, which are local to the primary node, so the file is always
 readable in principle. Missing, replaced, truncated, malformed or unread
 output makes a negative result `unconfirmed`. New trials or a same-stream

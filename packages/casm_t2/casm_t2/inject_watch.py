@@ -85,27 +85,35 @@ class MatchRule:
     dm_tol: float
     width_lo_ms: float
     width_hi_ms: float
+    #: From this S/N on a detection may have any width.
+    any_width_snr: float = math.inf
 
     @classmethod
-    def from_config(cls, beam, dm, fwhm_ms, icfg):
+    def from_config(cls, beam, dm, fwhm_ms, icfg, est_snr=None):
         mc = icfg.get('match', {})
         relative = float(mc.get('dm_fraction', 0.02))
         absolute = float(mc.get('dm_floor', 5.0))
         below = float(mc.get('width_below_factor', 8.0))
         above = float(mc.get('width_above_factor', 4.0))
         floor = float(mc.get('width_upper_floor_ms', 16.0))
-        values = (dm, fwhm_ms, relative, absolute, below, above, floor)
+        bright = float(mc.get('any_width_snr_factor', 1.5))
+        values = (dm, fwhm_ms, relative, absolute, below, above, floor, bright)
         if not all(math.isfinite(v) and v > 0 for v in values):
             raise ValueError('injection match tolerances must be finite and positive')
         return cls(int(beam), dm, max(relative * dm, absolute),
                    max(hella_kernel.TSAMP_MS, fwhm_ms / below),
-                   max(fwhm_ms * above, floor))
+                   max(fwhm_ms * above, floor),
+                   bright * est_snr if est_snr else math.inf)
 
-    def matches(self, beam, dm, width):
+    def matches(self, beam, dm, width, snr=0.0):
+        """The width limits keep faint noise out. A detection far above the
+        estimated S/N needs none: a narrow bright peak in the pulse can win in
+        a kernel far below the injected width."""
         return (beam == self.beam and math.isfinite(dm)
                 and abs(dm - self.dm) <= self.dm_tol
                 and 0 <= width < len(KERNEL_WIDTHS)
-                and self.width_lo_ms <= KERNEL_WIDTHS[width] <= self.width_hi_ms)
+                and (self.width_lo_ms <= KERNEL_WIDTHS[width] <= self.width_hi_ms
+                     or snr >= self.any_width_snr))
 
 
 class RecoveryWatch:
@@ -135,6 +143,7 @@ class RecoveryWatch:
         self.saw_activity = False
         self.max_activity_gap = 0.0
         self.t1_seen_s = None
+        self.newer_obs = None
         self.error = None
 
     @property
@@ -162,7 +171,7 @@ class RecoveryWatch:
                 self.error = 'malformed T1 output'
                 continue
             active = True
-            if self.rule.matches(trial.beam, trial.dm, trial.width):
+            if self.rule.matches(trial.beam, trial.dm, trial.width, trial.snr):
                 self.n += 1
                 self.widths.add(trial.width)
                 if self.best_snr is None or trial.snr > self.best_snr:
@@ -187,7 +196,14 @@ class RecoveryWatch:
         self.cluster_caught_up = len(rows) < CLUSTER_ROWS
         for row in rows:
             self.last_cluster = row[0]
-            if row[10] == self.obs and self.rule.matches(row[6], row[2], row[7]):
+            # The observation comes from the newest stored cluster, so an
+            # injection soon after a restart still names the one before.
+            # UTC_START strings sort by time.
+            if self.obs and row[10] and row[10] > self.obs:
+                self.newer_obs = row[10]
+            elif row[10] != self.obs:
+                continue
+            if self.rule.matches(row[6], row[2], row[7], row[1]):
                 if self.candidate is None or row[1] > self.candidate[1]:
                     self.candidate = row[:10]
         if self.t1_seen_s is None and (self.n or self.candidate is not None):
@@ -197,6 +213,8 @@ class RecoveryWatch:
         """None only when this complete, live window supports a negative result."""
         if self.error:
             return self.error
+        if self.newer_obs:
+            return f'a new observation began ({self.newer_obs}), its T1 output was not read'
         if self.raw.error:
             return f'T1 file unavailable: {self.raw.error}'
         if not self.raw.caught_up or self.raw.pending or self.raw.skip_first:
@@ -216,7 +234,9 @@ class RecoveryWatch:
                     poll_s=self.poll_s, beam=self.rule.beam, dm=self.rule.dm,
                     dm_tolerance=self.rule.dm_tol,
                     width_ms=[self.rule.width_lo_ms, self.rule.width_hi_ms],
-                    obs_utc_start=self.obs, t1_seen_s=self.t1_seen_s,
+                    any_width_snr=(self.rule.any_width_snr
+                                   if math.isfinite(self.rule.any_width_snr) else None),
+                    obs_utc_start=self.obs, newer_obs=self.newer_obs, t1_seen_s=self.t1_seen_s,
                     t1_trials=self.n, best_t1_snr=self.best_snr,
                     best_t1_gulp=self.gulp, all_veto_width=self.all_veto_width,
                     raw_path=str(self.raw.path), raw_start=self.raw.start,

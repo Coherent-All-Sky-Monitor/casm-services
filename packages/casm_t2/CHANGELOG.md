@@ -19,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `t2d` knows an injection up to 600 s before its ledger time, not 60 s. With a slow sample clock the
   data stamps fall behind UTC, and past 60 s `t2d` asked for a dump of each bright injection.
+- The injection ledger counted some detected injections as missed. A detection of at least 1.5 times
+  the estimated S/N now matches at any width (`injection.match.any_width_snr_factor`), and so does one in
+  an observation that began just before the injection. With no match in that case the outcome is `unconfirmed`.
 
 ### Added
 
