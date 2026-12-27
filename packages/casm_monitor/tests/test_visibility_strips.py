@@ -202,14 +202,17 @@ def test_format3_is_the_default_with_coarser_steps_and_format2_still_served(nati
     np.testing.assert_array_equal(p3[1], p2[1])
 
 
-def test_strip_replies_are_gzipped_at_the_strip_level(native, monkeypatch):
-    client, playback, _, _, _ = native
+def test_strip_replies_match_runs_only(native):
+    """Channel differences of noisy codes: fewer bytes than gzip level 4, the same strip."""
+    client, _, _, _, _ = native
     m = table(client)
-    levels = []
-    original = gzip.compress
-    monkeypatch.setattr(movie.gzip, 'compress', lambda body, compresslevel=9, mtime=None: levels.append(compresslevel) or original(body, compresslevel, mtime=mtime))
     r = get(client, m['chunks'][0]['url'], 'amp', headers={'Accept-Encoding': 'gzip'})
-    assert r.status_code == 200 and levels == [strips.STRIP_GZIP_LEVEL] == [4]
+    assert r.status_code == 200 and r.headers['content-encoding'] == 'gzip'
+    codes = np.random.default_rng(3).normal(100, 6, size=(4, 3072, 8)).astype(np.uint16)
+    for body in (strips.lanes(strips.channel_residuals(codes, 16), 2), strips.channel_residuals(codes, 8).tobytes()):
+        packed = strips.strip_gzip(body)
+        assert gzip.decompress(packed) == body and packed == strips.strip_gzip(body)
+        assert len(packed) < .97 * len(gzip.compress(body, compresslevel=4))
 
 
 def test_coarse_log_codes_round_trip_within_half_a_step():

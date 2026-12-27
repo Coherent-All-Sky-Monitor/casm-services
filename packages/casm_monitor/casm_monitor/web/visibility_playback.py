@@ -283,6 +283,10 @@ def sidereal_times(stamps):
         return [None] * len(stamps)
 
 
+def movie_gzip(body):
+    return gzip.compress(body, compresslevel=1, mtime=0)
+
+
 def encode_chunk(meta, values, shuffle=False):
     return pack(meta, values, shuffle)
 
@@ -1027,8 +1031,8 @@ class PlaybackStore:
         if encoding == 'power' and spec.mode != 'auto':
             raise HTTPException(400, 'Power encoding requires autocorrelations')
 
-    def batch(self, spec, encoding, shuffle=False, compress=False, packer=None, slots=None, level=1):
-        """Packed chunk bytes, gzipped at ``level`` when asked; packing waits for an encode slot.
+    def batch(self, spec, encoding, shuffle=False, compress=False, packer=None, slots=None, zipper=movie_gzip):
+        """Packed chunk bytes, gzipped by ``zipper`` when asked; packing waits for an encode slot.
 
         ``packer(spec, z, stamps)`` replaces the movie encodings (page strips);
         ``encoding`` then only names the cached reply. ``slots`` bounds the cube read.
@@ -1038,7 +1042,7 @@ class PlaybackStore:
         z, stamps = self.cube(spec, slots)  # read outside the encode slot so reads overlap
         with self.encode_slots:
             body = packer(spec, z, stamps) if packer else self._pack(spec, z, stamps, encoding, shuffle)
-            return gzip.compress(body, compresslevel=level, mtime=0) if compress else body
+            return zipper(body) if compress else body
 
     def _pack(self, spec, z, stamps, encoding, shuffle):
         if encoding == 'preview':
@@ -1052,7 +1056,7 @@ class PlaybackStore:
                     shape=list(values.shape), times=stamps, pairs=[list(p) for p in spec.pairs])
         return encode_chunk(meta, values, shuffle)
 
-    def wire(self, spec, encoding, shuffle, packer=None, slots=None, level=1):
+    def wire(self, spec, encoding, shuffle, packer=None, slots=None, zipper=movie_gzip):
         """Gzip bytes of one chunk; concurrent requests for one URL share one encode."""
         key = (spec.key, encoding, shuffle)
         with self.cache_lock:
@@ -1067,7 +1071,7 @@ class PlaybackStore:
         if not owner:
             return flight.result()
         try:
-            value = self.batch(spec, encoding, shuffle, compress=True, packer=packer, slots=slots, level=level)
+            value = self.batch(spec, encoding, shuffle, compress=True, packer=packer, slots=slots, zipper=zipper)
             with self.cache_lock:
                 old = self.encoded.pop(key, None)
                 self.encoded_bytes -= len(old) if old is not None else 0

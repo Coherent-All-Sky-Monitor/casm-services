@@ -34,6 +34,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   visit, and visitors who come together share one read of the weights file.
 - `/api/calibration` and `/api/calibration/builds/{tag}` list jobs without their results, which
   the page never used: 3 kB instead of 515 kB. The results stay in `actions`.
+- Waterfall strips are compressed by runs only: the same data in 7 to 9% fewer bytes (amplitude and
+  phase), at half the server time.
 - The deployment guide describes a release build with the frontend in it.
 
 ### Fixed

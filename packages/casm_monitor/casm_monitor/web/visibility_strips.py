@@ -43,6 +43,7 @@ import json
 import math
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -107,9 +108,6 @@ ALIAS_S = 60.
 # Hover values: version in the header, the reply cache name and the ETag. Bump it
 # when hover arithmetic changes; pages that expect another version reject the reply.
 HOVER_VERSION = 2
-# Gzip level of strip replies. Format 3 bodies at level 4 are 5-12% smaller than
-# at level 1 for 1-2 ms more per strip (levels 5 and 6 cost 10-22 ms).
-STRIP_GZIP_LEVEL = 4
 # Strip and strip-table requests holding a worker thread at once: 4 of the 40
 # threads of the shared pool (anyio's default limiter). Requests over the bound
 # wait on the event loop, holding no thread. With 4 and 2, 1 and 3 browsers load
@@ -146,6 +144,14 @@ LOG_CODES = {  # format: encoding: (dB factor, signed, dB step for cross pairs, 
 def strip_part(t):
     """Strip index of stamp ``t`` within its playback bucket, 0..PARTS-1."""
     return min(PARTS - 1, math.floor((t / GRID_S - math.floor(t / GRID_S)) * PARTS))
+
+
+def strip_gzip(body):
+    """Gzip bytes of a strip. Channel differences are noise plus runs of equal
+    bytes: matching runs only gives 7-9% fewer bytes than a search for longer
+    matches (level 4) in about half the time."""
+    z = zlib.compressobj(6, zlib.DEFLATED, 31, zlib.DEF_MEM_LEVEL, zlib.Z_RLE)
+    return z.compress(body) + z.flush()
 
 
 def lanes(codes, nbytes):
@@ -648,7 +654,7 @@ def register_routes(router, playback):
                 return not_modified(etag)
             work = dict(packer=packer(q, pair, view), slots=reads)
             if accepts_gzip(request):
-                return movie_response(playback.wire(spec, name, False, level=STRIP_GZIP_LEVEL, **work), request, compressed=True,
+                return movie_response(playback.wire(spec, name, False, zipper=strip_gzip, **work), request, compressed=True,
                                       cache_control=IMMUTABLE, etag=etag)
             return movie_response(playback.batch(spec, name, False, **work), request, cache_control=IMMUTABLE, etag=etag)
 
@@ -665,7 +671,7 @@ def register_routes(router, playback):
 
         def packed(spec, name):
             with renewing():
-                data = playback.wire(spec, name, False, packer=packer(q), slots=reads, level=STRIP_GZIP_LEVEL)
+                data = playback.wire(spec, name, False, packer=packer(q), slots=reads, zipper=strip_gzip)
             return len(data).to_bytes(4, 'little') + data
 
         first = await in_thread(partial(packed, specs[0], names[0]))

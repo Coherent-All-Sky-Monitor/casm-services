@@ -521,9 +521,11 @@ or `format=1`; the validator, 400/409/410/413 rules, single-flight encode, two
 encode slots, compressed-reply budget, immutable caching and the weak ETag
 (`W/"<v>-strip3-<encoding>"`, `W/"<v>-strip-hover2-<view>-<pair>"`, where the
 hover number is `HOVER_VERSION`) are those of playback chunks. Strip replies
-are gzipped at level 4 (`STRIP_GZIP_LEVEL`; playback chunks keep level 1): on
-the last 20 strips of one board it cut 0.5 dB amplitude bodies from 1.93 to
-1.74 MB and 0.15 dB real bodies from 3.71 to 3.52 MB for 1 ms more per strip.
+are gzipped matching runs of equal bytes only (`strip_gzip`, zlib's `Z_RLE`;
+playback chunks keep level 1). Channel differences are mostly noise, so longer
+matches cost more bits than they save: on two boards over 24 h every quantity
+came out 1-9% smaller than at level 4 (0.5 dB amplitude 8.2 to 7.5 MB, phase
+10.2 to 9.3 MB per 12 inputs), in about half the time.
 The table `version` (`TABLE_VERSION`, now 3) changes with the default format,
 so a page built for formats 1 and 2 is told to reload instead of reading
 strips it cannot decode; immutable strips of different formats never share a
