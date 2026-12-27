@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {tsModule} from './import-ts.mjs';
-const {admitBlocks,antennaTag,blockLoad,boardBlocks,boards,mapLine,pageLine,pageOf,polFilter,polsOf,rebuiltLines,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
+const {admitBlocks,antennaTag,blockLoad,boardBlocks,boards,mapLine,nextBlock,pageLine,pageOf,polFilter,polsOf,rebuiltLines,snapGroupName,PAGE_LIMIT}=await import(tsModule(new URL('../src/components/vis/provisionalInputs.ts',import.meta.url)));
 
 // Six boards of the rebuilt array on the F-engine ids of 2026-12-19; names by
 // the rough ADC-order map (ADC 2k and 2k+1 are element k+1, P1 and P2).
@@ -91,6 +91,10 @@ test('a board block loads only once near; out of range again it is parked; on sc
   assert.deepEqual(blockLoad({near:true,visible:false,seen:true}),{on:true,parked:false,priority:1});
   assert.deepEqual(blockLoad({near:true,visible:true,seen:true}),{on:true,parked:false,priority:0});
   assert.deepEqual(blockLoad({near:false,visible:false,seen:true}),{on:true,parked:true,priority:2});
+  // Its turn in the background: it reads, behind every board in range, and then keeps its plots.
+  assert.deepEqual(blockLoad({near:false,visible:false,seen:false},true),{on:true,parked:false,priority:2});
+  assert.deepEqual(blockLoad({near:false,visible:false,seen:false},false,true),{on:true,parked:true,priority:2});
+  assert.deepEqual(blockLoad({near:true,visible:true,seen:true},true),{on:true,parked:false,priority:0});
 });
 
 test('History over more than 32 inputs: near boards buffered while they fit, on-screen ones first, the first always',()=>{
@@ -143,4 +147,20 @@ test('unset notes add no line and no fallback text',()=>{
     'No beamforming set for the rebuilt array, showing all wired inputs.',
     'Antenna positions are unknown for the rebuilt array. Fringe-stopping, delay models and baseline geometry need them; use Raw.']);
   assert.equal(mapLine({date:'2026-12-19'}),'');
+});
+
+test('boards out of range load one at a time once the boards in range have arrived',()=>{
+  const near={near:true,held:false,error:''},drawn={near:true,held:true,error:''},far={near:false,held:false,error:''},done={near:false,held:true,error:''};
+  assert.equal(nextBlock([]),-1);
+  assert.equal(nextBlock([near,far,far]),-1);
+  assert.equal(nextBlock([undefined,far]),-1);
+  assert.equal(nextBlock([drawn,far,far]),1);
+  // It keeps its turn until its strips are here.
+  assert.equal(nextBlock([drawn,{...far},far]),1);
+  assert.equal(nextBlock([drawn,done,far]),2);
+  assert.equal(nextBlock([drawn,done,done]),-1);
+  // Scrolling to the last board: it comes first, then the ones passed over.
+  assert.equal(nextBlock([done,far,near]),-1);
+  assert.equal(nextBlock([done,far,drawn]),1);
+  assert.equal(nextBlock([drawn,{...far,error:'refused'},far]),2);
 });

@@ -26,6 +26,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A first visit downloads only the page it opens (about 0.1 MB of scripts and styles instead of
   0.34 MB) and asks for its first data at the same time. The other pages follow in the
   background, so changing tabs stays immediate.
+- Visibilities downloads the waterfalls of the first board while the page shows spectra, and in
+  Dynamic spectrum the boards further down once the ones on screen have arrived.
 - `/api/calibration` and `/api/calibration/builds/{tag}` list jobs without their results, which
   the page never used: 3 kB instead of 515 kB. The results stay in `actions`.
 - The deployment guide describes a release build with the frontend in it.

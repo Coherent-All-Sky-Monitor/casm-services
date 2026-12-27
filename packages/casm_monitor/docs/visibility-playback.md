@@ -920,9 +920,11 @@ the plots jump to a block without smooth scrolling, so blocks passed on the way
 start nothing. All pairs keeps the board selector: 72 inputs are 2,628 pairs,
 about 5 GB for 24 h.
 
-Live (`StripBoardBlock.tsx`, `useBlockSight.ts`): a block reads nothing until it
-comes within one screen height of the viewport (IntersectionObserver with that
-margin, `BOARD_NEAR_SCREENS`). Near, it reads its own strip table and strips
+Live (`StripBoardBlock.tsx`, `useBlockSight.ts`): the blocks within one screen
+height of the viewport load first (IntersectionObserver with that margin,
+`BOARD_NEAR_SCREENS`). Once all their strips have arrived, the other blocks load in
+the background, one at a time from the top (`nextBlock`), so a board is usually
+drawn before the reader scrolls to it. Near, or when its turn comes, a block reads its own strip table and strips
 (`blockLoad`). Out of range again it is parked: its drawn panels stay, it reads
 no table or strip, holds no connection (running strips are cancelled) and its
 strips stay in the cache, which holds 640 MiB on this page (`BOARD_CACHE_BYTES`;
@@ -931,9 +933,12 @@ same (a later window end loads when it comes near again); another view
 (quantity, reference, window) shows the loading shade until then. All blocks
 share the page's strip downloads (four at a time on the page origin, eight with
 extra tunnels): strips of blocks on screen go first, then blocks near it
-(`wantOrder`; priority 0, 1). The status line names the board loading and how
+(`wantOrder`; priority 0, 1), the background block last (2). The status line names the board loading and how
 many are drawn; each block's heading says `Loads when scrolled into view` until
-it is read. The Spectrum prefetch on this page waits for the idle rules, so it
+it is read. While the page still shows Spectrum, the strips of the first block
+(or of the whole selection, up to 32 inputs) download already, for the selected
+mode and reference (`StripsAhead.tsx`); they pause while a new spectrum loads.
+`STRIP_AHEAD` in `stripSettings.ts` turns both off. The Spectrum prefetch on this page waits for the idle rules, so it
 does not take the link while lower boards load. Measured over a 0.4 MB/s link
 with 50 ms latency (DevTools throttling, `scripts/measure_board_blocks.py`): one
 board's 24 h cross |V| took 54.2 s and 16.45 MB in format 2 and 29.7 s and 8.23

@@ -331,6 +331,21 @@ test('board blocks share STRIP_CONCURRENCY downloads; a block on screen goes bef
   }finally{n1.unmount();n2.unmount();v?.unmount();}
 });
 
+test('strips on their way for the next view go on when that view opens',async()=>{
+  reset();server.delay.set('bucket=',150);
+  const end=nextEnd(),candidate=crossAt(end);
+  const page=mount(()=>hooks.useStripWaterfalls(null,[],false),{});
+  let ahead=mount(()=>hooks.useStripWaterfalls(candidate,[1,2],false,undefined,false,{aside:true,priority:2}),{}),board;
+  try{
+    await until(()=>strips().length===CHUNKS,'the strips are asked for');
+    // One React commit: the old component's cleanup, then the new one's effects.
+    ahead.unmount();ahead=null;
+    board=mount(blockOf,{candidate:crossAt(end),inputs:[1,2],on:true,parked:false,priority:0});
+    await until(()=>board.result.shown?.strips.rev.complete&&!board.result.busy,'the board drawn');
+    assert.equal(tables().length,1);assert.equal(strips().length,CHUNKS,'no strip twice');
+  }finally{ahead?.unmount();board?.unmount();page.unmount();}
+});
+
 // Last in this file: it records a fast link for the tab.
 test('All pairs keeps STRIP_CONCURRENCY on a slow or unmeasured link, MATRIX_CONCURRENCY on a fast one; the cap goes with the matrix',async()=>{
   const loadOnce=async()=>{

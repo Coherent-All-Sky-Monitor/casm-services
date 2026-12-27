@@ -80,10 +80,18 @@ export function boardBlocks(chosen:readonly number[],inputs:readonly Input[],lim
 export type BlockSight={near:boolean;visible:boolean;seen:boolean};
 /** What a block may load: nothing before it first comes near; near, its reads
  * run (visible blocks first, priority 0); out of range again it is parked: its
- * drawn view stays, it reads nothing and holds no connection. */
-export function blockLoad(s:BlockSight){
-  const on=s.seen||s.near;
-  return {on,parked:on&&!s.near,priority:s.visible?0:s.near?1:2};
+ * drawn view stays, it reads nothing and holds no connection. `ahead`: its turn
+ * to load before it comes near (nextBlock); `begun` stays true from then on. */
+export function blockLoad(s:BlockSight,ahead=false,begun=ahead){
+  const on=s.seen||s.near||begun,reads=s.near||ahead;
+  return {on,parked:on&&!reads,priority:s.visible?0:s.near?1:2};
+}
+
+/** The board to load in the background, one at a time from the top: none until
+ * the strips of every board in range have arrived. A failed board is passed over. */
+export function nextBlock(reports:readonly ({held:boolean;error:string;near:boolean}|undefined)[]){
+  if(reports.some(r=>!r||r.near&&!r.held&&!r.error))return -1;
+  return reports.findIndex(r=>!r!.held&&!r!.error);
 }
 
 /** History blocks buffered at once: near blocks in priority order (visible

@@ -205,7 +205,9 @@ function join(render:()=>void,aside=false){
  * order of unmounting leaves the same cache bound and keep set. */
 function leave(token:object,render:()=>void,aside=false){
   listeners.delete(render);wants.delete(token);if(!aside)pages--;
-  if(--users===0)stopWork();else applyWants();
+  // After the effects of this commit: a user that mounts in it may want the same
+  // strips (Dynamic spectrum after StripsAhead), and applying now would cut them.
+  if(--users===0)stopWork();else queueMicrotask(applyWants);
 }
 function runLimits(){
   limitTimer=undefined;

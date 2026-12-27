@@ -66,6 +66,10 @@ export const STRIP_CACHE_BYTES=384*1024**2;
 export const BOARD_CACHE_BYTES=640*1024**2;
 /** A board block loads once it is within this many viewport heights of the screen. */
 export const BOARD_NEAR_SCREENS=1;
+/** While the Visibilities page shows spectra, download the strips of its first
+ * board (or of the whole selection, if it fits one page), and in Dynamic spectrum
+ * the boards further down once those in range are drawn. false: only what is in range. */
+export const STRIP_AHEAD=true;
 /** Foreground strip downloads from the page's own origin; the browser allows
  * six connections per host name, so the sixth stays free for other reads. */
 export const STRIP_CONCURRENCY=5;

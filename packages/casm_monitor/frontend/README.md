@@ -135,9 +135,11 @@ downloaded; `src/lib/userInput.ts`: the tab's last pointer or key input;
 `StripBoardBlock.tsx` and `useBlockSight.ts`: the all-boards page). Above 32
 inputs Dynamic spectrum draws every board as its own block in SNAP order
 (`boardBlocks`, `blockLoad` in `provisionalInputs.ts`), each with its own strip
-table, read only once the block is within one screen of the viewport
-(IntersectionObserver); out of range again it keeps its panels and reads
-nothing. Blocks share the strip downloads, a block on screen first; the board
+table: first the blocks within one screen of the viewport
+(IntersectionObserver), then the others one at a time in the background
+(`nextBlock`); out of range again a block keeps its panels and reads
+nothing. While the page shows spectra, `StripsAhead.tsx` downloads the first
+block's strips. Blocks share the strip downloads, a block on screen first; the board
 buttons jump to a block; the strip cache holds 640 MiB on that page
 (`BOARD_CACHE_BYTES`). History above 32 inputs opens one manifest per board the
 same way and buffers the boards near the view that fit its 768 MiB together
