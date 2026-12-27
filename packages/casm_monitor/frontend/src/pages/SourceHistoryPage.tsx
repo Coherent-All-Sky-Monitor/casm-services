@@ -16,7 +16,7 @@ const GROUPS:{title:string; how:string; sources:Source[]}[] = [
       {name:'B1133', label:'B1133+16', aliases:['b1133','b1133+16','b113316'], about:'B1133+16 is a nearby pulsar with a double-peaked pulse. Period 1.188 s, DM 4.8 pc/cm³.'},
       {name:'Crab', label:'Crab pulsar', aliases:['crab','crabpulsar','b0531','b0531+21','b053121'], about:'The Crab pulsar (B0531+21) has a main pulse and a second pulse 0.4 turns later. Period 33.9 ms, DM 56.7 pc/cm³.'}]},
   {title:'Sources in the visibilities',
-    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line.',
+    how:'One beam is computed from the recorded antenna correlations and stays fixed where the source crosses the meridian. A source that the array sees makes the power rise and fall around the Transit line. Thin horizontal lines and sudden jumps are interference. No background is taken off, so the power away from the source need not be zero.',
     sources:[
       {name:'Sun', aliases:['sun'], about:'The Sun is by far the brightest radio source in the sky.'},
       {name:'Cyg A', aliases:['cyga','cygnusa'], about:'Cygnus A is a radio galaxy, one of the two brightest radio sources in the night sky.'},

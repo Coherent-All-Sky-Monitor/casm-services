@@ -29,6 +29,10 @@ def test_compact_triangle_preserves_physical_ids_and_selected_reads(monkeypatch,
     assert compact.packet_index(9)==0 and compact.packet_index(19)==1
     assert compact.active_antennas()==[9,19]
     assert m.packet_index(9)==8
+    # A layout that also says where an input stands in the visibility file.
+    named=AntennaMapping(m.dataframe.assign(vis_index=[6,16]))
+    _,compact,_,_=transit.native_inputs(store,named,[9,19],0,274,settings)
+    assert compact.vis_index(9)==0 and compact.vis_index(19)==1
     assert data['vis'].shape==(3,3072,3)
     assert size==3*3072*3*8
 

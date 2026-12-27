@@ -463,8 +463,8 @@ Source history has two groups of buttons: folded pulsars (B0329+54, the default,
 B1133+16 and the Crab pulsar) and sources in the visibilities (Sun, Cyg A, Cas A
 and Tau A). The pulsars show saved PDMP/filterbank plots from the ledger, with
 the S/N, time, beam and antennas of each fold (`lib/foldText.ts`). The others use a
-stationary beam at transit, ±2 hours, and show a dynamic spectrum with its
-native-channel mean power curve below. Negative cross-power and missing data
+stationary beam at transit, ±2 hours, and show for each polarization a dynamic
+spectrum with its native-channel mean power curve below. Negative cross-power and missing data
 are retained. Both plots open together in the zoom viewer. These are tests of
 visibility phasing with the current calibration, not hardware-weight readback.
 Completed windows are capped at three per source and cached in browser storage;

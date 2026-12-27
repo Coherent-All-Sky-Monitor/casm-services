@@ -50,7 +50,10 @@ def calibration_catalog(settings):
 
 
 def native_inputs(reader, mapping, ant_ids, t0, t1, settings, *, preserve_missing=False):
-    """Reindex a selected triangle and mapping together, without a padded 128² cube."""
+    """Reindex a selected triangle and mapping together, without a padded 128² cube.
+
+    The store names inputs by packet index. The returned mapping counts the
+    selected antennas, for its packet and its visibility index alike."""
     from casm_io.correlator.mapping import AntennaMapping
     vs = VisStore(settings, reader)
     rows = vs.shards.list(STREAM_FULL, t0=t0, t1=t1)
@@ -77,6 +80,9 @@ def native_inputs(reader, mapping, ant_ids, t0, t1, settings, *, preserve_missin
     df = df[df['antenna_id'].isin(ant_ids)].copy()
     ranks = {p:n for n,p in enumerate(inputs)}
     df['packet_index'] = [ranks[int(p)] for p in df['packet_index']]
+    # Without this a layout's vis_index, the place in the visibility file,
+    # would be read as the place in the compact triangle.
+    df['vis_index'] = df['packet_index']
     df['functional'] = 1
     df['include_in_beamforming'] = 1
     compact = AntennaMapping(df)

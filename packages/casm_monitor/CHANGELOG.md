@@ -20,6 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   shows Visibilities after 0.5 s instead of 3.4 s, Candidates after 1.7 s instead of 4.5 s and
   Source history after 0.1 s instead of 3 s.
 - `Crab` in the Source history search opens the pulsar. `Tau A` opens the nebula.
+- `GET /api/sources/transits/{source}/{day}` gives one beam per polarization in `pols`. The figure
+  fields that stood beside `source` and `date` are in its entries.
 - Source history shows folds and visibility sources only. Ledger rows about single pulses are left out.
 - One clear map of the antennas on Overview, Visibilities and History: one mark per antenna, north
   up, with the long gaps to C00 and S19 shortened and labelled. SNAP, ADCs, visibility inputs,
@@ -76,6 +78,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Source history left out detections whose ledger text words the result another way or names a null
   after it. The first status word of a row now counts.
 - Source history gives the real reason when no transit of a visibility source can be shown.
+- Source history shows the Sun, Cyg A, Cas A and Tau A on the rebuilt array, in both polarizations.
+  It waited for a layout of the new array after that layout existed, took at most 32 antennas and
+  read one calibration file.
 - Source history names a ledger row with a missing column. Before, it left the row out without a message.
 - With `snap.provisional_map` set, stations, polarizations and positions come from the array
   layout (`snap.layout_csv`) when that is dated on or after the rebuild. The map named the
