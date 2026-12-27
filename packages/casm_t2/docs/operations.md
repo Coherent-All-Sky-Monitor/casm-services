@@ -14,7 +14,9 @@ user lingering to keep the units running after logout.
 
 The second backend node runs no casm_t2 services; t2d commands its dump daemons
 over TCP. Trigger/clustering config changes need `systemctl --user restart t2d`,
-which costs the in-flight gulp, budgets rebuilding from the DB. Injection-only
+which costs the in-flight gulp. A restart also sets the daily dump counts, the
+dump spacing and the storm lockout back to zero, so pick a time with no recent
+trigger. Injection-only
 YAML changes need only a `t2-inject` restart, after the current shot finishes.
 
 ### Outbound network from the correlator nodes

@@ -1,6 +1,6 @@
 # T2 and T3 systemd user units
 
-Prepare the release environment for each package and install a configured
+Prepare a [release build](../../../../README.md#deploy-a-release) and install a configured
 [t2d.yaml](../../config/t2d.example.yaml) and
 [site.toml](../../../../site.example.toml). Substitute absolute paths for
 `<venv>` and `<config_dir>` in the chosen T2 templates. The example t2d.yaml
